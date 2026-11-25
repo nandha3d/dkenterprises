@@ -14,9 +14,9 @@ class Leave extends Model
         return ['employee_id' => 'employees', 'leave_types' => 'leave_types'];
     }
 
-
     protected $table = 'leaves';
     protected $fillable = [
+        'company_id',
         'employee_id',
         'leave_types',
         'start_date',
@@ -33,11 +33,29 @@ class Leave extends Model
 
     public function leaveType()
     {
-        return $this->belongsTo(LeaveType::class,'leave_types');
+        return $this->belongsTo(LeaveType::class, 'leave_types');
     }
 
     public function approver()
     {
         return $this->belongsTo(User::class, 'approver_id');
+    }
+
+    public function isApproved(): bool
+    {
+        return in_array(strtolower(trim((string) $this->status)), ['approved', '1'], true);
+    }
+
+    public function isPaid(): bool
+    {
+        $type = $this->leaveType;
+        if (!$type) {
+            return false;
+        }
+        if ((bool) $type->encashable) {
+            return true;
+        }
+        $nameLower = strtolower(trim((string) $type->name));
+        return !str_contains($nameLower, 'unpaid') && !str_contains($nameLower, 'lop') && !str_contains($nameLower, 'loss of pay');
     }
 }

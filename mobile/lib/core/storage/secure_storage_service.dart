@@ -81,8 +81,9 @@ class SecureStorageService {
     final saved = _prefs.getString(_keyServerUrl)?.trim();
     if (saved == null ||
         saved.isEmpty ||
-        saved == 'https://dkenterprises.animazon.in/api/v1') {
-      return 'http://dk-track.test/api/v1';
+        saved == 'http://dk-track.test/api/v1' ||
+        saved == 'https://dk-track.test/api/v1') {
+      return 'https://dkenterprises.animazon.in/api/v1';
     }
     return saved;
   }

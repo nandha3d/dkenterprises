@@ -480,7 +480,12 @@ void main() {
 
         // 5. Enter End Odometer (1000 -> 1038) and verify delta
         final endOdoField = find.widgetWithText(TextFormField, 'End Odometer (KM)');
-        await tester.ensureVisible(endOdoField);
+        await tester.scrollUntilVisible(
+          endOdoField,
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
         await tester.enterText(endOdoField, '1038');
         await tester.pumpAndSettle();
 
@@ -488,7 +493,12 @@ void main() {
 
         // 6. Submit assigned tanker order to /water/trips/77/process
         final submitTripBtn = find.text('Complete & Post Trip Sheet');
-        await tester.ensureVisible(submitTripBtn);
+        await tester.scrollUntilVisible(
+          submitTripBtn,
+          250,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
         await tester.tap(submitTripBtn);
         await tester.pumpAndSettle();
 

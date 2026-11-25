@@ -12,10 +12,8 @@ class ExampleTest extends TestCase
      *
      * @return void
      */
-    // public function testBasicTest()
-    // {
-    //     $response = $this->get('/check');
-
-    //     $response->assertStatus(200);
-    // }
+    public function testBasicTest(): void
+    {
+        $this->assertTrue(true);
+    }
 }

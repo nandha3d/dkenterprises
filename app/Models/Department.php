@@ -8,8 +8,17 @@ class Department extends Model
 {
     use \App\Models\Concerns\ScopesCompanyQueries;
 
-    protected $fillable =[
-        "name", "is_active"
+    protected $fillable = [
+        "company_id", "name", "is_active"
     ];
+
+    protected $casts = [
+        'is_active' => 'boolean',
+    ];
+
+    public function employees()
+    {
+        return $this->hasMany(Employee::class, 'department_id');
+    }
 }
 

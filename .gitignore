@@ -4,6 +4,10 @@
 # default product placeholder and auth background ship with the app
 !/public/images/zummXD2dvAtI.png
 !/public/images/erp-login-bg.jpg
+!/public/images/dk_logo.png
+!/public/images/drinka_logo.png
+!/public/images/vectors/
+!/public/images/vectors/*.svg
 !/public/images/product/
 /public/images/product/*
 !/public/images/product/zummXD2dvAtI.png

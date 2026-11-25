@@ -17,6 +17,7 @@ use App\Http\Controllers\Api\V1\AddonApiController;
 use App\Http\Controllers\Api\V1\MeApiController;
 use App\Http\Controllers\Api\V1\ExpenseApiController;
 use App\Http\Controllers\Api\V1\HrmApiController;
+use App\Http\Controllers\Api\V1\OnboardingTourApiController;
 use App\Http\Controllers\Api\V1\ReportApiController;
 
 /*
@@ -69,6 +70,26 @@ Route::prefix('v1')->group(function () {
         // Global Me & Identity Endpoint
         Route::get('me', [MeApiController::class, 'me'])->name('api.v1.me');
 
+        // Mobile & Self-Service Company & Branch Creation
+        Route::get('companies/creation-options', [MeApiController::class, 'companyCreationOptions'])->name('api.v1.companies.creation-options');
+        Route::post('companies', [MeApiController::class, 'createCompany'])->name('api.v1.companies.create');
+        Route::get('companies/{company}', [MeApiController::class, 'showCompany'])->whereNumber('company')->name('api.v1.companies.show');
+        Route::match(['put', 'patch'], 'companies/{company}', [MeApiController::class, 'updateCompany'])->whereNumber('company')->name('api.v1.companies.update');
+        Route::get('me/companies', [MeApiController::class, 'listCompanies'])->name('api.v1.me.companies.index');
+        Route::post('me/companies', [MeApiController::class, 'createCompany'])->name('api.v1.me.companies.create');
+        Route::get('me/companies/{company}', [MeApiController::class, 'showCompany'])->whereNumber('company')->name('api.v1.me.companies.show');
+        Route::match(['put', 'patch'], 'me/companies/{company}', [MeApiController::class, 'updateCompany'])->whereNumber('company')->name('api.v1.me.companies.update');
+        Route::get('companies/{company}/setup', [MeApiController::class, 'setupSummary'])->whereNumber('company')->name('api.v1.companies.setup');
+        Route::get('companies/{company}/branches', [MeApiController::class, 'listBranches'])->whereNumber('company')->name('api.v1.companies.branches.index');
+        Route::post('companies/{company}/branches', [MeApiController::class, 'createBranch'])->whereNumber('company')->name('api.v1.companies.branches.store');
+        Route::match(['put', 'patch'], 'companies/{company}/branches/{branch}', [MeApiController::class, 'updateBranch'])->whereNumber('company')->whereNumber('branch')->name('api.v1.companies.branches.update');
+        Route::post('companies/{company}/warehouses', [MeApiController::class, 'createWarehouse'])->whereNumber('company')->name('api.v1.companies.warehouses.store');
+        Route::post('me/branches', [MeApiController::class, 'createBranch'])->name('api.v1.me.branches.store');
+
+        // Beginner Setup Guided Tour (available anytime)
+        Route::get('onboarding/guided-tour', [OnboardingTourApiController::class, 'show'])->name('api.v1.onboarding.guided-tour');
+        Route::post('onboarding/guided-tour/progress', [OnboardingTourApiController::class, 'updateProgress'])->name('api.v1.onboarding.guided-tour.progress');
+
         // Setup deliberately does not require an existing branch or financial year.
         Route::get('company-context/financial-years', [\App\Http\Controllers\CompanyFinancialYearController::class, 'index'])->name('api.v1.company.financial-years.setup');
         Route::post('company-context/financial-years', [\App\Http\Controllers\CompanyFinancialYearController::class, 'store'])->name('api.v1.company.financial-years.store');
@@ -101,7 +122,7 @@ Route::prefix('v1')->group(function () {
         });
 
         // Direct Mobile Convenience Aliases
-        Route::get('customers', [WaterLogisticsApiController::class, 'customersList'])->name('api.v1.customers.alias');
+        Route::get('customers', [WaterLogisticsApiController::class, 'customersList'])->name('api.v1.customers.index');
         Route::post('customers', [WaterLogisticsApiController::class, 'customerOnboard'])->name('api.v1.customers.create.alias');
         Route::post('customer-onboard', [WaterLogisticsApiController::class, 'customerOnboard'])->name('api.v1.customer-onboard.alias');
         Route::get('financials', [WaterLogisticsApiController::class, 'financials'])->name('api.v1.financials.alias');
@@ -113,7 +134,6 @@ Route::prefix('v1')->group(function () {
         Route::get('routes', [WaterLogisticsApiController::class, 'routes'])->name('api.v1.routes.alias');
         Route::post('driver-surrender', [WaterLogisticsApiController::class, 'driverCashSurrender'])->name('api.v1.driver-surrender.alias');
         Route::post('spot-audit', [WaterLogisticsApiController::class, 'spotAudit'])->name('api.v1.spot-audit.alias');
-        Route::get('fleet/driver-activity', [WaterLogisticsApiController::class, 'driverActivityTimeline'])->name('api.v1.fleet.driver-activity.alias');
         Route::get('customers/{id}/history', [WaterLogisticsApiController::class, 'customerFullHistory'])->name('api.v1.customers.history.alias');
         Route::post('operations/cafe-pos', [CafeApiController::class, 'storeOrder'])->name('api.v1.cafe-pos.alias');
         Route::post('mobile/operations/cafe-pos', [CafeApiController::class, 'storeOrder'])->name('api.v1.mobile.cafe-pos.alias');
@@ -192,7 +212,7 @@ Route::prefix('v1')->group(function () {
         });
 
         // Partners (Customers & Suppliers)
-        Route::get('customers', [PartnerApiController::class, 'customers'])->middleware('company.context')->name('api.v1.customers.index');
+        Route::get('partners/customers', [PartnerApiController::class, 'customers'])->middleware('company.context')->name('api.v1.partners.customers.index');
         Route::post('customers/{id}/credit-limit', [PartnerApiController::class, 'updateCreditLimit'])->middleware('company.context')->name('api.v1.customers.credit-limit');
         Route::get('suppliers', [PartnerApiController::class, 'suppliers'])->middleware('company.context')->name('api.v1.suppliers.index');
         Route::post('suppliers/{id}/pay', [PartnerApiController::class, 'paySupplier'])->middleware('company.context')->name('api.v1.suppliers.pay');
@@ -204,6 +224,28 @@ Route::prefix('v1')->group(function () {
 
         // INDUSTRY ADDON: Water Logistics
         Route::prefix('water')->group(function () {
+            // Customizable Vehicle Types (Add & Delete in-place)
+            Route::get('vehicle-types', [WaterLogisticsApiController::class, 'vehicleTypesIndex'])->name('api.v1.water.vehicle-types.index');
+            Route::post('vehicle-types', [WaterLogisticsApiController::class, 'storeVehicleType'])->name('api.v1.water.vehicle-types.store');
+            Route::delete('vehicle-types/{code}', [WaterLogisticsApiController::class, 'destroyVehicleType'])->name('api.v1.water.vehicle-types.destroy');
+
+            // Fleet Vehicles (Truck, Auto, Tanker, Can Vehicle, or Custom Type)
+            Route::get('vehicles', [WaterLogisticsApiController::class, 'vehiclesIndex'])->name('api.v1.water.vehicles.index');
+            Route::post('vehicles', [WaterLogisticsApiController::class, 'storeVehicle'])->name('api.v1.water.vehicles.store');
+            Route::get('vehicles/{id}', [WaterLogisticsApiController::class, 'showVehicle'])->name('api.v1.water.vehicles.show');
+            Route::match(['put', 'patch'], 'vehicles/{id}', [WaterLogisticsApiController::class, 'updateVehicle'])->name('api.v1.water.vehicles.update');
+            Route::delete('vehicles/{id}', [WaterLogisticsApiController::class, 'destroyVehicle'])->name('api.v1.water.vehicles.destroy');
+
+            // Two-Step Order-to-Dispatch Assignment Workflow
+            Route::get('orders', [WaterLogisticsApiController::class, 'unifiedWaterOrders'])->name('api.v1.water.orders.index');
+            Route::post('orders/{id}/assign-vehicle', [WaterLogisticsApiController::class, 'assignVehicleToOrder'])->name('api.v1.water.orders.assign-vehicle');
+            Route::get('available-drivers', [WaterLogisticsApiController::class, 'availableDrivers'])->name('api.v1.water.available-drivers');
+            Route::post('orders/{id}/assign-driver', [WaterLogisticsApiController::class, 'assignDriverToOrder'])->name('api.v1.water.orders.assign-driver');
+            Route::post('can-orders/{id}/assign-vehicle', [WaterLogisticsApiController::class, 'assignVehicleToOrder'])->defaults('default_order_type', 'can')->name('api.v1.water.can-orders.assign-vehicle');
+            Route::post('can-orders/{id}/assign-driver', [WaterLogisticsApiController::class, 'assignDriverToOrder'])->defaults('default_order_type', 'can')->name('api.v1.water.can-orders.assign-driver');
+            Route::post('tanker-orders/{id}/assign-vehicle', [WaterLogisticsApiController::class, 'assignVehicleToOrder'])->defaults('default_order_type', 'tanker')->name('api.v1.water.tanker-orders.assign-vehicle');
+            Route::post('tanker-orders/{id}/assign-driver', [WaterLogisticsApiController::class, 'assignDriverToOrder'])->defaults('default_order_type', 'tanker')->name('api.v1.water.tanker-orders.assign-driver');
+
             Route::get('routes', [WaterLogisticsApiController::class, 'routes'])->name('api.v1.water.routes');
             Route::get('pickup-points', [WaterLogisticsApiController::class, 'pickupPointsIndex'])->name('api.v1.water.pickup-points.index');
             Route::post('pickup-points', [WaterLogisticsApiController::class, 'storePickupPoint'])->name('api.v1.water.pickup-points.store');
@@ -234,6 +276,19 @@ Route::prefix('v1')->group(function () {
             Route::post('can-deliveries', [WaterLogisticsApiController::class, 'storeCanDelivery'])->name('api.v1.water.can-deliveries');
             Route::post('plant-intakes', [WaterLogisticsApiController::class, 'storePlantIntake'])->name('api.v1.water.plant-intakes');
             Route::post('driver-surrender', [WaterLogisticsApiController::class, 'driverCashSurrender'])->name('api.v1.water.driver-surrender');
+        });
+
+        // Fleet Dispatch & Vehicle Aliases (maps ApiEndpoints.fleet* directly)
+        Route::prefix('fleet')->group(function () {
+            Route::get('vehicles', [WaterLogisticsApiController::class, 'vehiclesIndex'])->name('api.v1.fleet.vehicles.index');
+            Route::post('vehicles', [WaterLogisticsApiController::class, 'storeVehicle'])->name('api.v1.fleet.vehicles.store');
+            Route::get('vehicles/{id}', [WaterLogisticsApiController::class, 'showVehicle'])->name('api.v1.fleet.vehicles.show');
+            Route::match(['put', 'patch'], 'vehicles/{id}', [WaterLogisticsApiController::class, 'updateVehicle'])->name('api.v1.fleet.vehicles.update');
+            Route::delete('vehicles/{id}', [WaterLogisticsApiController::class, 'destroyVehicle'])->name('api.v1.fleet.vehicles.destroy');
+            Route::get('available-drivers', [WaterLogisticsApiController::class, 'availableDrivers'])->name('api.v1.fleet.available-drivers');
+            Route::post('orders/{id}/assign-vehicle', [WaterLogisticsApiController::class, 'assignVehicleToOrder'])->name('api.v1.fleet.orders.assign-vehicle');
+            Route::post('orders/{id}/assign-driver', [WaterLogisticsApiController::class, 'assignDriverToOrder'])->name('api.v1.fleet.orders.assign-driver');
+            Route::get('driver-activity', [WaterLogisticsApiController::class, 'driverActivityTimeline'])->name('api.v1.fleet.driver-activity.alias');
         });
 
         // INDUSTRY ADDON: Bakery & Cafe POS
@@ -283,11 +338,31 @@ Route::prefix('v1')->group(function () {
             Route::get('categories', [ExpenseApiController::class, 'categories'])->name('api.v1.expenses.categories');
         });
 
-        // Organization & HRM (Attendance & Leaves)
+        // Organization & HRM (Attendance, Leaves, Staff, Drivers & Payroll)
         Route::prefix('hrm')->group(function () {
+            Route::get('metadata', [HrmApiController::class, 'metadata'])->name('api.v1.hrm.metadata');
+            // Drivers Configuration & Available List
+            Route::get('drivers', [HrmApiController::class, 'driversIndex'])->name('api.v1.hrm.drivers.index');
+            Route::post('drivers', [HrmApiController::class, 'storeDriver'])->name('api.v1.hrm.drivers.store');
+            Route::match(['put', 'patch'], 'drivers/{id}', [HrmApiController::class, 'updateDriver'])->name('api.v1.hrm.drivers.update');
+
+            // Staff & HRM Employees
+            Route::get('employees', [HrmApiController::class, 'employeesIndex'])->name('api.v1.hrm.employees.index');
+            Route::post('employees', [HrmApiController::class, 'storeEmployee'])->name('api.v1.hrm.employees.store');
+            Route::match(['put', 'patch'], 'employees/{id}', [HrmApiController::class, 'updateEmployee'])->name('api.v1.hrm.employees.update');
+
+            // Attendance Tracking & Calculation Summary
             Route::get('attendance/status', [HrmApiController::class, 'status'])->name('api.v1.hrm.attendance.status');
             Route::post('attendance/check-in', [HrmApiController::class, 'checkIn'])->name('api.v1.hrm.check-in');
             Route::post('attendance/check-out', [HrmApiController::class, 'checkOut'])->name('api.v1.hrm.check-out');
+            Route::get('attendance/summary', [HrmApiController::class, 'attendanceSummary'])->name('api.v1.hrm.attendance.summary');
+
+            // Payroll Calculations, Disbursals & Employee Transactions
+            Route::post('payroll/calculate', [HrmApiController::class, 'calculatePayrollPreview'])->name('api.v1.hrm.payroll.calculate');
+            Route::get('payroll', [HrmApiController::class, 'payrollsIndex'])->name('api.v1.hrm.payroll.index');
+            Route::post('payroll', [HrmApiController::class, 'storePayroll'])->name('api.v1.hrm.payroll.store');
+            Route::post('transactions', [HrmApiController::class, 'storeEmployeeTransaction'])->name('api.v1.hrm.transactions.store');
+
             Route::get('leaves', [HrmApiController::class, 'leaves'])->name('api.v1.hrm.leaves');
             Route::post('leaves', [HrmApiController::class, 'applyLeave'])->name('api.v1.hrm.apply-leave');
             Route::post('leaves/{id}/approve', [HrmApiController::class, 'approveLeave'])->name('api.v1.hrm.leaves.approve');

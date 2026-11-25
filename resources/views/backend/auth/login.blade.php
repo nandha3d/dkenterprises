@@ -3,8 +3,8 @@
   <head>
     <meta charset="utf-8">
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
-    <title>{{$general_setting->site_title}} — Sign In</title>
-    <meta name="description" content="Sign in to your zoloERP enterprise account">
+    <title>{{ ($general_setting->site_title && !str_contains(strtolower($general_setting->site_title), 'zolo')) ? $general_setting->site_title : 'DK Enterprises' }} — Sign In</title>
+    <meta name="description" content="Sign in to your DK Enterprises ERP account">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="all,follow">
     <link rel="manifest" href="{{url('manifest.json')}}">
@@ -51,13 +51,14 @@
           <div class="form-inner">
             <!-- Brand Logo & Header -->
             <div class="zolo-auth-logo">
-              <a href="{{ url('/') }}" class="zolo-brand-identity" title="{{ $general_setting->site_title ?? 'zolo ERP' }}">
-                <img src="{{ asset('logo/zolo_erp_logo_dark.png') }}?v={{ $authCssVer }}" 
-                     alt="{{ $general_setting->site_title ?? 'zolo ERP' }}" 
-                     class="zolo-auth-brand-image" 
-                     height="54">
+              <a href="{{ url('/') }}" class="zolo-brand-identity" title="DK Enterprises" style="display:inline-flex;align-items:center;gap:10px;text-decoration:none;">
+                <img src="{{ asset('images/dk_logo.png') }}?v={{ $authCssVer }}"
+                     alt="DK Enterprises"
+                     class="zolo-auth-brand-image"
+                     style="height:64px;width:auto;border-radius:12px;">
               </a>
-              <p class="zolo-auth-tagline">BUSINESS MADE SIMPLE</p>
+              <h4 class="font-weight-bold text-dark mt-2 mb-1">DK Enterprises</h4>
+              <p class="zolo-auth-tagline" style="color:#7AB443;">BUSINESS &amp; LOGISTICS SUITE</p>
             </div>
 
             <!-- Flash Session Alerts -->
@@ -157,7 +158,7 @@
               <span class="security-dot"></span>
               <i class="fa fa-shield mr-1"></i> 256-Bit SSL Encrypted · Enterprise Ready
             </div>
-            <p>&copy; {{ date('Y') }} Animazon's <span class="external">zoloERP Pro</span>. All Rights Reserved.</p>
+            <p>&copy; {{ date('Y') }} <span class="external" style="color:#7AB443;font-weight:700;">DK Enterprises</span>. All Rights Reserved.</p>
           </div>
         </div>
       </div>
@@ -169,10 +170,12 @@
           <div class="demo-label mb-1 mb-sm-0">
             <i class="fa fa-key mr-1"></i> Quick Fill Credentials:
           </div>
-          <div class="d-flex align-items-center flex-wrap">
-            <button data-page="back_admin" data-env=".env" class="btn btn-sm demo-btn demo-btn-admin" title="Default username: admin, password: admin">Admin (admin/admin)</button>
-            <button data-page="back_staff" data-env=".env" class="btn btn-sm demo-btn demo-btn-staff">Staff</button>
-            <button data-page="back_customer" data-env=".env" class="btn btn-sm demo-btn demo-btn-customer">Customer</button>
+          <div class="d-flex align-items-center flex-wrap" style="gap:6px;">
+            <button data-page="back_admin" data-env=".env" class="btn btn-sm demo-btn demo-btn-admin" title="admin / admin">Admin</button>
+            <button data-page="back_driver" data-env=".env" class="btn btn-sm demo-btn demo-btn-staff" title="driver / driver123">Can Driver</button>
+            <button data-page="back_tanker" data-env=".env" class="btn btn-sm demo-btn demo-btn-staff" title="tanker_driver / driver123">Tanker Driver</button>
+            <button data-page="back_cashier" data-env=".env" class="btn btn-sm demo-btn demo-btn-customer" title="cashier / cashier123">Cafe Cashier</button>
+            <button data-page="back_agent" data-env=".env" class="btn btn-sm demo-btn demo-btn-customer" title="agent / agent123">Field Agent</button>
           </div>
         </div>
       </div>
@@ -239,13 +242,21 @@
                 window.open("{{ url('/') }}", "_blank");
             }
             else {
-                if ($(this).data('page') == 'back_staff') {
-                    $("input[name='name']").val('staff');
-                    $("input[name='password']").val('staff');
+                if ($(this).data('page') == 'back_driver') {
+                    $("input[name='name']").val('driver');
+                    $("input[name='password']").val('driver123');
                 }
-                else if ($(this).data('page') == 'back_customer') {
-                    $("input[name='name']").val('james');
-                    $("input[name='password']").val('james');
+                else if ($(this).data('page') == 'back_tanker') {
+                    $("input[name='name']").val('tanker_driver');
+                    $("input[name='password']").val('driver123');
+                }
+                else if ($(this).data('page') == 'back_cashier') {
+                    $("input[name='name']").val('cashier');
+                    $("input[name='password']").val('cashier123');
+                }
+                else if ($(this).data('page') == 'back_agent') {
+                    $("input[name='name']").val('agent');
+                    $("input[name='password']").val('agent123');
                 }
                 else {
                     $("input[name='name']").val('admin');

@@ -176,6 +176,32 @@ const List<String> kGpayVerificationAccounts = [
 /// Returns compartment/load KL capacities supported by [tanker].
 List<double> supportedCapacitiesForTanker(Map<String, dynamic>? tanker) {
   if (tanker == null) return const [];
+  final unloadMode = (tanker['unload_mode'] ?? '').toString().toLowerCase();
+  final allowOverride = tanker['allow_custom_qty_override'] == true;
+  if (unloadMode == 'full_load_only' && !allowOverride) {
+    final cap = double.tryParse((tanker['capacity_kl'] ?? tanker['capacity_value'] ?? '0').toString()) ?? 0.0;
+    if (cap > 0) return [cap];
+  }
+
+  final rawComps = tanker['compartments'] ?? tanker['compartments_json'];
+  if (rawComps is List && rawComps.isNotEmpty) {
+    final compKls = rawComps
+        .whereType<Map>()
+        .map((c) => double.tryParse((c['capacity_kl'] ?? c['kl'] ?? '0').toString()) ?? 0.0)
+        .where((v) => v > 0)
+        .toList();
+    if (compKls.length >= 2) {
+      final sums = <double>{0.0};
+      for (final q in compKls) {
+        for (final prev in sums.toList()) {
+          sums.add(double.parse((prev + q).toStringAsFixed(2)));
+        }
+      }
+      final list = sums.where((v) => v > 0).toList()..sort();
+      if (list.isNotEmpty) return list;
+    }
+  }
+
   final raw = tanker['supported_capacities'] ?? tanker['supported_capacities_json'];
   if (raw is List && raw.isNotEmpty) {
     final parsed = raw
@@ -215,9 +241,16 @@ List<double> supportedCapacitiesForTanker(Map<String, dynamic>? tanker) {
   return cap > 0 ? [cap] : const [];
 }
 
-/// Returns true when the selected tanker is a single-chamber full-load unit (Comet 14KL / Taurus 25KL).
+/// Returns true when the selected tanker is a single-chamber full-load unit (Comet 14KL / Taurus 25KL or unload_mode=full_load_only).
 bool isFullTankOnlyVariant(Map<String, dynamic>? tanker) {
   if (tanker == null) return false;
+  final unloadMode = (tanker['unload_mode'] ?? '').toString().toLowerCase();
+  if (unloadMode == 'full_load_only') {
+    return tanker['allow_custom_qty_override'] != true;
+  }
+  if (unloadMode == 'compartment_partial' || unloadMode == 'custom_partial' || tanker['has_compartments'] == true) {
+    return false;
+  }
   final hint = [
     tanker['vehicle_variant'] ?? '',
     tanker['model'] ?? '',

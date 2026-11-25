@@ -191,6 +191,11 @@ class _ProductsCatalogScreenState extends ConsumerState<ProductsCatalogScreen> {
                             final type = p['type']?.toString().toUpperCase() ?? 'STANDARD';
                             final hasVariant = p['is_variant'] == 1 || p['is_variant'] == true;
                             final hasBatch = p['is_batch'] == 1 || p['is_batch'] == true;
+                            final isWater = p['is_water_logistics'] == true || p['is_water_logistics'] == 1;
+                            final billingMode = (p['billing_mode'] ?? 'volume_kl').toString();
+                            final capSpec = (p['water_capacity_spec'] ?? '').toString();
+                            final compConfig = (p['water_compartment_config'] ?? '').toString();
+                            final segsList = p['segments'] is List ? p['segments'] as List : const [];
 
                             return Card(
                               child: InkWell(
@@ -315,8 +320,43 @@ class _ProductsCatalogScreenState extends ConsumerState<ProductsCatalogScreen> {
                                                       style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: AppColors.warning),
                                                     ),
                                                   ),
+                                                if (isWater)
+                                                  Container(
+                                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                                    decoration: BoxDecoration(
+                                                      color: Colors.teal.withOpacity(0.12),
+                                                      borderRadius: BorderRadius.circular(4),
+                                                    ),
+                                                    child: Text(
+                                                      billingMode == 'segment'
+                                                          ? 'SEGMENT-WISE${segsList.isNotEmpty ? " (${segsList.length})" : ""}'
+                                                          : (billingMode == 'full_load' ? 'FULL LOAD' : 'PER KL'),
+                                                      style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.teal),
+                                                    ),
+                                                  ),
+                                                if (capSpec.isNotEmpty)
+                                                  Container(
+                                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                                    decoration: BoxDecoration(
+                                                      color: Colors.indigo.withOpacity(0.12),
+                                                      borderRadius: BorderRadius.circular(4),
+                                                    ),
+                                                    child: Text(
+                                                      capSpec,
+                                                      style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.indigo),
+                                                    ),
+                                                  ),
                                               ],
                                             ),
+                                            if (compConfig.isNotEmpty) ...[
+                                              const SizedBox(height: 5),
+                                              Text(
+                                                compConfig,
+                                                maxLines: 2,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(fontSize: 10.5, color: textMuted),
+                                              ),
+                                            ],
                                           ],
                                         ),
                                       ),

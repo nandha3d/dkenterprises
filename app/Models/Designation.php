@@ -12,8 +12,13 @@ class Designation extends Model
     use HasFactory;
 
     protected $fillable = [
+        'company_id',
         'name',
         'is_active',
+    ];
+
+    protected $casts = [
+        'is_active' => 'boolean',
     ];
 
     /**
@@ -30,5 +35,10 @@ class Designation extends Model
     public function scopeActive($query)
     {
         return $query->where('is_active', true);
+    }
+
+    public function isDriverDesignation(): bool
+    {
+        return str_contains(strtolower((string) $this->name), 'driver');
     }
 }

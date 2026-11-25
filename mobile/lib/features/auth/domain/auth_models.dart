@@ -1,6 +1,6 @@
 library;
 
-/// Authentication Domain Models for Zolo ERP Mobile.
+/// Authentication Domain Models for DK Enterprises ERP Mobile.
 
 String _firstNonEmpty(List<dynamic> candidates, String fallback) {
   for (final candidate in candidates) {
@@ -16,18 +16,34 @@ class BranchInfo {
   final int id;
   final String name;
   final String? code;
+  final String? branchType;
+  final String? address;
+  final String? phone;
+  final String? email;
+  final bool isMain;
 
   const BranchInfo({
     required this.id,
     required this.name,
     this.code,
+    this.branchType,
+    this.address,
+    this.phone,
+    this.email,
+    this.isMain = false,
   });
 
   factory BranchInfo.fromJson(Map<String, dynamic> json) {
+    final bType = json['branch_type']?.toString();
     return BranchInfo(
       id: json['id'] is int ? json['id'] as int : int.tryParse(json['id'].toString()) ?? 1,
       name: _firstNonEmpty([json['name'], json['code']], 'Main Branch'),
       code: json['code']?.toString(),
+      branchType: bType,
+      address: json['address']?.toString(),
+      phone: json['phone']?.toString(),
+      email: json['email']?.toString(),
+      isMain: json['is_main'] == true || json['is_main'] == 1 || bType == 'main',
     );
   }
 }
@@ -61,6 +77,14 @@ class CompanyInfo {
   final String? upiVpa;
   final List<BranchInfo> branches;
   final List<FinancialYearInfo> financialYears;
+  final String? taxRegistrationStatus;
+  final String? stateCode;
+  final String? stateName;
+  final String? phone;
+  final String? email;
+  final String? address;
+  final String? city;
+  final String? pincode;
 
   const CompanyInfo({
     required this.id,
@@ -71,7 +95,42 @@ class CompanyInfo {
     this.upiVpa,
     this.branches = const [],
     this.financialYears = const [],
+    this.taxRegistrationStatus,
+    this.stateCode,
+    this.stateName,
+    this.phone,
+    this.email,
+    this.address,
+    this.city,
+    this.pincode,
   });
+
+  /// Returns a copy where blank fields of this company are filled from [other].
+  CompanyInfo mergedWithFallback(CompanyInfo other) {
+    String? pick(String? a, String? b) => (a ?? '').trim().isNotEmpty ? a : b;
+    return CompanyInfo(
+      id: id,
+      name: (name.trim().isNotEmpty && name != 'DK Enterprises')
+          ? name
+          : (other.name.trim().isNotEmpty ? other.name : name),
+      code: pick(code, other.code),
+      industry: (industry != null && industry!.isNotEmpty && industry != 'general')
+          ? industry
+          : other.industry,
+      gstin: pick(gstin, other.gstin),
+      upiVpa: pick(upiVpa, other.upiVpa),
+      branches: branches.isNotEmpty ? branches : other.branches,
+      financialYears: financialYears.isNotEmpty ? financialYears : other.financialYears,
+      taxRegistrationStatus: pick(taxRegistrationStatus, other.taxRegistrationStatus),
+      stateCode: pick(stateCode, other.stateCode),
+      stateName: pick(stateName, other.stateName),
+      phone: pick(phone, other.phone),
+      email: pick(email, other.email),
+      address: pick(address, other.address),
+      city: pick(city, other.city),
+      pincode: pick(pincode, other.pincode),
+    );
+  }
 
   factory CompanyInfo.fromJson(Map<String, dynamic> json) {
     final branchesJson = json['branches'] as List<dynamic>? ?? [];
@@ -91,6 +150,14 @@ class CompanyInfo {
       industry: resolvedIndustry,
       gstin: json['gstin']?.toString(),
       upiVpa: json['upi_vpa']?.toString(),
+      taxRegistrationStatus: json['tax_registration_status']?.toString(),
+      stateCode: json['state_code']?.toString(),
+      stateName: json['state_name']?.toString(),
+      phone: json['phone']?.toString(),
+      email: json['email']?.toString(),
+      address: json['address']?.toString(),
+      city: json['city']?.toString(),
+      pincode: (json['pincode'] ?? json['postal_code'])?.toString(),
       branches: branchesJson
           .whereType<Map>()
           .map((b) => BranchInfo.fromJson(Map<String, dynamic>.from(b)))

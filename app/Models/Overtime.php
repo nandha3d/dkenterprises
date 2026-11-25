@@ -15,10 +15,10 @@ class Overtime extends Model
         return ['employee_id' => 'employees'];
     }
 
-
     use HasFactory;
     protected $table = "overtimes";
     protected $fillable = [
+        'company_id',
         'employee_id',
         'date',
         'hours',
@@ -27,10 +27,21 @@ class Overtime extends Model
         'status'
     ];
 
+    protected $casts = [
+        'hours' => 'float',
+        'rate' => 'float',
+        'amount' => 'float',
+    ];
+
     // Relation to Employee
     public function employee()
     {
         return $this->belongsTo(Employee::class);
+    }
+
+    public function isApproved(): bool
+    {
+        return strtolower(trim((string) $this->status)) === 'approved';
     }
 
     // Calculate amount automatically when setting hours or rate

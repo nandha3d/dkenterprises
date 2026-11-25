@@ -104,7 +104,9 @@ class AccountingPostingService
                 $accounts[$account->id] = $account;
                 if ($line['partner_id']) {
                     $model = match ($line['partner_type']) {
-                        'customer' => \App\Models\Customer::class, 'supplier' => \App\Models\Supplier::class,
+                        'customer' => \App\Models\Customer::class,
+                        'supplier' => \App\Models\Supplier::class,
+                        'employee' => \App\Models\Employee::class,
                         default => throw new InvalidArgumentException('Partner type requires a company-owned posting path.'),
                     };
                     $guard->owned($model, $line['partner_id'], $context, 'items.partner_id');
@@ -113,7 +115,7 @@ class AccountingPostingService
                 }
                 if (in_array($account->control_type, ['ar', 'ap'], true)) {
                     $expected = $account->control_type === 'ar' ? 'customer' : 'supplier';
-                    if (($line['partner_type'] && $line['partner_type'] !== $expected)
+                    if (($line['partner_type'] && $line['partner_type'] !== $expected && !($type === 'payroll' && $line['partner_type'] === 'employee'))
                         || (in_array($type, ['manual', 'voucher', 'migration_opening'], true) && !$line['partner_id'])) {
                         throw new InvalidArgumentException('Control-account postings require their customer or supplier.');
                     }
@@ -174,6 +176,8 @@ class AccountingPostingService
             'stock_loss' => \App\Models\Inventory\StockMovement::class,
             'sale' => \App\Models\Sale::class, 'purchase' => \App\Models\Purchase::class,
             'payment' => \App\Models\Payment::class, 'expense' => \App\Models\Expense::class,
+            'payroll' => \App\Models\Payroll::class,
+            'driver_surrender' => \App\Models\WaterCanDriverSurrender::class,
             'reversal' => JournalEntry::class,
             'sale_credit_note', 'sale_debit_note' => \App\Models\Returns::class,
             'purchase_credit_note', 'purchase_debit_note' => \App\Models\ReturnPurchase::class,

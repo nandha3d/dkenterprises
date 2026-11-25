@@ -259,7 +259,7 @@ class _CanDeliveryDriverDashboardScreenState
                           height: 50,
                           child: OutlinedButton.icon(
                             onPressed: () =>
-                                context.push('/parties/customer-onboard'),
+                                context.push('/customers/onboard'),
                             style: OutlinedButton.styleFrom(
                               backgroundColor: skin.surface,
                               foregroundColor: skin.ink,

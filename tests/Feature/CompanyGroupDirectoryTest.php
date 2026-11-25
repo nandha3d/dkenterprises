@@ -210,4 +210,70 @@ class CompanyGroupDirectoryTest extends CompanyContextTestCase
         $this->assertSame('active', $company->fresh()->status);
         $this->assertContains($company->id, array_column($this->directory->directory(1)['ungrouped'], 'id'));
     }
+
+    public function test_company_picker_adds_and_edits_branches_inline(): void
+    {
+        if (!Schema::hasTable('company_industry_settings')) {
+            Schema::create('company_industry_settings', function (Blueprint $table) {
+                $table->id();
+                $table->unsignedBigInteger('company_id')->unique();
+                $table->string('profile_key', 40);
+                $table->string('subtype', 40)->nullable();
+                $table->json('settings_json');
+                $table->unsignedInteger('updated_by');
+                $table->timestamps();
+            });
+        }
+        $this->actingAs(User::findOrFail(1));
+        $cafe = Company::create([
+            'code' => 'AC1',
+            'legal_name' => 'Aran Cafe Pvt Ltd',
+            'trade_name' => 'Aran Cafe',
+            'timezone' => 'Asia/Kolkata',
+        ]);
+        $cafe->users()->attach(1, ['is_default' => true]);
+        $mainBranch = $cafe->branches()->create(['code' => 'MAIN', 'name' => 'Main branch']);
+        DB::table('company_user_branches')->insert([
+            'company_id' => $cafe->id,
+            'user_id' => 1,
+            'branch_id' => $mainBranch->id,
+        ]);
+        DB::table('company_industry_settings')->insert([
+            'company_id' => $cafe->id,
+            'profile_key' => 'cafe_bakery',
+            'subtype' => 'cafe_pos',
+            'settings_json' => json_encode([]),
+            'updated_by' => 1,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->get('/select-company?manage=1&return=workspace')
+            ->assertOk()
+            ->assertSee('hero-enterprise-command.svg', false)
+            ->assertSee('vertical-cafe-bakery.svg', false)
+            ->assertSee('Enter Workspace', false);
+
+        $this->post("/company-picker/companies/{$cafe->id}/branches", [
+            'name' => 'branch 2',
+            'code' => 'ac2',
+            'branch_type' => 'retail_outlet',
+            'create_warehouse' => 0,
+            'return' => 'workspace',
+        ])->assertRedirect(route('company.select', ['manage' => 1, 'return' => 'workspace']));
+
+        $branch2 = $cafe->branches()->where('code', 'AC2')->firstOrFail();
+        $this->assertSame('branch 2', $branch2->name);
+
+        $this->post("/company-picker/companies/{$cafe->id}/branches/{$branch2->id}", [
+            'name' => 'Aran Cafe - Perundurai Rd',
+            'code' => 'AC2_R',
+            'branch_type' => 'retail_outlet',
+            'return' => 'workspace',
+        ])->assertRedirect(route('company.select', ['manage' => 1, 'return' => 'workspace']));
+
+        $branch2->refresh();
+        $this->assertSame('Aran Cafe - Perundurai Rd', $branch2->name);
+        $this->assertSame('AC2_R', $branch2->code);
+    }
 }

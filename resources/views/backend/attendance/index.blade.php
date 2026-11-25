@@ -180,11 +180,11 @@
                     </div>
                     <div class="col-md-6 form-group">
                         <label>{{__('db.CheckIn')}} *</label>
-                        <input type="text" id="checkin" name="checkin" class="form-control" value="@if($lims_hrm_setting_data){{$lims_hrm_setting_data->checkin}}@endif" required>
+                        <input type="text" id="checkin" name="checkin" class="form-control" value="{{ $lims_hrm_setting_data->checkin ?? '09:00' }}" required>
                     </div>
                     <div class="col-md-6 form-group">
                         <label>{{__('db.CheckOut')}} *</label>
-                        <input type="text" id="checkout" name="checkout" class="form-control" value="@if($lims_hrm_setting_data){{$lims_hrm_setting_data->checkout}}@endif" required>
+                        <input type="text" id="checkout" name="checkout" class="form-control" value="{{ $lims_hrm_setting_data->checkout ?? '18:00' }}" required>
                     </div>
                     <div class="col-md-12 form-group">
                         <label>{{__('db.Note')}}</label>

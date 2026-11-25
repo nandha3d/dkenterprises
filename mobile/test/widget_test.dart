@@ -5,7 +5,7 @@ import 'package:dk_track_mobile/core/providers.dart';
 import 'package:dk_track_mobile/main.dart';
 
 void main() {
-  testWidgets('ZOLO ERP mobile app bootstrap smoke test', (WidgetTester tester) async {
+  testWidgets('DK Enterprises mobile app bootstrap smoke test', (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
 
@@ -14,11 +14,11 @@ void main() {
         overrides: [
           sharedPreferencesProvider.overrideWithValue(prefs),
         ],
-        child: const ZoloErpApp(),
+        child: const DkEnterprisesApp(),
       ),
     );
 
     await tester.pumpAndSettle();
-    expect(find.byType(ZoloErpApp), findsOneWidget);
+    expect(find.byType(DkEnterprisesApp), findsOneWidget);
   });
 }

@@ -5,8 +5,13 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../../core/network/api_endpoints.dart';
 import '../../../core/providers.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/theme/app_typography.dart';
 import '../../../core/ui/amount_text.dart';
+import '../../../core/ui/company_switcher_sheet.dart';
+import '../../../core/ui/group_insights_charts.dart';
+import '../../../core/ui/guided_tour_sheet.dart';
 import '../../../core/ui/sparkline_chart.dart';
+import '../../../core/ui/vertical_vector_art.dart';
 import '../../auth/domain/auth_models.dart';
 
 class WorkspaceScreen extends ConsumerStatefulWidget {
@@ -22,6 +27,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
   Map<String, dynamic>? _workspaceData;
   late PageController _pageController;
   int _currentPage = 0;
+  int _selectedChartDays = 14;
 
   @override
   void initState() {
@@ -113,7 +119,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
     // 2. Fetch live multi-company insights
     try {
       final result = await apiClient.get(
-        ApiEndpoints.workspace,
+        '${ApiEndpoints.workspace}?days=$_selectedChartDays',
         fromJson: (data) => data as Map<String, dynamic>,
       ).timeout(const Duration(seconds: 8));
 
@@ -180,28 +186,90 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
     final mutedCol = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
 
     final summary = _workspaceData?['summary'] as Map<String, dynamic>?;
+    final charts = _workspaceData?['charts'] is Map
+        ? Map<String, dynamic>.from(_workspaceData!['charts'] as Map)
+        : const <String, dynamic>{};
+    final dailySeries = (charts['daily_series'] as List? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final monthlyTrend = (charts['monthly_trend'] as List? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final revenueDistribution = (charts['revenue_distribution'] as List? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+
     final groupTurnover = summary?['total_turnover'] as num? ?? 0;
     final groupCashBank = summary?['total_cash_and_bank'] as num? ?? 0;
     final groupReceivables = summary?['total_receivables'] as num? ?? 0;
+    final groupExpenses = summary?['total_expenses'] as num? ?? 0;
+    final groupNetProfit = summary?['net_profit'] as num? ?? 0;
+    final groupMarginPct = summary?['margin_percent'] as num? ?? 0;
+    final groupCollectionPct = summary?['collection_rate_pct'] as num? ?? 0;
 
     final companies = _resolveEffectiveCompanies(authState);
+    final selectedCompany = authState.activeCompany != null &&
+            companies.any((c) => c.id == authState.activeCompany!.id)
+        ? companies.firstWhere((c) => c.id == authState.activeCompany!.id)
+        : (companies.isNotEmpty ? companies.first : null);
+    final activeBranches = selectedCompany?.branches ?? const <BranchInfo>[];
+    final selectedBranchId = authState.activeBranch != null &&
+            activeBranches.any((b) => b.id == authState.activeBranch!.id)
+        ? authState.activeBranch!.id
+        : (activeBranches.isNotEmpty ? activeBranches.first.id : null);
 
     return Scaffold(
       appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        title: Row(
           children: [
-            Text(
-              'DK Enterprises Group',
-              style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.bold),
+            Container(
+              width: 34,
+              height: 34,
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(9),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.08),
+                    blurRadius: 4,
+                    offset: const Offset(0, 1),
+                  ),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(7),
+                child: Image.asset('assets/images/dk_logo.png', fit: BoxFit.contain),
+              ),
             ),
-            Text(
-              '${companies.length} Operating Entities • Multi-Tenant Workspace',
-              style: GoogleFonts.inter(fontSize: 11, color: mutedCol, fontWeight: FontWeight.normal),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'DK Enterprises Group',
+                    style: GoogleFonts.inter(fontSize: 15.5, fontWeight: FontWeight.bold),
+                  ),
+                  Text(
+                    '${companies.length} Operating Entities • Multi-Tenant Workspace',
+                    style: GoogleFonts.inter(fontSize: 11, color: mutedCol, fontWeight: FontWeight.normal),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
         actions: [
+          // Beginner Setup Guided Tour
+          IconButton(
+            icon: const Icon(Icons.auto_stories_rounded, size: 20),
+            tooltip: 'Beginner Setup Guided Tour',
+            onPressed: () => GuidedSetupTourSheet.show(context),
+          ),
           // Theme Switcher Toggle (Light / Dark)
           IconButton(
             icon: Icon(isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded, size: 20),
@@ -260,16 +328,508 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
                     ),
                   ),
 
-                // 1. High-Impact Group Executive Card (Adapts dynamically to Light & Dark theme)
+                // Main Company & Branch Command Deck (Editorial Hero + Inline Branch Editing)
+                if (selectedCompany != null)
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    margin: const EdgeInsets.only(bottom: 16),
+                    decoration: BoxDecoration(
+                      color: cardBg,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: borderCol, width: 1.2),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: isDark ? 0.22 : 0.04),
+                          blurRadius: 14,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: AppColors.dkBrandGreen.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(
+                                Icons.account_tree_rounded,
+                                size: 17,
+                                color: AppColors.dkBrandGreen,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Active Company & Main Branch Context',
+                                    style: AppTypography.label.copyWith(
+                                      fontWeight: FontWeight.w800,
+                                      color: textCol,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Switch entity or customize operating branch code & details inline',
+                                    style: AppTypography.caption.copyWith(
+                                      fontSize: 11,
+                                      color: mutedCol,
+                                    ),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (MediaQuery.sizeOf(context).width >= 760) ...[
+                              const SizedBox(width: 12),
+                              Container(
+                                padding: const EdgeInsets.all(6),
+                                decoration: BoxDecoration(
+                                  color: isDark
+                                      ? const Color(0xFF0F172A)
+                                      : const Color(0xFFF8FAFC),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: borderCol),
+                                ),
+                                child: WorkspaceHeroVectorArt(
+                                  isDark: isDark,
+                                  width: 150,
+                                  height: 54,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          alignment: WrapAlignment.end,
+                          children: [
+                            if (activeBranches.isNotEmpty)
+                              OutlinedButton.icon(
+                                key: const Key('workspace_edit_branch_btn'),
+                                onPressed: () async {
+                                  final activeBr = activeBranches
+                                          .where((b) => b.id == selectedBranchId)
+                                          .firstOrNull ??
+                                      activeBranches.first;
+                                  final updated = await CompanySwitcherSheet.showEditBranchModal(
+                                    context,
+                                    ref,
+                                    company: selectedCompany,
+                                    branch: activeBr,
+                                  );
+                                  if (updated != null && mounted) {
+                                    await _loadWorkspaceData();
+                                  }
+                                },
+                                icon: const Icon(Icons.edit_location_alt_outlined, size: 15),
+                                label: const Text(
+                                  'Edit Branch',
+                                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+                                ),
+                              ),
+                            TextButton.icon(
+                              onPressed: () {
+                                CompanySwitcherSheet.showCreateBranchModal(
+                                  context,
+                                  ref,
+                                  company: selectedCompany,
+                                );
+                              },
+                              icon: const Icon(Icons.add_business_rounded, size: 15),
+                              label: const Text('New Branch', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              flex: 5,
+                              child: DropdownButtonFormField<int>(
+                                value: companies.any((c) => c.id == selectedCompany.id) ? selectedCompany.id : null,
+                                isExpanded: true,
+                                decoration: InputDecoration(
+                                  labelText: 'Company',
+                                  isDense: true,
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                                ),
+                                items: companies
+                                    .map(
+                                      (c) => DropdownMenuItem<int>(
+                                        value: c.id,
+                                        child: Text(
+                                          c.name,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600),
+                                        ),
+                                      ),
+                                    )
+                                    .toList(),
+                                onChanged: (compId) async {
+                                  if (compId == null || compId == selectedCompany.id) return;
+                                  final picked = companies.where((c) => c.id == compId).firstOrNull;
+                                  if (picked != null) {
+                                    await ref.read(authNotifierProvider.notifier).switchCompany(picked);
+                                    if (mounted) await _loadWorkspaceData();
+                                  }
+                                },
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              flex: 6,
+                              child: DropdownButtonFormField<int>(
+                                value: selectedBranchId != null && activeBranches.any((b) => b.id == selectedBranchId)
+                                    ? selectedBranchId
+                                    : null,
+                                isExpanded: true,
+                                decoration: InputDecoration(
+                                  labelText: 'Main Branch',
+                                  isDense: true,
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                                ),
+                                items: [
+                                  ...activeBranches.asMap().entries.map((entry) {
+                                    final idx = entry.key;
+                                    final br = entry.value;
+                                    final brCode = br.code ?? '';
+                                    final isMain = br.isMain || br.branchType == 'main' || idx == 0;
+                                    return DropdownMenuItem<int>(
+                                      value: br.id,
+                                      child: Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              brCode.isNotEmpty ? '${br.name} ($brCode)' : br.name,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600),
+                                            ),
+                                          ),
+                                          if (isMain) ...[
+                                            const SizedBox(width: 4),
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                              decoration: BoxDecoration(
+                                                color: AppColors.primary.withOpacity(0.14),
+                                                borderRadius: BorderRadius.circular(4),
+                                              ),
+                                              child: const Text(
+                                                'MAIN',
+                                                style: TextStyle(
+                                                  fontSize: 9,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: AppColors.primary,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    );
+                                  }),
+                                  const DropdownMenuItem<int>(
+                                    value: -1,
+                                    child: Row(
+                                      children: [
+                                        Icon(Icons.add_circle_outline_rounded, size: 15, color: AppColors.primary),
+                                        SizedBox(width: 6),
+                                        Expanded(
+                                          child: Text(
+                                            '+ Create New Company Branch...',
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                              color: AppColors.primary,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                                onChanged: (val) async {
+                                  if (val == null) return;
+                                  if (val == -1) {
+                                    CompanySwitcherSheet.showCreateBranchModal(
+                                      context,
+                                      ref,
+                                      company: selectedCompany,
+                                    );
+                                    return;
+                                  }
+                                  final pickedBranch = activeBranches.where((b) => b.id == val).firstOrNull;
+                                  if (pickedBranch != null) {
+                                    await ref
+                                        .read(authNotifierProvider.notifier)
+                                        .switchCompany(selectedCompany, branch: pickedBranch);
+                                    if (mounted) await _loadWorkspaceData();
+                                  }
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+
+                // 1. Company Workspaces at Top (Immediate click-through into each operating entity)
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              color: AppColors.primary.withOpacity(0.15),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: const Icon(Icons.dashboard_customize_rounded, size: 16, color: AppColors.primary),
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              'Company Workspaces',
+                              style: GoogleFonts.inter(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                                color: textCol,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    TextButton.icon(
+                      onPressed: () => CompanySwitcherSheet.showCreateBranchModal(
+                        context,
+                        ref,
+                        company: authState.activeCompany ?? (companies.isNotEmpty ? companies.first : null),
+                      ),
+                      icon: const Icon(Icons.account_tree_rounded, size: 15),
+                      label: const Text('+ Branch', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    FilledButton.tonalIcon(
+                      onPressed: () => CompanySwitcherSheet.showCreateCompanyModal(context, ref),
+                      icon: const Icon(Icons.add_business_rounded, size: 15),
+                      label: const Text('+ Company', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+
+                // Responsive Layout: Zero-Company Onboarding Hero, Mobile Carousel, or Tablet Grid
+                if (companies.isEmpty)
+                  _buildFreshOnboardingHero(
+                    context: context,
+                    isDark: isDark,
+                    cardBg: cardBg,
+                    borderCol: borderCol,
+                    textCol: textCol,
+                    mutedCol: mutedCol,
+                  )
+                else
+                  Builder(
+                    builder: (context) {
+                      final availableWidth = MediaQuery.sizeOf(context).width;
+                      final isTabletOrDesktop = availableWidth >= 680;
+
+                      if (isTabletOrDesktop) {
+                        // Tablet/Desktop: 2 or 3-column architectural vector cards grid with fixed safe extent
+                        final crossAxisCount = availableWidth >= 980 ? 3 : 2;
+                        return GridView.builder(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: crossAxisCount,
+                            crossAxisSpacing: 16,
+                            mainAxisSpacing: 16,
+                            mainAxisExtent: 454,
+                          ),
+                          itemCount: companies.length,
+                          itemBuilder: (context, index) {
+                            return _buildSquareCompanyCard(
+                              context: context,
+                              company: companies[index],
+                              isDark: isDark,
+                              textCol: textCol,
+                              mutedCol: mutedCol,
+                            );
+                          },
+                        );
+                      } else {
+                        // Mobile: Modern Swipeable PageView Carousel with Indicator Dots & Arrows
+                        return Column(
+                          children: [
+                            SizedBox(
+                              height: 454,
+                              child: PageView.builder(
+                                controller: _pageController,
+                                itemCount: companies.length,
+                                onPageChanged: (index) {
+                                  setState(() => _currentPage = index);
+                                },
+                                itemBuilder: (context, index) {
+                                  return Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                    child: _buildSquareCompanyCard(
+                                      context: context,
+                                      company: companies[index],
+                                      isDark: isDark,
+                                      textCol: textCol,
+                                      mutedCol: mutedCol,
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            // Modern Navigation Bar with Dot Indicators & Swipe Arrows
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                IconButton(
+                                  icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 14),
+                                  onPressed: _currentPage > 0
+                                      ? () {
+                                          _pageController.previousPage(
+                                            duration: const Duration(milliseconds: 300),
+                                            curve: Curves.easeInOut,
+                                          );
+                                        }
+                                      : null,
+                                  color: textCol,
+                                  tooltip: 'Previous Company',
+                                ),
+                                const SizedBox(width: 8),
+                                ...List.generate(companies.length, (index) {
+                                  final isActive = index == _currentPage;
+                                  return AnimatedContainer(
+                                    duration: const Duration(milliseconds: 250),
+                                    margin: const EdgeInsets.symmetric(horizontal: 4),
+                                    height: 8,
+                                    width: isActive ? 24 : 8,
+                                    decoration: BoxDecoration(
+                                      color: isActive
+                                          ? AppColors.primary
+                                          : (isDark ? Colors.white24 : Colors.black12),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                  );
+                                }),
+                                const SizedBox(width: 8),
+                                IconButton(
+                                  icon: const Icon(Icons.arrow_forward_ios_rounded, size: 14),
+                                  onPressed: _currentPage < companies.length - 1
+                                      ? () {
+                                          _pageController.nextPage(
+                                            duration: const Duration(milliseconds: 300),
+                                            curve: Curves.easeInOut,
+                                          );
+                                        }
+                                      : null,
+                                  color: textCol,
+                                  tooltip: 'Next Company',
+                                ),
+                              ],
+                            ),
+                            Text(
+                              'Tap any company card to switch & open workspace (${_currentPage + 1} of ${companies.length})',
+                              style: GoogleFonts.inter(fontSize: 11, color: mutedCol, fontWeight: FontWeight.w500),
+                            ),
+                          ],
+                        );
+                      }
+                    },
+                  ),
+
+                if (companies.isNotEmpty) ...[
+                const SizedBox(height: 24),
+
+                // 2. Whole Company Insights & Analytics (Shown after company cards)
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: AppColors.primary.withOpacity(0.12),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Icon(Icons.insights_rounded, size: 16, color: AppColors.primary),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'WHOLE COMPANY INSIGHTS & ANALYTICS',
+                            style: GoogleFonts.inter(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.6,
+                              color: textCol,
+                            ),
+                          ),
+                          Text(
+                            'Consolidated performance, daily trends, 6-month P&L and financial breakdown',
+                            style: GoogleFonts.inter(fontSize: 10.5, color: mutedCol),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+
+                // 3. Editorial Group Executive Card (Obsidian/Emerald Dark or Crisp Architectural Light — No AI Purple)
                 Container(
                   decoration: BoxDecoration(
                     color: isDark ? null : cardBg,
                     gradient: isDark
                         ? const LinearGradient(
                             colors: [
-                              Color(0xFF1E1B4B), // Deep Indigo
-                              Color(0xFF1E3A8A), // Royal Navy
-                              Color(0xFF0F172A), // Slate
+                              Color(0xFF121820),
+                              Color(0xFF18222E),
+                              Color(0xFF0F1720),
                             ],
                             begin: Alignment.topLeft,
                             end: Alignment.bottomRight,
@@ -277,7 +837,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
                         : LinearGradient(
                             colors: [
                               cardBg,
-                              const Color(0xFFF8FAFC),
+                              const Color(0xFFF6F8F6),
                             ],
                             begin: Alignment.topLeft,
                             end: Alignment.bottomRight,
@@ -285,15 +845,13 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
                     borderRadius: BorderRadius.circular(22),
                     border: Border.all(
                       color: isDark
-                          ? const Color(0xFF6366F1).withOpacity(0.4)
-                          : const Color(0xFF6366F1).withOpacity(0.25),
-                      width: 1.4,
+                          ? AppColors.dkBrandGreen.withValues(alpha: 0.35)
+                          : borderCol,
+                      width: 1.3,
                     ),
                     boxShadow: [
                       BoxShadow(
-                        color: isDark
-                            ? const Color(0xFF6366F1).withOpacity(0.20)
-                            : Colors.black.withOpacity(0.04),
+                        color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.05),
                         blurRadius: 18,
                         offset: const Offset(0, 6),
                       ),
@@ -315,17 +873,17 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
                                     padding: const EdgeInsets.all(8),
                                     decoration: BoxDecoration(
                                       color: isDark
-                                          ? Colors.white.withOpacity(0.12)
-                                          : const Color(0xFF6366F1).withOpacity(0.12),
+                                          ? AppColors.dkBrandGreen.withValues(alpha: 0.16)
+                                          : const Color(0xFFF2F9EC),
                                       borderRadius: BorderRadius.circular(10),
                                       border: Border.all(
-                                        color: isDark ? Colors.white24 : const Color(0xFF6366F1).withOpacity(0.25),
+                                        color: AppColors.dkBrandGreen.withValues(alpha: 0.3),
                                       ),
                                     ),
                                     child: Icon(
                                       Icons.corporate_fare_rounded,
                                       size: 18,
-                                      color: isDark ? Colors.white : const Color(0xFF4F46E5),
+                                      color: isDark ? AppColors.dkBrandGreen : const Color(0xFF36631A),
                                     ),
                                   ),
                                   const SizedBox(width: 10),
@@ -541,6 +1099,130 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
                           ),
                         ),
                         const SizedBox(height: 12),
+                        // Executive KPI Chips (Net Profit, Margin %, Collection Rate, Expenses, Payables)
+                        Builder(
+                          builder: (context) {
+                            final groupPayables = summary?['total_payables'] as num? ?? 0;
+                            final chipBg = isDark
+                                ? Colors.white.withOpacity(0.08)
+                                : const Color(0xFFF1F5F9);
+                            final chipBorder = isDark
+                                ? Colors.white.withOpacity(0.14)
+                                : const Color(0xFFCBD5E1);
+                            Widget buildKpiPill({
+                              required String label,
+                              required Widget valueWidget,
+                              required IconData icon,
+                              required Color accent,
+                            }) {
+                              return Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                                decoration: BoxDecoration(
+                                  color: chipBg,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: chipBorder),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(icon, size: 13, color: accent),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      '$label: ',
+                                      style: GoogleFonts.inter(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: isDark ? Colors.white70 : mutedCol,
+                                      ),
+                                    ),
+                                    valueWidget,
+                                  ],
+                                ),
+                              );
+                            }
+
+                            final netPositive = groupNetProfit >= 0;
+                            return Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                buildKpiPill(
+                                  label: 'Net Profit',
+                                  icon: netPositive ? Icons.trending_up_rounded : Icons.trending_down_rounded,
+                                  accent: netPositive ? AppColors.success : AppColors.danger,
+                                  valueWidget: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      AmountText(
+                                        amount: groupNetProfit,
+                                        color: netPositive
+                                            ? (isDark ? const Color(0xFF34D399) : const Color(0xFF059669))
+                                            : AppColors.danger,
+                                        style: GoogleFonts.inter(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w800,
+                                          color: netPositive
+                                              ? (isDark ? const Color(0xFF34D399) : const Color(0xFF059669))
+                                              : AppColors.danger,
+                                        ),
+                                      ),
+                                      Text(
+                                        ' (${groupMarginPct.toStringAsFixed(1)}%)',
+                                        style: GoogleFonts.inter(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: isDark ? Colors.white70 : mutedCol,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                buildKpiPill(
+                                  label: 'Collection',
+                                  icon: Icons.check_circle_outline_rounded,
+                                  accent: AppColors.primary,
+                                  valueWidget: Text(
+                                    '${groupCollectionPct.toStringAsFixed(1)}%',
+                                    style: GoogleFonts.inter(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                      color: isDark ? Colors.white : textCol,
+                                    ),
+                                  ),
+                                ),
+                                buildKpiPill(
+                                  label: 'Expenses',
+                                  icon: Icons.receipt_long_rounded,
+                                  accent: AppColors.warning,
+                                  valueWidget: AmountText(
+                                    amount: groupExpenses,
+                                    color: isDark ? const Color(0xFFFCD34D) : const Color(0xFFB45309),
+                                    style: GoogleFonts.inter(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                      color: isDark ? const Color(0xFFFCD34D) : const Color(0xFFB45309),
+                                    ),
+                                  ),
+                                ),
+                                buildKpiPill(
+                                  label: 'Payables',
+                                  icon: Icons.outbound_rounded,
+                                  accent: AppColors.danger,
+                                  valueWidget: AmountText(
+                                    amount: groupPayables,
+                                    color: isDark ? const Color(0xFFFCA5A5) : const Color(0xFFDC2626),
+                                    style: GoogleFonts.inter(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                      color: isDark ? const Color(0xFFFCA5A5) : const Color(0xFFDC2626),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 12),
                         // Mini Sparkline preview for Group Turnover
                         SizedBox(
                           height: 24,
@@ -560,176 +1242,120 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
                 ),
                 const SizedBox(height: 18),
 
-                // 2. Section Header with Navigation Hint
+                // Whole Company Insights Charts & Analytics Suite
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
+                    Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: AppColors.primary.withOpacity(0.12),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Icon(Icons.insights_rounded, size: 16, color: AppColors.primary),
+                    ),
+                    const SizedBox(width: 8),
                     Expanded(
-                      child: Row(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Container(
-                            padding: const EdgeInsets.all(6),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF6366F1).withOpacity(0.15),
-                              borderRadius: BorderRadius.circular(8),
+                          Text(
+                            'WHOLE COMPANY INSIGHTS & GRAPHS',
+                            style: GoogleFonts.inter(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.7,
+                              color: textCol,
                             ),
-                            child: const Icon(Icons.dashboard_customize_rounded, size: 16, color: Color(0xFF6366F1)),
                           ),
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: Text(
-                              'Company Workspaces',
-                              style: GoogleFonts.inter(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w800,
-                                color: textCol,
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                          Text(
+                            'Consolidated revenue, collections, 6-month P&L & entity comparison',
+                            style: GoogleFonts.inter(fontSize: 10.5, color: mutedCol),
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Text(
-                      'Square Cards & Insights',
-                      style: GoogleFonts.inter(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: mutedCol,
-                      ),
-                    ),
                   ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
+                LayoutBuilder(
+                  builder: (ctx, constraints) {
+                    final dailyCard = GroupDailyTrendChartCard(
+                      series: dailySeries,
+                      selectedDays: _selectedChartDays,
+                      onDaysChanged: (days) {
+                        setState(() => _selectedChartDays = days);
+                        _loadWorkspaceData();
+                      },
+                      isDark: isDark,
+                      cardBg: cardBg,
+                      borderCol: borderCol,
+                      textCol: textCol,
+                      mutedCol: mutedCol,
+                    );
+                    final donutCard = GroupRevenueDonutChartCard(
+                      distribution: revenueDistribution,
+                      totalTurnover: groupTurnover.toDouble(),
+                      isDark: isDark,
+                      cardBg: cardBg,
+                      borderCol: borderCol,
+                      textCol: textCol,
+                      mutedCol: mutedCol,
+                    );
+                    final monthlyCard = GroupMonthlyPerformanceChartCard(
+                      monthlyTrend: monthlyTrend,
+                      isDark: isDark,
+                      cardBg: cardBg,
+                      borderCol: borderCol,
+                      textCol: textCol,
+                      mutedCol: mutedCol,
+                    );
+                    final compareCard = GroupEntityComparisonChartCard(
+                      distribution: revenueDistribution,
+                      isDark: isDark,
+                      cardBg: cardBg,
+                      borderCol: borderCol,
+                      textCol: textCol,
+                      mutedCol: mutedCol,
+                    );
 
-                // 3. Responsive Layout: Swipeable Carousel on Mobile, Multi-Column Square Grid on Tablet/Desktop
-                if (companies.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 40),
-                    child: Center(
-                      child: Text(
-                        'No companies assigned to your profile.',
-                        style: TextStyle(color: mutedCol),
-                      ),
-                    ),
-                  )
-                else
-                  Builder(
-                    builder: (context) {
-                      final availableWidth = MediaQuery.sizeOf(context).width;
-                      final isTabletOrDesktop = availableWidth >= 680;
-
-                      if (isTabletOrDesktop) {
-                        // Tablet/Desktop: 3-column square cards grid
-                        final crossAxisCount = availableWidth >= 950 ? 3 : 2;
-                        return GridView.builder(
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: crossAxisCount,
-                            crossAxisSpacing: 16,
-                            mainAxisSpacing: 16,
-                            childAspectRatio: 0.80,
+                    if (constraints.maxWidth >= 820) {
+                      return Column(
+                        children: [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(child: dailyCard),
+                              const SizedBox(width: 14),
+                              Expanded(child: donutCard),
+                            ],
                           ),
-                          itemCount: companies.length,
-                          itemBuilder: (context, index) {
-                            return _buildSquareCompanyCard(
-                              context: context,
-                              company: companies[index],
-                              isDark: isDark,
-                              textCol: textCol,
-                              mutedCol: mutedCol,
-                            );
-                          },
-                        );
-                      } else {
-                        // Mobile: Modern Swipeable PageView Carousel with Indicator Dots & Arrows
-                        return Column(
-                          children: [
-                            SizedBox(
-                              height: 410,
-                              child: PageView.builder(
-                                controller: _pageController,
-                                itemCount: companies.length,
-                                onPageChanged: (index) {
-                                  setState(() => _currentPage = index);
-                                },
-                                itemBuilder: (context, index) {
-                                  return Padding(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                                    child: _buildSquareCompanyCard(
-                                      context: context,
-                                      company: companies[index],
-                                      isDark: isDark,
-                                      textCol: textCol,
-                                      mutedCol: mutedCol,
-                                    ),
-                                  );
-                                },
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            // Modern Navigation Bar with Dot Indicators & Swipe Arrows
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                IconButton(
-                                  icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 14),
-                                  onPressed: _currentPage > 0
-                                      ? () {
-                                          _pageController.previousPage(
-                                            duration: const Duration(milliseconds: 300),
-                                            curve: Curves.easeInOut,
-                                          );
-                                        }
-                                      : null,
-                                  color: textCol,
-                                  tooltip: 'Previous Company',
-                                ),
-                                const SizedBox(width: 8),
-                                ...List.generate(companies.length, (index) {
-                                  final isActive = index == _currentPage;
-                                  return AnimatedContainer(
-                                    duration: const Duration(milliseconds: 250),
-                                    margin: const EdgeInsets.symmetric(horizontal: 4),
-                                    height: 8,
-                                    width: isActive ? 24 : 8,
-                                    decoration: BoxDecoration(
-                                      color: isActive
-                                          ? const Color(0xFF6366F1)
-                                          : (isDark ? Colors.white24 : Colors.black12),
-                                      borderRadius: BorderRadius.circular(4),
-                                    ),
-                                  );
-                                }),
-                                const SizedBox(width: 8),
-                                IconButton(
-                                  icon: const Icon(Icons.arrow_forward_ios_rounded, size: 14),
-                                  onPressed: _currentPage < companies.length - 1
-                                      ? () {
-                                          _pageController.nextPage(
-                                            duration: const Duration(milliseconds: 300),
-                                            curve: Curves.easeInOut,
-                                          );
-                                        }
-                                      : null,
-                                  color: textCol,
-                                  tooltip: 'Next Company',
-                                ),
-                              ],
-                            ),
-                            Text(
-                              'Swipe left or right to switch entities (${_currentPage + 1} of ${companies.length})',
-                              style: GoogleFonts.inter(fontSize: 11, color: mutedCol, fontWeight: FontWeight.w500),
-                            ),
-                          ],
-                        );
-                      }
-                    },
-                  ),
+                          const SizedBox(height: 14),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(child: monthlyCard),
+                              const SizedBox(width: 14),
+                              Expanded(child: compareCard),
+                            ],
+                          ),
+                        ],
+                      );
+                    }
 
-                const SizedBox(height: 24),
+                    return Column(
+                      children: [
+                        dailyCard,
+                        const SizedBox(height: 12),
+                        donutCard,
+                        const SizedBox(height: 12),
+                        monthlyCard,
+                        const SizedBox(height: 12),
+                        compareCard,
+                      ],
+                    );
+                  },
+                ),
+                const SizedBox(height: 20),
 
                 // 4. Group Revenue Share & Multi-Vertical Insights Chart Card
                 _buildGroupRevenueShareGraphCard(
@@ -769,12 +1395,223 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
                   groupCashBank: groupCashBank,
                   groupReceivables: groupReceivables,
                 ),
+                ], // end if (companies.isNotEmpty)
 
                 const SizedBox(height: 30),
               ],
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildFreshOnboardingHero({
+    required BuildContext context,
+    required bool isDark,
+    required Color cardBg,
+    required Color borderCol,
+    required Color textCol,
+    required Color mutedCol,
+  }) {
+    final starters = [
+      (
+        title: 'Bulk Water Tankers',
+        subtitle: 'KL trips, compartments & pickup points',
+        industry: 'bulk_water',
+        icon: Icons.local_shipping_rounded,
+        color: const Color(0xFF0284C7),
+      ),
+      (
+        title: '20L Packaged Water',
+        subtitle: 'Jar beat routes, deposits & empties',
+        industry: 'packaged_water',
+        icon: Icons.water_drop_rounded,
+        color: const Color(0xFF2563EB),
+      ),
+      (
+        title: 'Cafe & Bakery POS',
+        subtitle: 'Touch POS, KOT kitchen & drawer',
+        industry: 'cafe_bakery',
+        icon: Icons.local_cafe_rounded,
+        color: AppColors.chaiPrimary,
+      ),
+      (
+        title: 'General / Retail Trade',
+        subtitle: 'Invoices, stock, suppliers & GST books',
+        industry: 'general',
+        icon: Icons.storefront_rounded,
+        color: AppColors.primary,
+      ),
+    ];
+
+    return Container(
+      key: const Key('fresh_workspace_onboarding_hero'),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: borderCol),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.05),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: AppColors.primary.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        'FRESH ERP INSTANCE READY',
+                        style: AppTypography.caption.copyWith(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.6,
+                          color: AppColors.primary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Set Up Your First Company',
+                      style: AppTypography.title.copyWith(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w900,
+                        color: textCol,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Pick your business vertical below to auto-provision branches, warehouses, GST series, and operational dashboards in one step.',
+                      style: AppTypography.body.copyWith(
+                        fontSize: 13,
+                        height: 1.4,
+                        color: mutedCol,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (MediaQuery.sizeOf(context).width >= 600) ...[
+                const SizedBox(width: 16),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: borderCol),
+                  ),
+                  child: WorkspaceHeroVectorArt(isDark: isDark, width: 190, height: 88),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 16),
+          LayoutBuilder(
+            builder: (ctx, constraints) {
+              final twoCols = constraints.maxWidth >= 560;
+              final tileW = twoCols ? (constraints.maxWidth - 12) / 2 : constraints.maxWidth;
+              return Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: starters.map((s) {
+                  return SizedBox(
+                    width: tileW,
+                    child: Material(
+                      color: isDark ? Colors.white.withValues(alpha: 0.04) : const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(16),
+                      child: InkWell(
+                        onTap: () => CompanySwitcherSheet.showCreateCompanyModal(
+                          context,
+                          ref,
+                          initialIndustry: s.industry,
+                        ),
+                        borderRadius: BorderRadius.circular(16),
+                        child: Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: borderCol),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 42,
+                                height: 42,
+                                decoration: BoxDecoration(
+                                  color: s.color.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Icon(s.icon, color: s.color, size: 22),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      s.title,
+                                      style: GoogleFonts.inter(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: textCol,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      s.subtitle,
+                                      style: GoogleFonts.inter(
+                                        fontSize: 11.5,
+                                        color: mutedCol,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Icon(Icons.arrow_forward_ios_rounded, size: 14, color: mutedCol),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              );
+            },
+          ),
+          const SizedBox(height: 18),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              FilledButton.icon(
+                onPressed: () => CompanySwitcherSheet.showCreateCompanyModal(context, ref),
+                icon: const Icon(Icons.add_business_rounded, size: 18),
+                label: const Text('Create First Company'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => GuidedSetupTourSheet.show(context),
+                icon: const Icon(Icons.auto_stories_rounded, size: 18),
+                label: const Text('Launch 10-Step Setup Guide'),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -1511,81 +2348,92 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
     required Color mutedCol,
   }) {
     final industry = company.industry ?? '';
+    final nameLower = company.name.toLowerCase();
+    final isDrinka = industry == 'packaged_water' ||
+        nameLower.contains('drinka') ||
+        nameLower.contains('mineral') ||
+        nameLower.contains('20l') ||
+        nameLower.contains('can');
+    final isDkGroup = industry == 'bulk_water' ||
+        nameLower.contains('dk') ||
+        nameLower.contains('tanker') ||
+        industry == 'general' ||
+        industry.isEmpty;
 
-    // Color Theme, Icons, and Operational Profile
+    final vectorIndustry = switch (industry) {
+      'cafe_bakery' || 'packaged_water' || 'bulk_water' => industry,
+      _ => isDrinka ? 'packaged_water' : (isDkGroup && industry == 'bulk_water' ? 'bulk_water' : 'general'),
+    };
+
+    // Calibrated architectural tokens (Zero generic AI purple)
     final (
       badgeLabel,
       iconData,
       primaryColor,
-      gradientColors,
+      bannerBg,
       cartInsightTitle,
       cartInsightValue,
       opFeature1,
-      opFeature2,
     ) = switch (industry) {
       'cafe_bakery' => (
           'Bakery & POS',
           Icons.restaurant_rounded,
-          const Color(0xFFD97706),
-          isDark
-              ? [const Color(0xFF78350F).withOpacity(0.4), const Color(0xFF1E1610)]
-              : [const Color(0xFFFEF3C7), Colors.white],
+          const Color(0xFFC2542D),
+          isDark ? const Color(0xFF281A14) : const Color(0xFFFFF7ED),
           'POS Carts & Counter Bills',
           'Touch Billing Active',
           'Kitchen Display & Dining Orders',
-          'Instant KOT & Table Checkout',
         ),
       'bulk_water' => (
-          'Bulk Tankers (16-40 KL)',
-          Icons.fire_truck_rounded,
-          const Color(0xFF2563EB),
-          isDark
-              ? [const Color(0xFF1E3A8A).withOpacity(0.4), const Color(0xFF0F172A)]
-              : [const Color(0xFFDBEAFE), Colors.white],
-          'Fleet Logistics & Decanting',
-          'Anti-Siphon Gate Active',
-          'Heavy Borewell Tanker Trips',
-          'Live Decanting Flow Telemetry',
+          'DK Tanker Logistics (16-40 KL)',
+          Icons.local_shipping_rounded,
+          AppColors.dkBrandGreen,
+          isDark ? const Color(0xFF142211) : const Color(0xFFF2F9EC),
+          'Tanker Dispatch & Decanting',
+          'Multi-Segment Trips Active',
+          'Compartment Tankers & Meter Audit',
         ),
       'packaged_water' => (
-          'Packaged Water (Cans & Bottles)',
+          'Drinka 20L Can Delivery',
           Icons.water_drop_rounded,
-          const Color(0xFF0284C7),
-          isDark
-              ? [const Color(0xFF075985).withOpacity(0.4), const Color(0xFF082F49).withOpacity(0.6)]
-              : [const Color(0xFFE0F2FE), Colors.white],
-          'Tata Ace Beat Routes',
-          'Daily Can Custody & Deposits',
-          '60-84 Can Van Distribution',
-          'Empty Jar Balance & Surrender',
+          AppColors.drinkaBrandBlue,
+          isDark ? const Color(0xFF0E212E) : const Color(0xFFF0F9FF),
+          'Drinka Route Beats & Can Carts',
+          'Tata Ace Van Manifest Active',
+          'Can Delivery, Deposit & Empty Reconcile',
         ),
       'textile' => (
           'Textile & Fabric Loom',
           Icons.inventory_2_rounded,
-          const Color(0xFF7C3AED),
-          isDark
-              ? [const Color(0xFF5B21B6).withOpacity(0.4), const Color(0xFF1E1B4B)]
-              : [const Color(0xFFEDE9FE), Colors.white],
+          const Color(0xFF0F766E),
+          isDark ? const Color(0xFF0E2322) : const Color(0xFFF0FDFA),
           'Bale & Yard Inventory',
           'Wholesale DC & Loom Rolls',
-          'Fabric Quality & Shade Grading',
-          'GST E-Way Bill & Challan',
+          'Fabric Grading & GST E-Way Bill',
         ),
       _ => (
-          'Enterprise Workspace',
-          Icons.business_rounded,
-          const Color(0xFF6366F1),
-          isDark
-              ? [const Color(0xFF3730A3).withOpacity(0.4), const Color(0xFF0F172A)]
-              : [const Color(0xFFEEF2FF), Colors.white],
+          isDrinka
+              ? 'Drinka 20L Can Delivery'
+              : (isDkGroup ? 'DK Enterprises Group' : 'Enterprise Workspace'),
+          isDrinka ? Icons.water_drop_rounded : Icons.business_rounded,
+          isDrinka
+              ? AppColors.drinkaBrandBlue
+              : (isDkGroup ? AppColors.dkBrandGreen : const Color(0xFF334155)),
+          isDark ? const Color(0xFF16202C) : const Color(0xFFF8FAFC),
           'General Operations',
           'Multi-Branch Consolidated',
-          'Standard Sales & Expenses',
-          'Double-Entry Audit Ledger',
+          'Sales, Purchases & Double-Entry Ledger',
         ),
     };
 
-    // Find company specific metrics if available in workspace data
+    final authState = ref.read(authNotifierProvider);
+    final isCurrentCompany = authState.activeCompany?.id == company.id;
+    final compBranches = company.branches;
+    final primaryBranch = compBranches.isNotEmpty
+        ? (compBranches.where((b) => isCurrentCompany && b.id == authState.activeBranch?.id).firstOrNull ??
+            compBranches.first)
+        : null;
+
     final compDataList = (_workspaceData?['companies'] as List<dynamic>?) ?? [];
     Map<String, dynamic>? matchData;
     for (final item in compDataList) {
@@ -1595,236 +2443,136 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
       }
     }
 
-    final metrics = matchData?['metrics'] is Map
-        ? matchData!['metrics'] as Map
-        : <String, dynamic>{};
+    final metrics = matchData?['metrics'] is Map ? matchData!['metrics'] as Map : <String, dynamic>{};
     final turnover = metrics['sales_turnover'] as num? ?? 0;
     final cashBank = metrics['cash_and_bank'] as num? ?? 0;
     final receivables = metrics['receivables'] as num? ?? 0;
+    final surfaceBg = isDark ? AppColors.darkCard : Colors.white;
+    final hairline = isDark ? AppColors.darkBorder : const Color(0xFFE4E4E7);
 
     return Container(
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: gradientColors,
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
+        color: surfaceBg,
         borderRadius: BorderRadius.circular(20),
         border: Border.all(
-          color: primaryColor.withOpacity(isDark ? 0.4 : 0.3),
-          width: 1.5,
+          color: isCurrentCompany
+              ? primaryColor.withValues(alpha: 0.65)
+              : primaryColor.withValues(alpha: isDark ? 0.32 : 0.22),
+          width: isCurrentCompany ? 1.8 : 1.3,
         ),
         boxShadow: [
           BoxShadow(
-            color: primaryColor.withOpacity(0.08),
+            color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.05),
             blurRadius: 16,
-            offset: const Offset(0, 4),
+            offset: const Offset(0, 6),
           ),
         ],
       ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: () => _selectCompany(context, company),
-          borderRadius: BorderRadius.circular(20),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(19),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: () => _selectCompany(context, company),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // 1. Header: Icon + Badge + Company Name
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      width: 48,
-                      height: 48,
-                      decoration: BoxDecoration(
-                        color: primaryColor.withOpacity(0.18),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: primaryColor.withOpacity(0.4)),
-                      ),
-                      child: Icon(iconData, color: primaryColor, size: 26),
+                // 1. Bespoke Vector Header Canvas
+                Container(
+                  height: 92,
+                  padding: const EdgeInsets.fromLTRB(14, 12, 10, 10),
+                  decoration: BoxDecoration(
+                    color: bannerBg,
+                    border: Border(
+                      bottom: BorderSide(color: primaryColor.withValues(alpha: 0.16)),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
+                  ),
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Positioned(
+                        right: -4,
+                        bottom: -6,
+                        child: VerticalVectorIllustration(
+                          industry: vectorIndustry,
+                          accentColor: primaryColor,
+                          isDark: isDark,
+                          width: 152,
+                          height: 82,
+                        ),
+                      ),
+                      Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            width: 48,
+                            height: 48,
+                            padding: const EdgeInsets.all(4),
                             decoration: BoxDecoration(
-                              color: primaryColor.withOpacity(0.15),
-                              borderRadius: BorderRadius.circular(6),
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: primaryColor.withValues(alpha: 0.35)),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.08),
+                                  blurRadius: 8,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ],
                             ),
-                            child: Text(
-                              badgeLabel,
-                              style: GoogleFonts.inter(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w800,
-                                color: primaryColor,
-                              ),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: isDrinka
+                                  ? Image.asset('assets/images/drinka_logo.png', fit: BoxFit.contain)
+                                  : (isDkGroup
+                                      ? Image.asset('assets/images/dk_logo.png', fit: BoxFit.contain)
+                                      : Container(
+                                          color: primaryColor.withValues(alpha: 0.12),
+                                          child: Icon(iconData, color: primaryColor, size: 24),
+                                        )),
                             ),
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            company.name,
-                            style: GoogleFonts.inter(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w900,
-                              color: textCol,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 14),
-
-                // 2. Financial Metrics HUD (Turnover, Cash & Bank, Receivables)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF0F172A).withOpacity(0.7) : Colors.white.withOpacity(0.9),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: primaryColor.withOpacity(0.2)),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('Turnover', style: TextStyle(fontSize: 10, color: mutedCol)),
-                            const SizedBox(height: 2),
-                            AmountText(
-                              amount: turnover,
-                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: textCol),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Container(width: 1, height: 24, color: mutedCol.withOpacity(0.3)),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('Cash & Bank', style: TextStyle(fontSize: 10, color: mutedCol)),
-                            const SizedBox(height: 2),
-                            AmountText(
-                              amount: cashBank,
-                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.success),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Container(width: 1, height: 24, color: mutedCol.withOpacity(0.3)),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('Receivables', style: TextStyle(fontSize: 10, color: mutedCol)),
-                            const SizedBox(height: 2),
-                            AmountText(
-                              amount: receivables,
-                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.warning),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                const SizedBox(height: 12),
-
-                // 3. Operational Carts & Vertical Insights Block
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: primaryColor.withOpacity(isDark ? 0.08 : 0.06),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: primaryColor.withOpacity(0.18)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(Icons.insights_rounded, size: 14, color: primaryColor),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 10),
                           Expanded(
-                            child: Text(
-                              cartInsightTitle,
-                              style: GoogleFonts.inter(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w800,
-                                color: primaryColor,
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      InkWell(
-                        onTap: () {
-                          final targetRoute = switch (industry) {
-                            'packaged_water' => '/operations/driver-manifest',
-                            'bulk_water' => '/operations/tanker-dashboard',
-                            'cafe_bakery' => '/operations/cafe-pos',
-                            _ => '/modules',
-                          };
-                          _selectCompanyAndOpen(context, company, targetRoute);
-                        },
-                        borderRadius: BorderRadius.circular(6),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-                          decoration: BoxDecoration(
-                            color: primaryColor.withOpacity(0.15),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            cartInsightValue,
-                            style: GoogleFonts.inter(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              color: primaryColor,
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          const Icon(Icons.check_circle_outline_rounded, size: 13, color: AppColors.success),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              opFeature1,
-                              style: GoogleFonts.inter(fontSize: 11, color: textCol),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          const Icon(Icons.check_circle_outline_rounded, size: 13, color: AppColors.success),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              opFeature2,
-                              style: GoogleFonts.inter(fontSize: 11, color: textCol),
-                              overflow: TextOverflow.ellipsis,
+                            child: Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: surfaceBg.withValues(alpha: isDark ? 0.85 : 0.92),
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(color: primaryColor.withValues(alpha: 0.3)),
+                                  ),
+                                  child: Text(
+                                    badgeLabel,
+                                    style: AppTypography.caption.copyWith(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w800,
+                                      color: primaryColor,
+                                    ),
+                                  ),
+                                ),
+                                if ((company.code ?? '').trim().isNotEmpty)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: isDark ? Colors.black45 : Colors.white.withValues(alpha: 0.85),
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(color: hairline),
+                                    ),
+                                    child: Text(
+                                      company.code!,
+                                      style: const TextStyle(
+                                        fontFamily: AppTypography.fontMono,
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                              ],
                             ),
                           ),
                         ],
@@ -1833,73 +2581,315 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
                   ),
                 ),
 
-                const Spacer(),
-
-                // 4. Action Buttons: Optional "GPS Map" (for water verticals) + "Open Workspace"
-                Row(
-                  children: [
-                    if (industry == 'bulk_water' || industry == 'packaged_water') ...[
-                      OutlinedButton.icon(
-                        onPressed: () => _selectCompanyAndOpen(
-                          context,
-                          company,
-                          '/fleet/gps?mode=$industry',
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: primaryColor,
-                          side: BorderSide(color: primaryColor.withOpacity(0.55)),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 11,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                        icon: const Icon(Icons.radar_rounded, size: 16),
-                        label: Text(
-                          'GPS Map',
-                          style: GoogleFonts.inter(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                    Expanded(
-                      child: ElevatedButton(
-                        onPressed: () => _selectCompany(context, company),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: primaryColor,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          elevation: 0,
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
+                // 2. Card Body
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
                           children: [
-                            Flexible(
+                            Expanded(
                               child: Text(
-                                'Open Workspace',
+                                company.name,
+                                style: AppTypography.section.copyWith(
+                                  fontSize: 15.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: textCol,
+                                ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: GoogleFonts.inter(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            if (isCurrentCompany)
+                              Container(
+                                margin: const EdgeInsets.only(left: 6),
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: AppColors.success.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: const Text(
+                                  'ACTIVE',
+                                  style: TextStyle(
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppColors.success,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+
+                        // Inline Branch Pill + 1-tap Edit / Add Branch
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF6F7F9),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: hairline),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(Icons.account_tree_rounded, size: 13.5, color: primaryColor),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  primaryBranch != null
+                                      ? '${primaryBranch.name}${compBranches.length > 1 ? ' (+${compBranches.length - 1})' : ''}'
+                                      : 'No branch yet',
+                                  style: AppTypography.caption.copyWith(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: textCol,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              if (primaryBranch != null)
+                                InkWell(
+                                  onTap: () async {
+                                    final updated = await CompanySwitcherSheet.showEditBranchModal(
+                                      context,
+                                      ref,
+                                      company: company,
+                                      branch: primaryBranch,
+                                    );
+                                    if (updated != null && mounted) {
+                                      await _loadWorkspaceData();
+                                    }
+                                  },
+                                  borderRadius: BorderRadius.circular(6),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                    child: Icon(Icons.edit_outlined, size: 14, color: mutedCol),
+                                  ),
+                                ),
+                              InkWell(
+                                onTap: () {
+                                  CompanySwitcherSheet.showCreateBranchModal(
+                                    context,
+                                    ref,
+                                    company: company,
+                                  );
+                                },
+                                borderRadius: BorderRadius.circular(6),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                                  child: Icon(Icons.add_circle_outline_rounded, size: 14.5, color: primaryColor),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+
+                        // Tabular Financial HUD
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: isDark ? const Color(0xFF0F172A) : const Color(0xFFFAFAFA),
+                            borderRadius: BorderRadius.circular(11),
+                            border: Border.all(color: hairline),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('Turnover', style: TextStyle(fontSize: 10, color: mutedCol)),
+                                    const SizedBox(height: 2),
+                                    AmountText(
+                                      amount: turnover,
+                                      style: AppTypography.numberInline.copyWith(
+                                        fontSize: 12,
+                                        color: textCol,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Container(width: 1, height: 24, color: hairline),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('Cash & Bank', style: TextStyle(fontSize: 10, color: mutedCol)),
+                                    const SizedBox(height: 2),
+                                    AmountText(
+                                      amount: cashBank,
+                                      style: AppTypography.numberInline.copyWith(
+                                        fontSize: 12,
+                                        color: AppColors.success,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Container(width: 1, height: 24, color: hairline),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('Receivables', style: TextStyle(fontSize: 10, color: mutedCol)),
+                                    const SizedBox(height: 2),
+                                    AmountText(
+                                      amount: receivables,
+                                      style: AppTypography.numberInline.copyWith(
+                                        fontSize: 12,
+                                        color: AppColors.warning,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+
+                        // Operational Focus Strip
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: bannerBg.withValues(alpha: isDark ? 0.65 : 0.75),
+                            borderRadius: BorderRadius.circular(11),
+                            border: Border.all(color: primaryColor.withValues(alpha: 0.16)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      cartInsightTitle,
+                                      style: AppTypography.caption.copyWith(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: primaryColor,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: InkWell(
+                                      onTap: () {
+                                        final targetRoute = switch (industry) {
+                                          'packaged_water' => '/operations/driver-manifest',
+                                          'bulk_water' => '/operations/tanker-dashboard',
+                                          'cafe_bakery' => '/operations/cafe-pos',
+                                          _ => '/modules',
+                                        };
+                                        _selectCompanyAndOpen(context, company, targetRoute);
+                                      },
+                                      borderRadius: BorderRadius.circular(6),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: primaryColor.withValues(alpha: 0.14),
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: Text(
+                                          cartInsightValue,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: primaryColor,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 5),
+                              Row(
+                                children: [
+                                  const Icon(Icons.check_circle_outline_rounded, size: 12.5, color: AppColors.success),
+                                  const SizedBox(width: 5),
+                                  Expanded(
+                                    child: Text(
+                                      opFeature1,
+                                      style: AppTypography.caption.copyWith(fontSize: 10.5, color: textCol),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+
+                        const Spacer(),
+
+                        // Bottom-Aligned CTA Bar
+                        Row(
+                          children: [
+                            if (industry == 'bulk_water' || industry == 'packaged_water') ...[
+                              OutlinedButton.icon(
+                                onPressed: () => _selectCompanyAndOpen(
+                                  context,
+                                  company,
+                                  '/fleet/gps?mode=$industry',
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: primaryColor,
+                                  side: BorderSide(color: primaryColor.withValues(alpha: 0.55)),
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                                ),
+                                icon: const Icon(Icons.radar_rounded, size: 15),
+                                label: const Text(
+                                  'GPS Map',
+                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                            ],
+                            Expanded(
+                              child: ElevatedButton(
+                                onPressed: () => _selectCompany(context, company),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: isDark ? primaryColor : const Color(0xFF18181B),
+                                  foregroundColor: isDark ? Colors.black : Colors.white,
+                                  padding: const EdgeInsets.symmetric(vertical: 12),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                                  elevation: 0,
+                                ),
+                                child: const Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        'Open Workspace',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+                                      ),
+                                    ),
+                                    SizedBox(width: 6),
+                                    Icon(Icons.arrow_forward_rounded, size: 15),
+                                  ],
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 6),
-                            const Icon(Icons.arrow_forward_rounded, size: 16),
                           ],
                         ),
-                      ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ],
             ),

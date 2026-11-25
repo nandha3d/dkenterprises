@@ -11,7 +11,10 @@
 
     <div class="zw-page-head">
         <div><p class="zw-eyebrow"><a href="/workspace">Workspace</a> <span aria-hidden="true">›</span> Settings</p><h1>Company setup</h1><p class="zw-legal">{{ $company['legal_name'] }} · <code>{{ $company['code'] }}</code></p></div>
-        <a class="zw-link" href="{{ route('settings.company') }}">Company profile (address, GSTIN, logo) →</a>
+        <div class="d-flex align-items-center gap-2">
+            <a class="zw-link mr-3" href="{{ route('company.select', ['manage' => 1, 'return' => 'workspace']) }}">+ Create / Manage Companies →</a>
+            <a class="zw-link" href="{{ route('settings.company') }}">Company profile (address, GSTIN, logo) →</a>
+        </div>
     </div>
 
     <section class="zw-panel"><h2>Business details</h2>
@@ -34,14 +37,95 @@
             <a class="zw-link" href="/company/financial-years/setup?company_id={{ $company['id'] }}">Manage financial years →</a>
         </section>
 
-        <section class="zw-panel"><h2>Branches</h2>
-            <ul class="zw-list">@foreach($branches as $branch)<li>{{ $branch->name }}</li>@endforeach</ul>
-            <details><summary>Add branch</summary>
+        <section class="zw-panel" id="branches-panel"><h2>Branches</h2>
+            <ul class="zw-list">
+                @foreach($branches as $branch)
+                    <li style="flex-direction:column;align-items:stretch;gap:6px;">
+                        <div class="d-flex flex-wrap align-items-center justify-content-between" style="gap:6px;">
+                            <div>
+                                <strong>{{ $branch->name }}</strong>
+                                @if(!empty($branch->code))<code>{{ $branch->code }}</code>@endif
+                                @if(!empty($branch->branch_type))<span class="zw-pill">{{ strtoupper($branch->branch_type) }}</span>@endif
+                                @if(!empty($branch->phone) || !empty($branch->address))
+                                    <div class="text-muted small">{{ collect([$branch->phone, $branch->address])->filter()->implode(' · ') }}</div>
+                                @endif
+                            </div>
+                        </div>
+                        <details>
+                            <summary class="zw-link" style="cursor:pointer;font-size:12.5px;">Edit branch details</summary>
+                            <form method="post" action="{{ route('workspace.setup.branch.update', $branch->id) }}?company_id={{ $company['id'] }}" class="mt-2">
+                                @csrf
+                                <input type="hidden" name="target_company_id" value="{{ $company['id'] }}">
+                                <div class="zw-fields">
+                                    <label>Branch Name *<input name="name" value="{{ $branch->name }}" required maxlength="255"></label>
+                                    <label>Code<input name="code" value="{{ $branch->code }}" pattern="[A-Za-z0-9_-]+" maxlength="50"></label>
+                                    <label>Branch Type
+                                        <select name="branch_type">
+                                            @foreach(['branch'=>'Branch Office','depot'=>'Depot / Distribution Hub','plant'=>'Plant / Production Unit','retail_outlet'=>'Retail Outlet / Counter','warehouse'=>'Warehouse / Godown','main'=>'Main / Head Office'] as $btKey => $btLabel)
+                                                <option value="{{ $btKey }}" @selected(($branch->branch_type ?: 'branch') === $btKey)>{{ $btLabel }}</option>
+                                            @endforeach
+                                        </select>
+                                    </label>
+                                    <label>Contact Phone<input name="phone" value="{{ $branch->phone }}" maxlength="50"></label>
+                                    <label>Email<input name="email" type="email" value="{{ $branch->email }}" maxlength="255"></label>
+                                    <label class="zw-wide">Address<textarea name="address" maxlength="1000">{{ $branch->address }}</textarea></label>
+                                </div>
+                                <button class="zw-btn">Save branch changes</button>
+                            </form>
+                        </details>
+                    </li>
+                @endforeach
+            </ul>
+            <details open><summary>Add branch under Main Company / Branch</summary>
                 <form method="post" action="/workspace/setup/branch?company_id={{ $company['id'] }}">@csrf
-                    <div class="zw-fields"><label>Code<input name="code" pattern="[A-Z0-9_-]+" required maxlength="50"></label><label>Name<input name="name" required maxlength="255"></label></div>
+                    <div class="zw-fields">
+                        @if(isset($userCompanies) && $userCompanies->isNotEmpty())
+                            <label>Main Company *
+                                <select name="target_company_id" id="setup_target_company_id" required onchange="syncSetupParentBranches()">
+                                    @foreach($userCompanies as $uComp)
+                                        <option value="{{ $uComp->id }}" @selected($uComp->id == $company['id'])>{{ $uComp->trade_name ?: $uComp->legal_name }} ({{ $uComp->code }})</option>
+                                    @endforeach
+                                </select>
+                            </label>
+                        @endif
+                        @if(isset($mainBranches) && $mainBranches->isNotEmpty())
+                            <label>Main / Parent Branch *
+                                <select name="parent_branch_id" id="setup_parent_branch_id">
+                                    @foreach($mainBranches as $mb)
+                                        <option value="{{ $mb->id }}" data-company-id="{{ $mb->company_id }}" @selected($mb->company_id == $company['id'])>{{ $mb->name }} ({{ $mb->code }} · {{ strtoupper($mb->branch_type ?: 'MAIN') }})</option>
+                                    @endforeach
+                                </select>
+                            </label>
+                        @endif
+                        <label>Branch Name<input name="name" required maxlength="255" placeholder="e.g. North Depot"></label>
+                        <label>Code (auto if blank)<input name="code" pattern="[A-Z0-9_-]+" maxlength="50"></label>
+                        <label>Branch Type<select name="branch_type"><option value="branch">Branch Office</option><option value="depot">Depot / Distribution Hub</option><option value="plant">Plant / Production Unit</option><option value="retail_outlet">Retail Outlet / Counter</option><option value="warehouse">Warehouse / Godown</option><option value="main">Main / Head Office</option></select></label>
+                        <label>Contact Phone<input name="phone" maxlength="50"></label>
+                        <label>Email<input name="email" type="email" maxlength="255"></label>
+                        <label class="zw-wide">Address<textarea name="address" maxlength="1000"></textarea></label>
+                        <label><input type="checkbox" name="create_warehouse" value="1" checked> Auto-create linked warehouse</label>
+                        <label>Warehouse Name (optional)<input name="warehouse_name" maxlength="255"></label>
+                    </div>
                     <button class="zw-btn">Add branch</button>
                 </form>
             </details>
+            <script>
+                function syncSetupParentBranches() {
+                    var compSel = document.getElementById('setup_target_company_id');
+                    var brSel = document.getElementById('setup_parent_branch_id');
+                    if (!compSel || !brSel) return;
+                    var cid = compSel.value;
+                    var matched = null;
+                    Array.from(brSel.options).forEach(function (opt) {
+                        var isMatch = opt.getAttribute('data-company-id') === cid;
+                        opt.hidden = !isMatch;
+                        opt.disabled = !isMatch;
+                        if (isMatch && !matched) matched = opt;
+                    });
+                    if (matched) brSel.value = matched.value;
+                }
+                document.addEventListener('DOMContentLoaded', syncSetupParentBranches);
+            </script>
         </section>
 
         <section class="zw-panel"><h2>Warehouses</h2>

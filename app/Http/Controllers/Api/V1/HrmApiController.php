@@ -13,6 +13,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 
 class HrmApiController extends BaseApiController
@@ -24,55 +25,91 @@ class HrmApiController extends BaseApiController
             return StaffIdentityResolver::resolveLockedCompanyId(Auth::user(), $requestedId);
         }
 
+        if ($requestedId && DB::table('companies')->where('id', $requestedId)->where('status', 'active')->exists()) {
+            return $requestedId;
+        }
+
         $context = $request->attributes->get(\App\Services\Platform\CompanyContext::class);
         if ($context instanceof \App\Services\Platform\CompanyContext) {
             return $context->companyId;
         }
 
-        return 1;
+        $firstActive = DB::table('companies')->where('status', 'active')->orderBy('id')->value('id');
+        return (int) ($firstActive ?: 1);
     }
 
     /**
-     * Resolve plant/branch geofence center and radius for the active company.
+     * Resolve plant/branch geofence center and radius dynamically from branch/company records.
      */
     private function resolveDepotGeofence(int $companyId): array
     {
         $company = DB::table('companies')->where('id', $companyId)->first();
-        $industrySetting = DB::table('company_industry_settings')->where('company_id', $companyId)->first();
-        $profileKey = strtolower((string) ($industrySetting->profile_key ?? ''));
-        $rawTitle = (string) ($company?->trade_name ?: $company?->legal_name ?: $company?->code ?: '');
+        $industrySetting = Schema::hasTable('company_industry_settings')
+            ? DB::table('company_industry_settings')->where('company_id', $companyId)->first()
+            : null;
+        $profileKey = strtolower((string) ($industrySetting->profile_key ?? ($company->industry ?? '')));
+        $rawTitle = trim((string) ($company?->trade_name ?: $company?->legal_name ?: $company?->code ?: ''));
         $name = strtolower($rawTitle);
 
-        if ($profileKey === 'cafe_bakery' || str_contains($name, 'aran') || str_contains($name, 'cafe')) {
-            return [
-                'depot_name' => 'Aran Cafe Counter & Kitchen Hub',
-                'latitude' => 11.3410,
-                'longitude' => 77.7172,
-                'radius_meters' => 150,
-            ];
-        }
-        if ($profileKey === 'bulk_water' || str_contains($name, 'tiruchendur') || str_contains($name, 'murugan') || str_contains($name, 'tmws')) {
-            return [
-                'depot_name' => 'Tiruchendur Murugan Water Supply Mother Plant (Perundurai)',
-                'latitude' => 11.2756,
-                'longitude' => 77.5879,
-                'radius_meters' => 150,
-            ];
-        }
-        if ($profileKey === 'packaged_water' || str_contains($name, 'dk waters') || str_contains($name, 'dkw')) {
-            return [
-                'depot_name' => 'DK Waters RO Plant & Depot Gate',
-                'latitude' => 11.3410,
-                'longitude' => 77.7172,
-                'radius_meters' => 150,
-            ];
+        if ($profileKey === '') {
+            if (str_contains($name, 'cafe') || str_contains($name, 'bakery') || str_contains($name, 'aran')) {
+                $profileKey = 'cafe_bakery';
+            } elseif (str_contains($name, 'tanker') || str_contains($name, 'bulk') || str_contains($name, 'murugan') || str_contains($name, 'stmw') || str_contains($name, 'tmws')) {
+                $profileKey = 'bulk_water';
+            } elseif (str_contains($name, 'drinka') || str_contains($name, 'water')) {
+                $profileKey = 'packaged_water';
+            }
         }
 
+        $branch = null;
+        if (Schema::hasTable('company_branches')) {
+            $branch = DB::table('company_branches')
+                ->where('company_id', $companyId)
+                ->where('is_active', true)
+                ->orderByRaw("CASE WHEN branch_type IN ('main', 'plant', 'depot') THEN 0 ELSE 1 END")
+                ->orderBy('id')
+                ->first();
+        }
+
+        $compSettings = [];
+        if (!empty($company?->settings_json)) {
+            $compSettings = is_array($company->settings_json)
+                ? $company->settings_json
+                : (json_decode((string) $company->settings_json, true) ?: []);
+        }
+
+        $branchLat = ($branch && isset($branch->latitude) && $branch->latitude !== null) ? (float) $branch->latitude : null;
+        $branchLng = ($branch && isset($branch->longitude) && $branch->longitude !== null) ? (float) $branch->longitude : null;
+        $branchRadius = ($branch && isset($branch->radius_meters) && (int) $branch->radius_meters > 0) ? (int) $branch->radius_meters : null;
+
+        $geoLat = $branchLat
+            ?? (isset($compSettings['geofence_lat']) ? (float) $compSettings['geofence_lat'] : null)
+            ?? ($profileKey === 'bulk_water' ? 11.2756 : 11.3410);
+        $geoLng = $branchLng
+            ?? (isset($compSettings['geofence_lng']) ? (float) $compSettings['geofence_lng'] : null)
+            ?? ($profileKey === 'bulk_water' ? 77.5879 : 77.7172);
+        $geoRadius = $branchRadius
+            ?? (isset($compSettings['geofence_radius_meters']) && (int) $compSettings['geofence_radius_meters'] > 0
+                ? (int) $compSettings['geofence_radius_meters']
+                : 150);
+
+        $baseLabel = $rawTitle !== '' ? $rawTitle : ($profileKey === 'packaged_water' ? 'Mineral Water Plant' : 'ERP Plant');
+        $branchSuffix = (!empty($branch?->name) && strtolower($branch->name) !== strtolower($baseLabel))
+            ? " ({$branch->name})"
+            : '';
+
+        $depotName = match ($profileKey) {
+            'cafe_bakery' => "{$baseLabel} Counter & Kitchen Hub{$branchSuffix}",
+            'bulk_water' => "{$baseLabel} Mother Plant & Depot{$branchSuffix}",
+            'packaged_water' => "{$baseLabel} RO Plant & Depot Gate{$branchSuffix}",
+            default => "{$baseLabel} Main Gate{$branchSuffix}",
+        };
+
         return [
-            'depot_name' => ($rawTitle !== '' ? $rawTitle : 'ERP Plant') . ' Main Gate',
-            'latitude' => 11.3410,
-            'longitude' => 77.7172,
-            'radius_meters' => 150,
+            'depot_name' => $depotName,
+            'latitude' => $geoLat,
+            'longitude' => $geoLng,
+            'radius_meters' => $geoRadius,
         ];
     }
 
@@ -94,26 +131,41 @@ class HrmApiController extends BaseApiController
 
     private function resolveActiveEmployee(int $userId, int $companyId): Employee
     {
-        $employee = Employee::where('user_id', $userId)->where('company_id', $companyId)->first()
-            ?? Employee::where('company_id', $companyId)->where('is_active', true)->first();
+        $employee = Employee::withoutGlobalScopes()
+            ->where('user_id', $userId)
+            ->where('company_id', $companyId)
+            ->first()
+            ?? Employee::withoutGlobalScopes()
+                ->where('company_id', $companyId)
+                ->where('is_active', true)
+                ->first();
 
         if ($employee) {
+            if (empty($employee->company_id)) {
+                $employee->forceFill(['company_id' => $companyId])->save();
+            }
             return $employee;
         }
 
-        $deptId = DB::table('departments')->where('company_id', $companyId)->value('id')
-            ?? DB::table('departments')->insertGetId([
-                'name' => 'Operations',
-                'is_active' => 1,
-                'company_id' => $companyId,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
+        $authUser = Auth::user();
+        if ($authUser) {
+            $synced = StaffIdentityResolver::syncUserEmployee($authUser, $companyId);
+            if ($synced) {
+                return $synced;
+            }
+        }
+
+        $deptId = StaffIdentityResolver::resolveOrCreateCompanyDepartment($companyId);
+        $baseEmail = $authUser?->email ?: "staff-u{$userId}-c{$companyId}@erp.local";
+        $candidateEmail = $baseEmail;
+        if (Employee::withoutGlobalScopes()->where('company_id', $companyId)->where('email', $candidateEmail)->exists()) {
+            $candidateEmail = "staff-u{$userId}-c{$companyId}-" . uniqid() . '@erp.local';
+        }
 
         $empId = DB::table('employees')->insertGetId([
-            'name' => Auth::user()?->name ?? 'Staff Employee',
-            'email' => Auth::user()?->email ?? "staff-{$companyId}@erp.local",
-            'phone_number' => Auth::user()?->phone ?? '0000000000',
+            'name' => $authUser?->name ?? 'Staff Employee',
+            'email' => $candidateEmail,
+            'phone_number' => $authUser?->phone ?? '0000000000',
             'department_id' => $deptId,
             'user_id' => $userId,
             'is_active' => 1,
@@ -122,7 +174,7 @@ class HrmApiController extends BaseApiController
             'updated_at' => now(),
         ]);
 
-        return Employee::findOrFail($empId);
+        return Employee::withoutGlobalScopes()->findOrFail($empId);
     }
 
     /**
@@ -147,7 +199,8 @@ class HrmApiController extends BaseApiController
         );
         $withinGeofence = $distanceMeters <= (int) $geofence['radius_meters'];
 
-        $todayAttendance = Attendance::where('date', $today)
+        $todayAttendance = Attendance::withoutGlobalScopes()
+            ->where('date', $today)
             ->where('employee_id', $employeeId)
             ->first();
 
@@ -211,7 +264,8 @@ class HrmApiController extends BaseApiController
         for ($i = 0; $i < 5; $i++) {
             $d = $monday->copy()->addDays($i);
             $dateStr = $d->toDateString();
-            $rec = Attendance::where('date', $dateStr)
+            $rec = Attendance::withoutGlobalScopes()
+                ->where('date', $dateStr)
                 ->where('employee_id', $employeeId)
                 ->first();
             $hours = 0.0;
@@ -300,19 +354,38 @@ class HrmApiController extends BaseApiController
             $note .= " - {$request->note}";
         }
 
-        $attendance = Attendance::where('date', $today)
+        $attCols = array_flip(Schema::getColumnListing('attendances'));
+        $attendance = Attendance::withoutGlobalScopes()
+            ->where('date', $today)
             ->where('employee_id', $employeeId)
             ->first() ?? new Attendance([
                 'date' => $today,
                 'employee_id' => $employeeId,
             ]);
 
-        if (!$attendance->exists || !empty($attendance->checkout)) {
-            $attendance->company_id = $companyId;
+        if (!$attendance->exists || (!empty($attendance->checkout) && $attendance->checkout !== '00:00:00')) {
+            if (isset($attCols['company_id'])) {
+                $attendance->company_id = $companyId;
+            }
             $attendance->user_id = $userId;
             $attendance->checkin = $nowTime;
             $attendance->checkout = null;
             $attendance->status = 1; // Present
+            if (isset($attCols['attendance_status'])) {
+                $attendance->attendance_status = 'present';
+            }
+            if (isset($attCols['source'])) {
+                $attendance->source = 'mobile';
+            }
+            if (isset($attCols['latitude'])) {
+                $attendance->latitude = $lat;
+            }
+            if (isset($attCols['longitude'])) {
+                $attendance->longitude = $lng;
+            }
+            if (isset($attCols['within_geofence'])) {
+                $attendance->within_geofence = $withinGeofence;
+            }
             $attendance->note = $note;
             $attendance->save();
         }
@@ -338,31 +411,9 @@ class HrmApiController extends BaseApiController
             route: '/hrm/attendance'
         );
 
-        $actorUser = Auth::user();
-        $actorDisplayName = $actorUser
-            ? StaffIdentityResolver::resolveDisplayName($actorUser, null, $companyId)
-            : ($employee?->name ?? 'Staff Employee');
-
-        app(ActivityNotificationService::class)->notifyActivity(
-            companyId: $companyId,
-            actorUserId: (int) $userId,
-            actorName: $actorDisplayName,
-            activityType: 'hrm_checkout',
-            title: "{$actorDisplayName} checked out from shift",
-            body: "Completed shift at {$geofence['depot_name']}. Check-in {$attendance->checkin}, Check-out {$attendance->checkout}.",
-            metadata: [
-                'attendance_id' => $attendance->id,
-                'within_geofence' => $withinGeofence,
-                'distance_meters' => $distanceMeters,
-            ],
-            severity: 'info',
-            route: '/hrm/attendance'
-        );
-
         return $this->sendResponse([
             'attendance_id' => $attendance->id,
             'employee_id' => $attendance->employee_id,
-            'employee_name' => $actorDisplayName,
             'employee_name' => $actorDisplayName,
             'date' => $attendance->date,
             'checkin' => $attendance->checkin,
@@ -398,13 +449,25 @@ class HrmApiController extends BaseApiController
         );
         $withinGeofence = $distanceMeters <= (int) $geofence['radius_meters'];
 
-        $attendance = Attendance::where('date', $today)
+        $attCols = array_flip(Schema::getColumnListing('attendances'));
+        $attendance = Attendance::withoutGlobalScopes()
+            ->where('date', $today)
             ->where('employee_id', $employeeId)
             ->first();
 
         if ($attendance) {
-            $attendance->company_id = $companyId;
+            if (isset($attCols['company_id'])) {
+                $attendance->company_id = $companyId;
+            }
             $attendance->checkout = $nowTime;
+            if (isset($attCols['worked_minutes']) && !empty($attendance->checkin)) {
+                try {
+                    $cin = Carbon::parse($today . ' ' . $attendance->checkin);
+                    $cout = Carbon::parse($today . ' ' . $nowTime);
+                    $attendance->worked_minutes = max(0, $cin->diffInMinutes($cout));
+                } catch (\Throwable $e) {
+                }
+            }
             if ($request->filled('odometer_km')) {
                 $attendance->note .= " | Out Odo: {$request->odometer_km} KM";
             }
@@ -422,7 +485,15 @@ class HrmApiController extends BaseApiController
                 'status' => 1,
                 'note' => 'Auto created on checkout',
             ]);
-            $attendance->company_id = $companyId;
+            if (isset($attCols['company_id'])) {
+                $attendance->company_id = $companyId;
+            }
+            if (isset($attCols['source'])) {
+                $attendance->source = 'mobile';
+            }
+            if (isset($attCols['attendance_status'])) {
+                $attendance->attendance_status = 'present';
+            }
             $attendance->save();
         }
 
@@ -625,6 +696,610 @@ class HrmApiController extends BaseApiController
             ->select('id', 'name', DB::raw('name as type_name'), 'annual_quota as days')
             ->get();
         return $this->sendResponse($types, 'Leave types retrieved');
+    }
+
+    /**
+     * List fleet drivers configured in HRM Staff.
+     */
+    public function driversIndex(Request $request): JsonResponse
+    {
+        $companyId = $this->resolveActiveCompanyId($request);
+        $vType = $request->query('vehicle_type');
+        $dispatchService = app(\App\Services\Water\FleetDispatchService::class);
+        $drivers = $dispatchService->getAvailableDrivers($vType, $companyId, $request->query('date'));
+        return $this->sendResponse($drivers, 'Fleet drivers retrieved successfully');
+    }
+
+    /**
+     * Create driver in Staff / HRM. Enforces Driver role strictly.
+     */
+    public function storeDriver(Request $request): JsonResponse
+    {
+        $companyId = $this->resolveActiveCompanyId($request);
+        $validator = Validator::make($request->all(), [
+            'name' => 'required|string|max:150',
+            'phone' => 'required|string|max:50',
+            'email' => 'nullable|email|max:150',
+            'role_id' => 'nullable|integer',
+            'assigned_vehicle_type' => 'nullable|in:truck,auto,tanker,can_vehicle,both',
+            'license_number' => 'nullable|string|max:64',
+            'license_expiry_date' => 'nullable|date',
+            'basic_salary' => 'nullable|numeric|min:0',
+            'driver_allowance_rate' => 'nullable|numeric|min:0',
+            'driver_allowance_type' => 'nullable|in:per_trip,daily',
+            'default_vehicle_id' => 'nullable|integer',
+        ]);
+        if ($validator->fails()) {
+            return $this->sendError('Validation error', $validator->errors(), 422);
+        }
+
+        StaffIdentityResolver::ensureDriverRoles();
+        $targetRoleId = (int) ($request->input('role_id') ?: DB::table('roles')->whereRaw("LOWER(name) = 'driver'")->value('id') ?: 4);
+
+        $user = StaffIdentityResolver::syncEmployeeUser(
+            new Employee(['name' => $request->name, 'company_id' => $companyId]),
+            $companyId,
+            [
+                'name' => $request->name,
+                'email' => $request->email,
+                'phone' => $request->phone,
+                'role_id' => $targetRoleId,
+                'create_user' => true,
+                'password' => $request->input('password', 'driver123'),
+            ]
+        );
+
+        $employee = StaffIdentityResolver::syncUserEmployee($user, $companyId, array_merge($request->all(), [
+            'role_id' => $targetRoleId,
+            'is_active' => true,
+        ]));
+
+        return $this->sendResponse($employee->load(['user', 'defaultVehicle', 'designation']), 'Driver created and linked to HRM successfully', 201);
+    }
+
+    /**
+     * Update driver configuration in Staff / HRM.
+     */
+    public function updateDriver(Request $request, int $id): JsonResponse
+    {
+        $companyId = $this->resolveActiveCompanyId($request);
+        $employee = Employee::withoutGlobalScopes()->where('company_id', $companyId)->findOrFail($id);
+
+        $validator = Validator::make($request->all(), [
+            'name' => 'sometimes|required|string|max:150',
+            'phone' => 'sometimes|required|string|max:50',
+            'email' => 'nullable|email|max:150',
+            'assigned_vehicle_type' => 'nullable|in:truck,auto,tanker,can_vehicle,both',
+            'license_number' => 'nullable|string|max:64',
+            'license_expiry_date' => 'nullable|date',
+            'basic_salary' => 'nullable|numeric|min:0',
+            'driver_allowance_rate' => 'nullable|numeric|min:0',
+            'driver_allowance_type' => 'nullable|in:per_trip,daily',
+            'default_vehicle_id' => 'nullable|integer',
+            'is_active' => 'nullable|boolean',
+        ]);
+        if ($validator->fails()) {
+            return $this->sendError('Validation error', $validator->errors(), 422);
+        }
+
+        $user = $employee->user;
+        if ($user) {
+            StaffIdentityResolver::syncEmployeeUser($employee, $companyId, [
+                'user_id' => $user->id,
+                'name' => $request->input('name', $employee->name),
+                'email' => $request->input('email', $employee->email),
+                'phone' => $request->input('phone', $employee->phone_number),
+            ]);
+        }
+
+        $updated = StaffIdentityResolver::syncUserEmployee(
+            $user ?: new User(['id' => 0]),
+            $companyId,
+            array_merge($request->all(), ['role_id' => $employee->role_id])
+        );
+
+        return $this->sendResponse($updated->load(['user', 'defaultVehicle', 'designation']), 'Driver updated successfully');
+    }
+
+    /**
+     * List all staff in active company connected to HRM.
+     */
+    public function employeesIndex(Request $request): JsonResponse
+    {
+        $companyId = $this->resolveActiveCompanyId($request);
+        $query = Employee::withoutGlobalScopes()
+            ->with(['user', 'department', 'designation', 'shift', 'defaultVehicle'])
+            ->where('company_id', $companyId);
+
+        if ($request->boolean('active_only', true)) {
+            $query->where('is_active', true);
+        }
+        if ($request->filled('role')) {
+            $r = strtolower(trim((string) $request->query('role')));
+            if ($r === 'driver') {
+                $query->drivers();
+            }
+        }
+
+        $employees = $query->get()->map(function (Employee $emp) {
+            return [
+                'id' => (int) $emp->id,
+                'name' => $emp->name,
+                'email' => $emp->email,
+                'phone' => $emp->phone_number,
+                'staff_id' => $emp->staff_id,
+                'is_active' => (bool) $emp->is_active,
+                'is_driver' => $emp->isDriver(),
+                'role_name' => $emp->role?->name ?? $emp->designation?->name ?? 'Staff',
+                'department' => $emp->department?->name,
+                'designation' => $emp->designation?->name,
+                'shift' => $emp->shift?->name,
+                'basic_salary' => (float) $emp->basic_salary,
+                'assigned_vehicle_type' => $emp->assigned_vehicle_type,
+                'license_number' => $emp->license_number,
+                'license_expiry_date' => $emp->license_expiry_date,
+                'default_vehicle_number' => $emp->defaultVehicle?->vehicle_number,
+                'driver_allowance_rate' => (float) ($emp->driver_allowance_rate ?? 0),
+            ];
+        });
+
+        return $this->sendResponse($employees, 'Company staff list retrieved successfully');
+    }
+
+    /**
+     * Create staff member and connect to HRM and User account.
+     */
+    public function storeEmployee(Request $request): JsonResponse
+    {
+        $companyId = $this->resolveActiveCompanyId($request);
+        $validator = Validator::make($request->all(), [
+            'name' => 'required|string|max:150',
+            'phone' => 'required|string|max:50',
+            'email' => 'nullable|email|max:150',
+            'role_id' => 'nullable|integer',
+            'department_id' => 'nullable|integer',
+            'designation_id' => 'nullable|integer',
+            'shift_id' => 'nullable|integer',
+            'basic_salary' => 'nullable|numeric|min:0',
+        ]);
+        if ($validator->fails()) {
+            return $this->sendError('Validation error', $validator->errors(), 422);
+        }
+
+        $targetRoleId = (int) ($request->input('role_id') ?: 4);
+
+        $user = StaffIdentityResolver::syncEmployeeUser(
+            new Employee(['name' => $request->name, 'company_id' => $companyId]),
+            $companyId,
+            [
+                'name' => $request->name,
+                'email' => $request->email,
+                'phone' => $request->phone,
+                'role_id' => $targetRoleId,
+                'create_user' => true,
+                'password' => $request->input('password', 'staff123'),
+            ]
+        );
+
+        $employee = StaffIdentityResolver::syncUserEmployee($user, $companyId, array_merge($request->all(), [
+            'role_id' => $targetRoleId,
+            'is_active' => true,
+        ]));
+
+        return $this->sendResponse($employee->load(['user', 'department', 'designation', 'shift']), 'Staff member created and connected to HRM', 201);
+    }
+
+    /**
+     * Compute attendance summary over a period.
+     */
+    public function attendanceSummary(Request $request): JsonResponse
+    {
+        $companyId = $this->resolveActiveCompanyId($request);
+        $empId = $request->query('employee_id');
+        $month = $request->query('month', Carbon::now()->format('Y-m'));
+        $start = Carbon::parse($month . '-01')->startOfMonth()->toDateString();
+        $end = Carbon::parse($month . '-01')->endOfMonth()->toDateString();
+
+        $query = DB::table('attendances')
+            ->where('company_id', $companyId)
+            ->whereBetween('date', [$start, $end]);
+
+        if ($empId) {
+            $query->where('employee_id', $empId);
+        }
+
+        $records = $query->get();
+
+        $presentDays = $records->filter(function ($r) {
+            if ($r->attendance_status === 'present') {
+                return true;
+            }
+            if (in_array($r->attendance_status, ['half_day', 'absent', 'on_leave', 'holiday'])) {
+                return false;
+            }
+            return !empty($r->checkin) && (int) ($r->status ?? 0) === 1;
+        })->count();
+        $halfDays = $records->where('attendance_status', 'half_day')->count();
+        $absentDays = $records->where('attendance_status', 'absent')->count();
+        $lateCount = $records->where('is_late', 1)->count();
+        $totalWorkedMinutes = $records->sum('worked_minutes');
+
+        $leaves = DB::table('leaves')
+            ->where('company_id', $companyId)
+            ->where('status', 1)
+            ->when($empId, fn ($q) => $q->where('employee_id', $empId))
+            ->whereDate('start_date', '<=', $end)
+            ->whereDate('end_date', '>=', $start)
+            ->sum('days');
+
+        return $this->sendResponse([
+            'month' => $month,
+            'start_date' => $start,
+            'end_date' => $end,
+            'present_days' => $presentDays,
+            'half_days' => $halfDays,
+            'absent_days' => $absentDays,
+            'paid_leave_days' => (float) $leaves,
+            'late_count' => $lateCount,
+            'total_worked_hours' => round($totalWorkedMinutes / 60, 2),
+            'attendance_records_count' => $records->count(),
+        ], 'Attendance summary computed');
+    }
+
+    /**
+     * Dynamic payroll calculation preview driven by attendance, overtime, allowances & deductions.
+     */
+    public function calculatePayrollPreview(Request $request): JsonResponse
+    {
+        $companyId = $this->resolveActiveCompanyId($request);
+        $validator = Validator::make($request->all(), [
+            'employee_id' => 'required|integer',
+            'month' => 'nullable|string',
+            'period_start' => 'nullable|date',
+            'period_end' => 'nullable|date',
+        ]);
+        if ($validator->fails()) {
+            return $this->sendError('Validation error', $validator->errors(), 422);
+        }
+
+        $emp = Employee::withoutGlobalScopes()->where('company_id', $companyId)->findOrFail($request->employee_id);
+        $month = $request->input('month', Carbon::now()->format('Y-m'));
+        $start = $request->input('period_start', Carbon::parse($month . '-01')->startOfMonth()->toDateString());
+        $end = $request->input('period_end', Carbon::parse($month . '-01')->endOfMonth()->toDateString());
+
+        $periodDays = Carbon::parse($start)->diffInDays(Carbon::parse($end)) + 1;
+        $basicSalary = (float) $emp->basic_salary;
+        $dailyRate = $periodDays > 0 ? round($basicSalary / $periodDays, 2) : 0;
+
+        // Fetch attendance in period
+        $attendances = DB::table('attendances')
+            ->where('employee_id', $emp->id)
+            ->whereBetween('date', [$start, $end])
+            ->get();
+
+        $presentDays = (float) $attendances->filter(function ($r) {
+            if ($r->attendance_status === 'present') {
+                return true;
+            }
+            if (in_array($r->attendance_status, ['half_day', 'absent', 'on_leave', 'holiday'])) {
+                return false;
+            }
+            return !empty($r->checkin) && (int) ($r->status ?? 0) === 1;
+        })->count();
+        $halfDays = (float) $attendances->where('attendance_status', 'half_day')->count();
+        $absentDays = (float) $attendances->where('attendance_status', 'absent')->count();
+        $lateCount = (int) $attendances->where('is_late', 1)->count();
+
+        // Approved paid leaves
+        $paidLeaves = (float) DB::table('leaves')
+            ->where('employee_id', $emp->id)
+            ->where('status', 1)
+            ->whereDate('start_date', '<=', $end)
+            ->whereDate('end_date', '>=', $start)
+            ->sum('days');
+
+        // Overtime hours & amount
+        $otHours = (float) (Schema::hasTable('overtimes')
+            ? DB::table('overtimes')
+                ->where('employee_id', $emp->id)
+                ->whereBetween('date', [$start, $end])
+                ->sum('hours')
+            : 0);
+        $hourlyRate = $dailyRate > 0 ? round($dailyRate / 8, 2) : 0;
+        $otAmount = round($otHours * $hourlyRate * 1.5, 2);
+
+        // Driver completed trip allowance
+        $completedTripsCount = 0;
+        $tripAllowanceRate = (float) ($emp->driver_allowance_rate ?? 0);
+        if ($emp->isDriver() && $tripAllowanceRate > 0) {
+            $tankerTrips = Schema::hasTable('water_tanker_trips')
+                ? DB::table('water_tanker_trips')
+                    ->where(fn ($q) => $q->where('driver_employee_id', $emp->id)->orWhere('driver_user_id', $emp->user_id))
+                    ->whereIn('status', ['delivered', 'completed'])
+                    ->whereBetween('created_at', [$start . ' 00:00:00', $end . ' 23:59:59'])
+                    ->count()
+                : 0;
+            $canTrips = Schema::hasTable('water_can_deliveries')
+                ? DB::table('water_can_deliveries')
+                    ->where(fn ($q) => $q->where('driver_employee_id', $emp->id)->orWhere('driver_user_id', $emp->user_id))
+                    ->whereIn('status', ['delivered', 'completed'])
+                    ->whereBetween('created_at', [$start . ' 00:00:00', $end . ' 23:59:59'])
+                    ->count()
+                : 0;
+            $completedTripsCount = $tankerTrips + $canTrips;
+        }
+        $tripAllowanceAmount = round($completedTripsCount * $tripAllowanceRate, 2);
+
+        // Calculate Gross
+        $earnedBasic = round(($presentDays + $paidLeaves + ($halfDays * 0.5)) * $dailyRate, 2);
+        if ($earnedBasic > $basicSalary) {
+            $earnedBasic = $basicSalary;
+        }
+        $grossSalary = round($earnedBasic + $otAmount + $tripAllowanceAmount, 2);
+
+        // Deductions: Advances, Cash shortages, Late/Absent penalties
+        $advanceDeduction = (float) (Schema::hasTable('employee_transactions')
+            ? DB::table('employee_transactions')
+                ->where('employee_id', $emp->id)
+                ->where('is_settled', false)
+                ->where('type', 'debit')
+                ->whereIn('category', ['advance', 'loan'])
+                ->sum('amount')
+            : 0);
+
+        $shortageDeduction = (float) (Schema::hasTable('employee_transactions')
+            ? DB::table('employee_transactions')
+                ->where('employee_id', $emp->id)
+                ->where('is_settled', false)
+                ->where('type', 'debit')
+                ->where('category', 'shortage')
+                ->sum('amount')
+            : 0);
+
+        $lateDeduction = $lateCount > 2 ? round(($lateCount - 2) * ($dailyRate * 0.25), 2) : 0.0;
+        $attendanceDeduction = round(($absentDays * $dailyRate) + ($halfDays * $dailyRate * 0.5) + $lateDeduction, 2);
+
+        $totalDeductions = round($advanceDeduction + $shortageDeduction + $lateDeduction, 2);
+        $netPayable = max(0.0, round($grossSalary - $totalDeductions, 2));
+
+        $breakdown = [
+            'employee' => [
+                'id' => $emp->id,
+                'name' => $emp->name,
+                'designation' => $emp->designation?->name,
+                'is_driver' => $emp->isDriver(),
+            ],
+            'month' => $month,
+            'period_start' => $start,
+            'period_end' => $end,
+            'period_days' => $periodDays,
+            'basic_salary' => $basicSalary,
+            'daily_rate' => $dailyRate,
+            'attendance' => [
+                'present_days' => $presentDays,
+                'half_days' => $halfDays,
+                'absent_days' => $absentDays,
+                'paid_leave_days' => $paidLeaves,
+                'late_count' => $lateCount,
+            ],
+            'earnings' => [
+                'earned_basic' => $earnedBasic,
+                'overtime_hours' => $otHours,
+                'overtime_amount' => $otAmount,
+                'completed_trips' => $completedTripsCount,
+                'trip_allowance_rate' => $tripAllowanceRate,
+                'trip_allowance_amount' => $tripAllowanceAmount,
+                'gross_salary' => $grossSalary,
+            ],
+            'deductions' => [
+                'advance_deduction' => $advanceDeduction,
+                'shortage_deduction' => $shortageDeduction,
+                'late_deduction' => $lateDeduction,
+                'attendance_deduction' => $attendanceDeduction,
+                'total_deductions' => $totalDeductions,
+            ],
+            'net_payable' => $netPayable,
+        ];
+
+        return $this->sendResponse($breakdown, 'Payroll calculated dynamically from attendance');
+    }
+
+    /**
+     * Store and commit calculated payroll with double-entry accounting posting.
+     */
+    public function storePayroll(Request $request): JsonResponse
+    {
+        $companyId = $this->resolveActiveCompanyId($request);
+        $previewResp = $this->calculatePayrollPreview($request);
+        $previewData = json_decode($previewResp->getContent(), true);
+
+        if (!$previewData || empty($previewData['success'])) {
+            return $previewResp;
+        }
+
+        $b = $previewData['data'];
+        $emp = Employee::withoutGlobalScopes()->where('company_id', $companyId)->findOrFail($request->employee_id);
+
+        $refNo = 'PAY-' . strtoupper(date('ym')) . '-' . str_pad((string) $emp->id, 4, '0', STR_PAD_LEFT);
+
+        $accountId = $request->input('account_id');
+        if (!$accountId) {
+            $account = DB::table('accounts')
+                ->where('company_id', $companyId)
+                ->where('is_active', true)
+                ->first();
+            if (!$account) {
+                $account = DB::table('accounts')->first();
+            }
+            $accountId = $account?->id;
+        }
+
+        $payroll = new \App\Models\Payroll([
+            'company_id' => $companyId,
+            'reference_no' => $refNo,
+            'employee_id' => $emp->id,
+            'account_id' => $accountId,
+            'user_id' => Auth::id() ?? 1,
+            'month' => $b['month'],
+            'period_start' => $b['period_start'],
+            'period_end' => $b['period_end'],
+            'basic_salary' => $b['basic_salary'],
+            'present_days' => $b['attendance']['present_days'],
+            'half_days' => $b['attendance']['half_days'],
+            'absent_days' => $b['attendance']['absent_days'],
+            'paid_leave_days' => $b['attendance']['paid_leave_days'],
+            'late_count' => $b['attendance']['late_count'],
+            'overtime_hours' => $b['earnings']['overtime_hours'],
+            'overtime_amount' => $b['earnings']['overtime_amount'],
+            'trip_allowance_amount' => $b['earnings']['trip_allowance_amount'],
+            'gross_salary' => $b['earnings']['gross_salary'],
+            'advance_deduction' => $b['deductions']['advance_deduction'],
+            'shortage_deduction' => $b['deductions']['shortage_deduction'],
+            'attendance_deduction' => $b['deductions']['attendance_deduction'] ?? 0,
+            'total_deductions' => $b['deductions']['total_deductions'],
+            'net_payable' => $b['net_payable'],
+            'amount' => $b['net_payable'],
+            'paying_method' => $request->input('paying_method', 'Cash'),
+            'status' => 'approved',
+            'breakdown_json' => $b,
+            'note' => $request->input('note', "Monthly payroll for {$b['month']}"),
+        ]);
+
+        $payroll->save();
+
+        // Settle employee advance/shortage transactions
+        if (Schema::hasTable('employee_transactions')) {
+            DB::table('employee_transactions')
+                ->where('employee_id', $emp->id)
+                ->where('is_settled', false)
+                ->where('type', 'debit')
+                ->whereIn('category', ['advance', 'loan', 'shortage'])
+                ->update([
+                    'is_settled' => true,
+                    'payroll_id' => $payroll->id,
+                    'updated_at' => now(),
+                ]);
+        }
+
+        // Resolve company context for accounting posting if missing
+        $context = $request->attributes->get(\App\Services\Platform\CompanyContext::class);
+        if (!$context) {
+            $branch = DB::table('company_branches')->where('company_id', $companyId)->where('is_active', true)->first();
+            $fy = DB::table('fiscal_years')->where('company_id', $companyId)->first();
+            if ($branch && $fy) {
+                $context = new \App\Services\Platform\CompanyContext($companyId, $branch->id, $fy->id);
+                $request->attributes->set(\App\Services\Platform\CompanyContext::class, $context);
+            }
+        }
+
+        // Post balanced double-entry accounting journal
+        $journalEntry = null;
+        $actorId = Auth::id() ?? 1;
+        try {
+            $journalEntry = app(\App\Services\Accounting\AccountingService::class)->postPayrollJournal($payroll, $context, $actorId);
+        } catch (\Throwable $e) {
+            throw $e;
+        }
+
+        return $this->sendResponse([
+            'payroll' => $payroll->fresh(),
+            'journal_entry_id' => $journalEntry?->id,
+            'breakdown' => $b,
+        ], 'Payroll finalized and posted to ERP accounting ledger successfully', 201);
+    }
+
+    /**
+     * List payroll records for active company.
+     */
+    public function payrollsIndex(Request $request): JsonResponse
+    {
+        $companyId = $this->resolveActiveCompanyId($request);
+        $payrolls = \App\Models\Payroll::where('company_id', $companyId)
+            ->with(['employee:id,name,staff_id', 'journalEntry:id,reference_no'])
+            ->orderBy('id', 'desc')
+            ->paginate($request->input('limit', 25));
+
+        return $this->sendResponse($payrolls, 'Payrolls retrieved successfully');
+    }
+
+    /**
+     * Record employee advance, loan, cash shortage, or bonus transaction.
+     */
+    public function storeEmployeeTransaction(Request $request): JsonResponse
+    {
+        $companyId = $this->resolveActiveCompanyId($request);
+        $validator = Validator::make($request->all(), [
+            'employee_id' => 'required|integer',
+            'amount' => 'required|numeric|min:0.01',
+            'type' => 'required|in:debit,credit',
+            'category' => 'required|in:advance,loan,shortage,bonus,incentive,other',
+            'description' => 'nullable|string|max:255',
+            'date' => 'nullable|date',
+        ]);
+        if ($validator->fails()) {
+            return $this->sendError('Validation error', $validator->errors(), 422);
+        }
+
+        $emp = Employee::withoutGlobalScopes()->where('company_id', $companyId)->findOrFail($request->employee_id);
+
+        $id = DB::table('employee_transactions')->insertGetId([
+            'company_id' => $companyId,
+            'employee_id' => $emp->id,
+            'date' => $request->input('date', now()->toDateString()),
+            'amount' => round((float) $request->amount, 2),
+            'type' => $request->type,
+            'category' => $request->category,
+            'description' => $request->description,
+            'is_settled' => false,
+            'created_by' => Auth::id() ?? 1,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        return $this->sendResponse(DB::table('employee_transactions')->where('id', $id)->first(), 'Employee transaction recorded successfully', 201);
+    }
+
+    /**
+     * Return HRM reference lists (departments, designations, shifts, leave types, driver roles)
+     * scoped to the active company. Safely returns empty lists on unseeded installations.
+     */
+    public function metadata(Request $request): JsonResponse
+    {
+        $companyId = $this->resolveActiveCompanyId($request);
+        $companyExists = Schema::hasTable('companies') && DB::table('companies')->where('id', $companyId)->exists();
+
+        $fetchList = function (string $table, array $columns = ['id', 'name']) use ($companyId, $companyExists): array {
+            if (!$companyExists || !Schema::hasTable($table)) {
+                return [];
+            }
+
+            $selectCols = array_values(array_filter($columns, fn (string $c) => Schema::hasColumn($table, $c)));
+            if (empty($selectCols)) {
+                $selectCols = ['id'];
+            }
+
+            $q = DB::table($table);
+            if (Schema::hasColumn($table, 'company_id')) {
+                $q->where(fn ($sub) => $sub->where('company_id', $companyId)->orWhereNull('company_id'));
+            }
+            if (Schema::hasColumn($table, 'is_active')) {
+                $q->where('is_active', true);
+            }
+
+            return $q->orderBy('id')->get($selectCols)->values()->all();
+        };
+
+        return $this->sendResponse([
+            'company_id' => $companyExists ? $companyId : null,
+            'departments' => $fetchList('departments', ['id', 'name']),
+            'designations' => $fetchList('designations', ['id', 'name', 'department_id']),
+            'shifts' => $fetchList('shifts', ['id', 'name', 'start_time', 'end_time']),
+            'leave_types' => $fetchList('leave_types', ['id', 'name', 'annual_quota']),
+            'driver_roles' => [
+                ['slug' => 'deliveryDriver', 'label' => 'Can Delivery Driver'],
+                ['slug' => 'tankerDriver', 'label' => 'Bulk Tanker Driver'],
+            ],
+        ], 'HRM metadata retrieved successfully');
     }
 }
 

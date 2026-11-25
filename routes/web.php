@@ -167,8 +167,14 @@ Route::middleware('auth')->group(function () {
     Route::post('company-picker/companies/{company}', [\App\Http\Controllers\CompanySelectorController::class, 'updateCompany'])->whereNumber('company')->name('company.companies.update');
     Route::post('company-picker/companies/{company}/delete', [\App\Http\Controllers\CompanySelectorController::class, 'deleteCompany'])->whereNumber('company')->name('company.companies.delete');
     Route::post('company-picker/companies/{company}/restore', [\App\Http\Controllers\CompanySelectorController::class, 'restoreCompany'])->whereNumber('company')->name('company.companies.restore');
+    Route::post('company-picker/companies/{company}/branches', [\App\Http\Controllers\CompanySelectorController::class, 'storeBranch'])->whereNumber('company')->name('company.branches.store');
+    Route::post('company-picker/companies/{company}/branches/{branch}', [\App\Http\Controllers\CompanySelectorController::class, 'updateBranch'])->whereNumber('company')->whereNumber('branch')->name('company.branches.update');
     Route::post('company-picker/groups/{group}', [\App\Http\Controllers\CompanySelectorController::class, 'updateGroup'])->whereNumber('group')->name('company.groups.update');
     Route::post('company-picker/groups/{group}/delete', [\App\Http\Controllers\CompanySelectorController::class, 'deleteGroup'])->whereNumber('group')->name('company.groups.delete');
+
+    // Beginner Setup Guided Tour (accessible anytime from topbar, sidebar, or workspace)
+    Route::get('onboarding/guided-tour', [\App\Http\Controllers\OnboardingTourController::class, 'show'])->name('onboarding.guided-tour.show');
+    Route::post('onboarding/guided-tour/progress', [\App\Http\Controllers\OnboardingTourController::class, 'updateProgress'])->name('onboarding.guided-tour.progress');
 });
 
 // Settings › Company profile: names, address, GSTIN, logo, currency and industry of the current company.
@@ -941,6 +947,11 @@ Route::group(['middleware' => ['common', 'auth', 'active', 'legacy.company']], f
     // Module: Water Supply & Fleet Logistics
     Route::middleware(['company.context', 'common'])->controller(\App\Http\Controllers\WaterLogisticsController::class)->group(function () {
         Route::get('water-logistics', 'index')->name('water-logistics.index');
+        Route::post('water-logistics/vehicles', 'storeVehicle')->name('water-logistics.vehicles.store');
+        Route::post('water-logistics/vehicles/{id}', 'updateVehicle')->whereNumber('id')->name('water-logistics.vehicles.update');
+        Route::post('water-logistics/vehicles/{id}/delete', 'destroyVehicle')->whereNumber('id')->name('water-logistics.vehicles.destroy');
+        Route::post('water-logistics/vehicle-types', 'storeVehicleType')->name('water-logistics.vehicle-types.store');
+        Route::post('water-logistics/vehicle-types/{code}/delete', 'destroyVehicleType')->name('water-logistics.vehicle-types.destroy');
         Route::post('water-logistics/trip-sheets', 'storeTripSheet')->name('water-logistics.trip-sheets.store');
         Route::post('water-logistics/trip', 'storeTripSheet')->name('water-logistics.trip.store');
         Route::post('water-logistics/trip/{id}/process', 'processTankerOrder')->name('water-logistics.trip.process');

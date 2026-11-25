@@ -57,7 +57,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 controller: urlController,
                 decoration: const InputDecoration(
                   labelText: 'API Base URL',
-                  hintText: 'http://dk-track.test/api/v1',
+                  hintText: 'https://dkenterprises.animazon.in/api/v1',
                   prefixIcon: Icon(Icons.link_rounded),
                 ),
               ),
@@ -206,10 +206,22 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
     if (success && mounted) {
       final authState = ref.read(authNotifierProvider);
-      if (authState.companies.length <= 1) {
-        context.go('/home');
+      final rippleRole = resolveRippleRole(
+        role: authState.user?.role,
+        username: authState.user?.username,
+        email: authState.user?.email,
+        roles: authState.roles,
+      );
+      if (rippleRole == RippleRole.admin) {
+        if (authState.companies.isEmpty && authState.activeCompany == null) {
+          context.go('/workspace');
+        } else if (authState.companies.length == 1) {
+          context.go('/home');
+        } else {
+          context.go('/workspace');
+        }
       } else {
-        context.go('/workspace');
+        context.go('/home');
       }
     }
   }
@@ -219,176 +231,67 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final authState = ref.watch(authNotifierProvider);
     final skin = RippleSkin.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final viewportWidth = MediaQuery.sizeOf(context).width;
+    final isTablet = viewportWidth >= 840;
 
     return Scaffold(
       backgroundColor: skin.canvas,
-      body: SingleChildScrollView(
-        child: Form(
-          key: _formKey,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // 1. Top Lagoon Brand Hero (Stitch G-02 - Full-bleed banner with centered 460px inner frame)
-              Container(
-                width: double.infinity,
-                clipBehavior: Clip.antiAlias,
-                padding: EdgeInsets.only(
-                  top: MediaQuery.paddingOf(context).top + 16,
-                  bottom: 48,
-                ),
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [AppColors.lagoonPrimary, Color(0xFF063C35)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.vertical(
-                    bottom: Radius.circular(32),
-                  ),
-                ),
-                child: Stack(
-                  alignment: Alignment.topCenter,
-                  children: [
-                    Positioned(
-                      right: -40,
-                      top: -30,
-                      child: IgnorePointer(
-                        child: Container(
-                          width: 150,
-                          height: 150,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.07),
-                              width: 22,
+      body: isTablet
+          ? SafeArea(
+              child: Center(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1020),
+                    child: Form(
+                      key: _formKey,
+                      child: IntrinsicHeight(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(
+                              flex: 5,
+                              child: _buildBrandHero(
+                                context: context,
+                                isTablet: true,
+                              ),
                             ),
-                          ),
+                            const SizedBox(width: 24),
+                            Expanded(
+                              flex: 6,
+                              child: _buildLoginCardAndRoles(
+                                authState: authState,
+                                skin: skin,
+                                isDark: isDark,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
+                  ),
+                ),
+              ),
+            )
+          : SingleChildScrollView(
+              child: Form(
+                key: _formKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _buildBrandHero(context: context, isTablet: false),
                     Center(
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 460),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: Column(
-                            children: [
-                              // Utility Row
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 10, vertical: 5),
-                                        decoration: BoxDecoration(
-                                          color: Colors.black
-                                              .withValues(alpha: 0.22),
-                                          borderRadius:
-                                              BorderRadius.circular(999),
-                                        ),
-                                        child: const Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Icon(Icons.domain_rounded,
-                                                size: 13,
-                                                color: AppColors.lagoonAction),
-                                            SizedBox(width: 5),
-                                            Text(
-                                              'DK Group',
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w700,
-                                                color: Colors.white,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 9, vertical: 5),
-                                        decoration: BoxDecoration(
-                                          color: AppColors.rippleMint
-                                              .withValues(alpha: 0.22),
-                                          borderRadius:
-                                              BorderRadius.circular(999),
-                                        ),
-                                        child: const Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Icon(Icons.circle,
-                                                size: 7,
-                                                color: AppColors.lagoonAction),
-                                            SizedBox(width: 5),
-                                            Text(
-                                              'Live',
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w800,
-                                                color: Colors.white,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  IconButton(
-                                    onPressed: _showServerSettings,
-                                    style: IconButton.styleFrom(
-                                      backgroundColor:
-                                          Colors.white.withValues(alpha: 0.12),
-                                      foregroundColor: Colors.white,
-                                    ),
-                                    icon: const Icon(Icons.settings_outlined,
-                                        size: 18),
-                                    tooltip: 'ERP Server Settings',
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 18),
-                              // Centered Crest Badge
-                              Container(
-                                width: 60,
-                                height: 60,
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.14),
-                                  borderRadius: BorderRadius.circular(18),
-                                  border: Border.all(
-                                    color: AppColors.lagoonAction
-                                        .withValues(alpha: 0.45),
-                                    width: 1.5,
-                                  ),
-                                ),
-                                child: const Icon(
-                                  Icons.water_drop_rounded,
-                                  size: 30,
-                                  color: AppColors.lagoonAction,
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              const Text(
-                                'DK Enterprises',
-                                style: TextStyle(
-                                  fontSize: 26,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.white,
-                                  letterSpacing: -0.5,
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'Enterprise Field Mobile · powered by ZOLO ERP',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500,
-                                  color: Colors.white.withValues(alpha: 0.8),
-                                ),
-                              ),
-                            ],
+                        child: Transform.translate(
+                          offset: const Offset(0, -24),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            child: _buildLoginCardAndRoles(
+                              authState: authState,
+                              skin: skin,
+                              isDark: isDark,
+                            ),
                           ),
                         ),
                       ),
@@ -396,402 +299,583 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   ],
                 ),
               ),
+            ),
+    );
+  }
 
-              // 2. Overlapping Login Card + Fast-Login Grid (Exact matching 460px frame + 16px horizontal padding)
-              Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 460),
-                  child: Transform.translate(
-                    offset: const Offset(0, -24),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(20),
-                            decoration: BoxDecoration(
-                              color: skin.surface,
-                              borderRadius: BorderRadius.circular(24),
-                              border: Border.all(color: skin.hairline),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black
-                                      .withValues(alpha: isDark ? 0.3 : 0.06),
-                                  blurRadius: 20,
-                                  offset: const Offset(0, 8),
-                                ),
-                              ],
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            'Account Login',
-                                            style: TextStyle(
-                                              fontSize: 20,
-                                              fontWeight: FontWeight.w800,
-                                              color: skin.ink,
-                                              letterSpacing: -0.3,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            'Enter your assigned operational credentials',
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w500,
-                                              color: skin.muted,
-                                            ),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Container(
-                                      width: 38,
-                                      height: 38,
-                                      decoration: BoxDecoration(
-                                        color: skin.surface2,
-                                        borderRadius: BorderRadius.circular(12),
-                                      ),
-                                      child: Icon(
-                                        Icons.lock_person_rounded,
-                                        size: 20,
-                                        color: skin.primary,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 16),
-
-                                if (authState.errorMessage != null) ...[
-                                  Container(
-                                    padding: const EdgeInsets.all(12),
-                                    decoration: BoxDecoration(
-                                      color: AppColors.rippleRuby
-                                          .withValues(alpha: 0.1),
-                                      borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(
-                                        color: AppColors.rippleRuby
-                                            .withValues(alpha: 0.3),
-                                      ),
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        const Icon(
-                                          Icons.error_outline_rounded,
-                                          size: 18,
-                                          color: AppColors.rippleRuby,
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: Text(
-                                            authState.errorMessage!,
-                                            style: const TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w600,
-                                              color: AppColors.rippleRuby,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
+  Widget _buildBrandHero({
+    required BuildContext context,
+    required bool isTablet,
+  }) {
+    final topPad = isTablet ? 28.0 : MediaQuery.paddingOf(context).top + 16;
+    return Container(
+      width: double.infinity,
+      clipBehavior: Clip.antiAlias,
+      padding: EdgeInsets.only(
+        top: topPad,
+        bottom: isTablet ? 28 : 48,
+        left: isTablet ? 28 : 0,
+        right: isTablet ? 28 : 0,
+      ),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [AppColors.lagoonPrimary, Color(0xFF436F20)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: isTablet
+            ? BorderRadius.circular(28)
+            : const BorderRadius.vertical(bottom: Radius.circular(32)),
+      ),
+      child: Stack(
+        alignment: isTablet ? Alignment.center : Alignment.topCenter,
+        children: [
+          Positioned(
+            right: -40,
+            top: -30,
+            child: IgnorePointer(
+              child: Container(
+                width: 150,
+                height: 150,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.07),
+                    width: 22,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: isTablet ? 0 : 16),
+                child: Column(
+                  mainAxisAlignment:
+                      isTablet ? MainAxisAlignment.center : MainAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.22),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.domain_rounded,
+                                      size: 13, color: AppColors.lagoonAction),
+                                  SizedBox(width: 5),
+                                  Text(
+                                    'DK Group',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: Colors.white,
                                     ),
                                   ),
-                                  const SizedBox(height: 14),
                                 ],
-
-                                Text(
-                                  'Username / Phone',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: skin.ink,
-                                  ),
-                                ),
-                                const SizedBox(height: 6),
-                                TextFormField(
-                                  controller: _usernameController,
-                                  textInputAction: TextInputAction.next,
-                                  decoration: InputDecoration(
-                                    hintText: 'e.g. admin or +91 98421...',
-                                    prefixIcon: Icon(
-                                      Icons.person_outline_rounded,
-                                      color: skin.muted,
-                                    ),
-                                    filled: true,
-                                    fillColor: skin.surface2,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(14),
-                                      borderSide: BorderSide.none,
-                                    ),
-                                  ),
-                                  validator: (val) =>
-                                      (val == null || val.trim().isEmpty)
-                                          ? 'Please enter username or phone'
-                                          : null,
-                                ),
-                                const SizedBox(height: 14),
-
-                                Text(
-                                  'Password',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: skin.ink,
-                                  ),
-                                ),
-                                const SizedBox(height: 6),
-                                TextFormField(
-                                  controller: _passwordController,
-                                  obscureText: _obscurePassword,
-                                  textInputAction: TextInputAction.done,
-                                  onFieldSubmitted: (_) => _handleLogin(),
-                                  decoration: InputDecoration(
-                                    hintText: 'Enter your password',
-                                    prefixIcon: Icon(
-                                      Icons.key_rounded,
-                                      color: skin.muted,
-                                    ),
-                                    suffixIcon: IconButton(
-                                      icon: Icon(
-                                        _obscurePassword
-                                            ? Icons.visibility_outlined
-                                            : Icons.visibility_off_outlined,
-                                        color: skin.muted,
-                                      ),
-                                      onPressed: () {
-                                        setState(() {
-                                          _obscurePassword = !_obscurePassword;
-                                        });
-                                      },
-                                    ),
-                                    filled: true,
-                                    fillColor: skin.surface2,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(14),
-                                      borderSide: BorderSide.none,
-                                    ),
-                                  ),
-                                  validator: (val) =>
-                                      (val == null || val.isEmpty)
-                                          ? 'Please enter your password'
-                                          : null,
-                                ),
-                                const SizedBox(height: 18),
-
-                                SizedBox(
-                                  width: double.infinity,
-                                  height: 54,
-                                  child: FilledButton(
-                                    onPressed: authState.isLoading
-                                        ? null
-                                        : _handleLogin,
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: AppColors.lagoonPrimary,
-                                      foregroundColor: Colors.white,
-                                      shape: const StadiumBorder(),
-                                      elevation: 0,
-                                    ),
-                                    child: authState.isLoading
-                                        ? const SizedBox(
-                                            width: 22,
-                                            height: 22,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2.5,
-                                              color: Colors.white,
-                                            ),
-                                          )
-                                        : const Row(
-                                            mainAxisAlignment:
-                                                MainAxisAlignment.center,
-                                            children: [
-                                              Text(
-                                                'Sign In to Account',
-                                                style: TextStyle(
-                                                  fontSize: 15,
-                                                  fontWeight: FontWeight.w800,
-                                                ),
-                                              ),
-                                              SizedBox(width: 8),
-                                              Icon(Icons.arrow_forward_rounded,
-                                                  size: 18),
-                                            ],
-                                          ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 18),
-
-                          // 3. Demo Role Fast-Login Options Grid (Stitch G-02)
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  'Demo Role Fast-Login Options',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 0.4,
-                                    color: skin.muted,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                '1-Tap Fill',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: skin.primary,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-
-                          // Admin Console Full-Width Tile
-                          _buildRoleTile(
-                            skin: skin,
-                            title: 'Admin',
-                            subtitle: 'Multi-Company · Lagoon Executive Desk',
-                            icon: Icons.shield_outlined,
-                            accent: AppColors.lagoonPrimary,
-                            onTap: () =>
-                                _populateDemoRole('Admin', 'admin', 'admin'),
-                            fullWidth: true,
-                          ),
-                          const SizedBox(height: 8),
-
-                          Row(
-                            children: [
-                              Expanded(
-                                child: _buildRoleTile(
-                                  skin: skin,
-                                  title: 'Can Driver',
-                                  subtitle: 'Water Can Route Beat',
-                                  icon: Icons.water_drop_outlined,
-                                  accent: AppColors.aquaPrimary,
-                                  onTap: () => _populateDemoRole(
-                                      'Can Driver', 'driver', 'driver123'),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: _buildRoleTile(
-                                  skin: skin,
-                                  title: 'Tanker Driver',
-                                  subtitle: 'Bulk KL Trips',
-                                  icon: Icons.local_shipping_outlined,
-                                  accent: AppColors.aquaPrimary,
-                                  onTap: () => _populateDemoRole('Tanker Driver',
-                                      'tanker_driver', 'driver123'),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: _buildRoleTile(
-                                  skin: skin,
-                                  title: 'Cafe Cashier',
-                                  subtitle: 'Touch POS & KOT',
-                                  icon: Icons.local_cafe_outlined,
-                                  accent: AppColors.chaiPrimary,
-                                  onTap: () => _populateDemoRole(
-                                      'Cafe Cashier', 'cashier', 'cashier123'),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: _buildRoleTile(
-                                  skin: skin,
-                                  title: 'Field Agent',
-                                  subtitle: 'Collection & GPS',
-                                  icon: Icons.pin_drop_outlined,
-                                  accent: AppColors.sagePrimary,
-                                  onTap: () => _populateDemoRole(
-                                      'Field Agent', 'agent', 'agent123'),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 18),
-
-                          // 4. Footer Status Capsule
-                          Center(
-                            child: InkWell(
-                              onTap: _showServerSettings,
-                              borderRadius: BorderRadius.circular(999),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 12, vertical: 6),
-                                decoration: BoxDecoration(
-                                  color: skin.surface,
-                                  borderRadius: BorderRadius.circular(999),
-                                  border: Border.all(color: skin.hairline),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(Icons.circle,
-                                        size: 8, color: AppColors.rippleMint),
-                                    const SizedBox(width: 6),
-                                    Flexible(
-                                      child: Text(
-                                        'Server Status: Online · API v1.0 Connected',
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w700,
-                                          color: skin.ink,
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                  ],
-                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 8),
-                          Center(
-                            child: Text(
-                              'Secure Multi-Tenant Sanctum v1 Engine',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w500,
-                                color: skin.muted,
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 9, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: AppColors.rippleMint
+                                    .withValues(alpha: 0.22),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.circle,
+                                      size: 7, color: AppColors.lagoonAction),
+                                  SizedBox(width: 5),
+                                  Text(
+                                    'Live',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
+                          ],
+                        ),
+                        IconButton(
+                          onPressed: _showServerSettings,
+                          style: IconButton.styleFrom(
+                            backgroundColor:
+                                Colors.white.withValues(alpha: 0.12),
+                            foregroundColor: Colors.white,
+                          ),
+                          icon: const Icon(Icons.settings_outlined, size: 18),
+                          tooltip: 'ERP Server Settings',
+                        ),
+                      ],
+                    ),
+                    SizedBox(height: isTablet ? 32 : 18),
+                    Container(
+                      width: isTablet ? 88 : 78,
+                      height: isTablet ? 88 : 78,
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(22),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.18),
+                            blurRadius: 16,
+                            offset: const Offset(0, 6),
                           ),
                         ],
                       ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(16),
+                        child: Image.asset(
+                          'assets/images/dk_logo.png',
+                          fit: BoxFit.contain,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text(
+                      'DK Enterprises',
+                      style: TextStyle(
+                        fontSize: 26,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                        letterSpacing: -0.5,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Enterprise Field Mobile & Operations ERP',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                        color: Colors.white.withValues(alpha: 0.9),
+                      ),
+                    ),
+                    if (isTablet) ...[
+                      const SizedBox(height: 28),
+                      _heroFeatureRow(
+                        icon: Icons.account_tree_rounded,
+                        text: 'Multi-Company & Branch Cloud Ledger',
+                      ),
+                      const SizedBox(height: 10),
+                      _heroFeatureRow(
+                        icon: Icons.radar_rounded,
+                        text: 'Live Fleet GPS & Water Can Telematics',
+                      ),
+                      const SizedBox(height: 10),
+                      _heroFeatureRow(
+                        icon: Icons.cloud_done_rounded,
+                        text: 'Offline-First POS & Auto Sync Engine',
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLoginCardAndRoles({
+    required dynamic authState,
+    required RippleSkin skin,
+    required bool isDark,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: skin.surface,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: skin.hairline),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.3 : 0.06),
+                blurRadius: 20,
+                offset: const Offset(0, 8),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Account Login',
+                          style: TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w800,
+                            color: skin.ink,
+                            letterSpacing: -0.3,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Enter your assigned operational credentials',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: skin.muted,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
                     ),
                   ),
+                  const SizedBox(width: 8),
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: skin.surface2,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(
+                      Icons.lock_person_rounded,
+                      size: 20,
+                      color: skin.primary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              if (authState.errorMessage != null) ...[
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppColors.rippleRuby.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: AppColors.rippleRuby.withValues(alpha: 0.3),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.error_outline_rounded,
+                        size: 18,
+                        color: AppColors.rippleRuby,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          authState.errorMessage!,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.rippleRuby,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+              ],
+              Text(
+                'Username / Phone',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: skin.ink,
+                ),
+              ),
+              const SizedBox(height: 6),
+              TextFormField(
+                controller: _usernameController,
+                textInputAction: TextInputAction.next,
+                decoration: InputDecoration(
+                  hintText: 'e.g. admin or +91 98421...',
+                  prefixIcon: Icon(
+                    Icons.person_outline_rounded,
+                    color: skin.muted,
+                  ),
+                  filled: true,
+                  fillColor: skin.surface2,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+                validator: (val) => (val == null || val.trim().isEmpty)
+                    ? 'Please enter username or phone'
+                    : null,
+              ),
+              const SizedBox(height: 14),
+              Text(
+                'Password',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: skin.ink,
+                ),
+              ),
+              const SizedBox(height: 6),
+              TextFormField(
+                controller: _passwordController,
+                obscureText: _obscurePassword,
+                textInputAction: TextInputAction.done,
+                onFieldSubmitted: (_) => _handleLogin(),
+                decoration: InputDecoration(
+                  hintText: 'Enter your password',
+                  prefixIcon: Icon(
+                    Icons.key_rounded,
+                    color: skin.muted,
+                  ),
+                  suffixIcon: IconButton(
+                    icon: Icon(
+                      _obscurePassword
+                          ? Icons.visibility_outlined
+                          : Icons.visibility_off_outlined,
+                      color: skin.muted,
+                    ),
+                    onPressed: () {
+                      setState(() {
+                        _obscurePassword = !_obscurePassword;
+                      });
+                    },
+                  ),
+                  filled: true,
+                  fillColor: skin.surface2,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+                validator: (val) => (val == null || val.isEmpty)
+                    ? 'Please enter your password'
+                    : null,
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                height: 54,
+                child: FilledButton(
+                  onPressed: authState.isLoading ? null : _handleLogin,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.lagoonPrimary,
+                    foregroundColor: Colors.white,
+                    shape: const StadiumBorder(),
+                    elevation: 0,
+                  ),
+                  child: authState.isLoading
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              'Sign In to Account',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            SizedBox(width: 8),
+                            Icon(Icons.arrow_forward_rounded, size: 18),
+                          ],
+                        ),
                 ),
               ),
             ],
           ),
         ),
+        const SizedBox(height: 18),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Expanded(
+              child: Text(
+                'Demo Role Fast-Login Options',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.4,
+                  color: skin.muted,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              '1-Tap Fill',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: skin.primary,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        _buildRoleTile(
+          skin: skin,
+          title: 'Admin',
+          subtitle: 'Multi-Company · Lagoon Executive Desk',
+          icon: Icons.shield_outlined,
+          accent: AppColors.lagoonPrimary,
+          onTap: () => _populateDemoRole('Admin', 'admin', 'admin'),
+          fullWidth: true,
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: _buildRoleTile(
+                skin: skin,
+                title: 'Can Driver',
+                subtitle: 'Water Can Route Beat',
+                icon: Icons.water_drop_outlined,
+                accent: AppColors.aquaPrimary,
+                onTap: () => _populateDemoRole('Can Driver', 'driver', 'driver123'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _buildRoleTile(
+                skin: skin,
+                title: 'Tanker Driver',
+                subtitle: 'Bulk KL Trips',
+                icon: Icons.local_shipping_outlined,
+                accent: AppColors.aquaPrimary,
+                onTap: () => _populateDemoRole('Tanker Driver', 'tanker_driver', 'driver123'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: _buildRoleTile(
+                skin: skin,
+                title: 'Cafe Cashier',
+                subtitle: 'Touch POS & KOT',
+                icon: Icons.local_cafe_outlined,
+                accent: AppColors.chaiPrimary,
+                onTap: () => _populateDemoRole('Cafe Cashier', 'cashier', 'cashier123'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _buildRoleTile(
+                skin: skin,
+                title: 'Field Agent',
+                subtitle: 'Collection & GPS',
+                icon: Icons.pin_drop_outlined,
+                accent: AppColors.sagePrimary,
+                onTap: () => _populateDemoRole('Field Agent', 'agent', 'agent123'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        Center(
+          child: InkWell(
+            onTap: _showServerSettings,
+            borderRadius: BorderRadius.circular(999),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(
+                color: skin.surface,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: skin.hairline),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.circle, size: 8, color: AppColors.rippleMint),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      'Server Status: Online · API v1.0 Connected',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: skin.ink,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Center(
+          child: Text(
+            'Secure Multi-Tenant Sanctum v1 Engine',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w500,
+              color: skin.muted,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _heroFeatureRow({required IconData icon, required String text}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 17, color: AppColors.lagoonAction),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              text,
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

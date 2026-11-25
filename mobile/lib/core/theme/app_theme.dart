@@ -198,7 +198,7 @@ class RippleSkin extends ThemeExtension<RippleSkin> {
     return switch (role) {
       RippleRole.admin => const RippleSkin(
           role: RippleRole.admin,
-          skinName: 'Lagoon',
+          skinName: 'DK Enterprises',
           primary: AppColors.lagoonPrimary,
           action: AppColors.lagoonAction,
           actionInk: AppColors.rippleLightInk,
@@ -211,7 +211,7 @@ class RippleSkin extends ThemeExtension<RippleSkin> {
           navBackground: AppColors.lagoonPrimary,
           navActiveCircle: Colors.white,
           navActiveIcon: AppColors.lagoonPrimary,
-          navInactiveIcon: Color(0xFFDCEEE9),
+          navInactiveIcon: Color(0xFFE2F2D5),
         ),
       RippleRole.driver => const RippleSkin(
           role: RippleRole.driver,

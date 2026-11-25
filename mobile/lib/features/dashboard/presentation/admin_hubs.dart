@@ -7,13 +7,54 @@ import '../../../core/providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_typography.dart';
+import '../../../core/ui/adaptive_layout.dart';
+import '../../../core/ui/guided_tour_sheet.dart';
 import '../../../core/ui/ripple_components.dart';
+import '../../operations/presentation/fleet_dispatch_sheet.dart';
+
+/// Shared responsive Bento grid for Ripple action cards across Trade/Money Hubs.
+class _HubBentoGrid extends StatelessWidget {
+  final List<Widget> children;
+
+  const _HubBentoGrid({required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (ctx, constraints) {
+        if (constraints.maxWidth < 680) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (int i = 0; i < children.length; i++) ...[
+                if (i > 0) const SizedBox(height: 10),
+                children[i],
+              ],
+            ],
+          );
+        }
+        const gap = 12.0;
+        final tileWidth = (constraints.maxWidth - gap) / 2;
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: children
+              .map((w) => SizedBox(width: tileWidth, child: w))
+              .toList(),
+        );
+      },
+    );
+  }
+}
 
 /// Stitch A-10..A-22: Admin Trade Hub (Sales, Quotations, Purchases, Catalog, Inventory, Customers).
 class TradeHubScreen extends ConsumerWidget {
   const TradeHubScreen({super.key});
 
-  Future<void> _openQuotationsSheet(BuildContext context, WidgetRef ref) async {
+  static Future<void> openQuotationsSheet(BuildContext context, WidgetRef ref) =>
+      _openQuotationsSheet(context, ref);
+
+  static Future<void> _openQuotationsSheet(BuildContext context, WidgetRef ref) async {
     final client = ref.read(apiClientProvider);
     final res = await client.get<List<Map<String, dynamic>>>(
       ApiEndpoints.quotations,
@@ -284,95 +325,132 @@ class TradeHubScreen extends ConsumerWidget {
 
     return Scaffold(
       backgroundColor: skin.canvas,
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
-        children: [
-          RippleHeroBanner(
-            eyebrow: '$companyName · Trade & Supply Chain',
-            headline: 'Orders, Stock & Parties',
-            subheadline:
-                'Direct ERP billing, quotations, supplier bills, SKU catalog, and live warehouse stock for $companyName.',
-            pills: [
-              RippleHeroPill(
-                icon: Icons.add_circle_outline_rounded,
-                label: 'New Sale Bill',
-                isPrimary: true,
-                onPressed: () => context.push('/sales/new'),
-              ),
-              RippleHeroPill(
-                icon: secondaryIcon,
-                label: secondaryLabel,
-                onPressed: () => context.push(secondaryRoute),
-              ),
-            ],
-          ),
-          const SizedBox(height: 18),
-          Text('Commercial & Billing',
-              style: AppTypography.section.copyWith(color: skin.ink)),
-          const SizedBox(height: 10),
-          RippleActionCard(
-            icon: Icons.receipt_long_rounded,
-            title: 'Sales Invoices',
-            subtitle:
-                'View bills, collect invoice balances, and check payment statuses.',
-            onTap: () => context.push('/sales'),
-          ),
-          const SizedBox(height: 10),
-          RippleActionCard(
-            icon: Icons.request_quote_rounded,
-            title: 'Sales Quotations & Estimates (A-14)',
-            subtitle:
-                'Review customer estimates and convert approved quotes to invoices.',
-            accentColor: AppColors.rippleHoney,
-            onTap: () => _openQuotationsSheet(context, ref),
-          ),
-          const SizedBox(height: 10),
-          RippleActionCard(
-            icon: Icons.shopping_bag_rounded,
-            title: 'Purchase Bills',
-            subtitle: 'Track supplier invoices, GRNs, and payable balances.',
-            accentColor: AppColors.rippleSky,
-            onTap: () => context.push('/purchases'),
-          ),
-          const SizedBox(height: 10),
-          RippleActionCard(
-            icon: Icons.people_alt_rounded,
-            title: 'Customers & Credit Directory',
-            subtitle:
-                'Manage customer profiles, credit dues, and onboard new accounts.',
-            accentColor: AppColors.rippleMint,
-            onTap: () => context.push('/customers'),
-          ),
-          const SizedBox(height: 10),
-          RippleActionCard(
-            icon: Icons.credit_score_rounded,
-            title: 'Customer Credit Limit Override (F-03)',
-            subtitle:
-                'Adjust or approve customer credit limits with audit trail.',
-            accentColor: skin.primary,
-            onTap: () => _openCreditLimitDialog(context, ref),
-          ),
-          const SizedBox(height: 18),
-          Text('Catalog & Inventory',
-              style: AppTypography.section.copyWith(color: skin.ink)),
-          const SizedBox(height: 10),
-          RippleActionCard(
-            icon: Icons.inventory_2_rounded,
-            title: 'Products & Pricing Catalog',
-            subtitle: 'Search SKUs, update prices, or create a new item.',
-            accentColor: AppColors.rippleHoney,
-            onTap: () => context.push('/products'),
-          ),
-          const SizedBox(height: 10),
-          RippleActionCard(
-            icon: Icons.warehouse_rounded,
-            title: 'Warehouse Valuation & Stock Audit',
-            subtitle:
-                'Inspect stock value by warehouse and run physical counts.',
-            accentColor: skin.primary,
-            onTap: () => context.push('/inventory'),
-          ),
-        ],
+      body: AdaptivePageConstraint(
+        maxWidth: 1120,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+          children: [
+            RippleHeroBanner(
+              eyebrow: '$companyName · Trade & Supply Chain',
+              headline: 'Orders, Stock & Parties',
+              subheadline:
+                  'Direct ERP billing, quotations, supplier bills, SKU catalog, and live warehouse stock for $companyName.',
+              pills: [
+                RippleHeroPill(
+                  icon: Icons.add_circle_outline_rounded,
+                  label: 'New Sale Bill',
+                  isPrimary: true,
+                  onPressed: () => context.push('/sales/new'),
+                ),
+                RippleHeroPill(
+                  icon: secondaryIcon,
+                  label: secondaryLabel,
+                  onPressed: () => context.push(secondaryRoute),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            Text('Commercial & Billing',
+                style: AppTypography.section.copyWith(color: skin.ink)),
+            const SizedBox(height: 10),
+            _HubBentoGrid(
+              children: [
+                RippleActionCard(
+                  icon: Icons.receipt_long_rounded,
+                  title: 'Sales Invoices',
+                  subtitle:
+                      'View bills, collect invoice balances, and check payment statuses.',
+                  onTap: () => context.push('/sales'),
+                ),
+                RippleActionCard(
+                  icon: Icons.request_quote_rounded,
+                  title: 'Sales Quotations & Estimates (A-14)',
+                  subtitle:
+                      'Review customer estimates and convert approved quotes to invoices.',
+                  accentColor: AppColors.rippleHoney,
+                  onTap: () => _openQuotationsSheet(context, ref),
+                ),
+                RippleActionCard(
+                  icon: Icons.shopping_bag_rounded,
+                  title: 'Purchase Bills',
+                  subtitle: 'Track supplier invoices, GRNs, and payable balances.',
+                  accentColor: AppColors.rippleSky,
+                  onTap: () => context.push('/purchases'),
+                ),
+                RippleActionCard(
+                  icon: Icons.storefront_rounded,
+                  title: 'Suppliers Directory',
+                  subtitle: 'Vendor profiles, GSTIN, & 1-tap vendor payments.',
+                  accentColor: const Color(0xFF0369A1),
+                  onTap: () => context.push('/suppliers'),
+                ),
+                RippleActionCard(
+                  icon: Icons.people_alt_rounded,
+                  title: 'Customers & Credit Directory',
+                  subtitle:
+                      'Manage customer profiles, credit dues, and onboard new accounts.',
+                  accentColor: AppColors.rippleMint,
+                  onTap: () => context.push('/customers'),
+                ),
+                RippleActionCard(
+                  icon: Icons.credit_score_rounded,
+                  title: 'Customer Credit Limit Override (F-03)',
+                  subtitle:
+                      'Adjust or approve customer credit limits with audit trail.',
+                  accentColor: skin.primary,
+                  onTap: () => _openCreditLimitDialog(context, ref),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            Text('Catalog & Inventory',
+                style: AppTypography.section.copyWith(color: skin.ink)),
+            const SizedBox(height: 10),
+            _HubBentoGrid(
+              children: [
+                RippleActionCard(
+                  icon: Icons.inventory_2_rounded,
+                  title: 'Products & Pricing Catalog',
+                  subtitle: 'Search SKUs, update prices, or create a new item.',
+                  accentColor: AppColors.rippleHoney,
+                  onTap: () => context.push('/products'),
+                ),
+                RippleActionCard(
+                  icon: Icons.warehouse_rounded,
+                  title: 'Warehouse Valuation & Stock Audit',
+                  subtitle:
+                      'Inspect stock value by warehouse and run physical counts.',
+                  accentColor: skin.primary,
+                  onTap: () => context.push('/inventory'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            Text('Logistics & HRM Dispatch',
+                style: AppTypography.section.copyWith(color: skin.ink)),
+            const SizedBox(height: 10),
+            _HubBentoGrid(
+              children: [
+                RippleActionCard(
+                  icon: Icons.local_shipping_rounded,
+                  title: 'Fleet Vehicles, Drivers & 2-Step Dispatch',
+                  subtitle:
+                      'Truck/Auto configuration, HRM driver assignment, and attendance payroll.',
+                  accentColor: AppColors.rippleSky,
+                  onTap: () => FleetDispatchSheet.show(context),
+                ),
+                RippleActionCard(
+                  icon: Icons.auto_stories_rounded,
+                  title: 'Beginner Setup Guided Tour',
+                  subtitle:
+                      'Owner setup guide for roles, vehicles, drivers, products, bills & expenses.',
+                  accentColor: const Color(0xFF7C3AED),
+                  onTap: () => GuidedSetupTourSheet.show(context),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -381,6 +459,9 @@ class TradeHubScreen extends ConsumerWidget {
 /// Stitch A-30..A-33 & A-41: Admin Money Hub (Collections, Supplier Pay, Expenses, Reports & Approvals).
 class MoneyHubScreen extends ConsumerWidget {
   const MoneyHubScreen({super.key});
+
+  static Future<void> openLeaveApprovalsSheet(BuildContext context, WidgetRef ref) =>
+      _openLeaveApprovalsSheet(context, ref);
 
   Future<void> _openSupplierSettlementDialog(
       BuildContext context, WidgetRef ref) async {
@@ -518,7 +599,7 @@ class MoneyHubScreen extends ConsumerWidget {
     }
   }
 
-  Future<void> _openLeaveApprovalsSheet(
+  static Future<void> _openLeaveApprovalsSheet(
       BuildContext context, WidgetRef ref) async {
     final client = ref.read(apiClientProvider);
     final res = await client.get<List<Map<String, dynamic>>>(
@@ -670,85 +751,86 @@ class MoneyHubScreen extends ConsumerWidget {
 
     return Scaffold(
       backgroundColor: skin.canvas,
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
-        children: [
-          RippleHeroBanner(
-            eyebrow: '$companyName · Finance & Treasury',
-            headline: 'Collections & Books',
-            subheadline:
-                'Record customer receipts, supplier settlements, daily expenses, P&L, Trial Balance, and ledgers for $companyName.',
-            pills: [
-              RippleHeroPill(
-                icon: Icons.payments_rounded,
-                label: 'Collect Payment',
-                isPrimary: true,
-                onPressed: () => context.push('/accounting/collect'),
-              ),
-              RippleHeroPill(
-                icon: Icons.money_off_rounded,
-                label: 'Log Expense',
-                onPressed: () => context.push('/expenses/new'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 18),
-          Text('Cash & Accounting',
-              style: AppTypography.section.copyWith(color: skin.ink)),
-          const SizedBox(height: 10),
-          RippleActionCard(
-            icon: Icons.account_balance_rounded,
-            title: 'Accounting Books & Financial Statements',
-            subtitle:
-                'Trial Balance, Profit & Loss, Balance Sheet, Cash Book & Ageing.',
-            onTap: () => context.push('/accounting/books'),
-          ),
-          const SizedBox(height: 10),
-          RippleActionCard(
-            icon: Icons.bar_chart_rounded,
-            title: 'Business Analytics Reports',
-            subtitle: 'Sales, Purchases, and Stock Valuation breakdown.',
-            accentColor: AppColors.rippleSky,
-            onTap: () => context.push('/reports'),
-          ),
-          if (hasPosDrawer) ...[
+      body: AdaptivePageConstraint(
+        maxWidth: 1120,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+          children: [
+            RippleHeroBanner(
+              eyebrow: '$companyName · Finance & Treasury',
+              headline: 'Collections & Books',
+              subheadline:
+                  'Record customer receipts, supplier settlements, daily expenses, P&L, Trial Balance, and ledgers for $companyName.',
+              pills: [
+                RippleHeroPill(
+                  icon: Icons.payments_rounded,
+                  label: 'Collect Payment',
+                  isPrimary: true,
+                  onPressed: () => context.push('/accounting/collect'),
+                ),
+                RippleHeroPill(
+                  icon: Icons.money_off_rounded,
+                  label: 'Log Expense',
+                  onPressed: () => context.push('/expenses/new'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            Text('Cash & Accounting',
+                style: AppTypography.section.copyWith(color: skin.ink)),
             const SizedBox(height: 10),
-            RippleActionCard(
-              icon: Icons.point_of_sale_rounded,
-              title: 'ERP POS Cash Register & X/Z Reports',
-              subtitle:
-                  'Inspect live drawer shifts, cash variance, and register handovers for $companyName.',
-              accentColor: AppColors.chaiPrimary,
-              onTap: () => context.push('/erp/pos-drawer'),
+            _HubBentoGrid(
+              children: [
+                RippleActionCard(
+                  icon: Icons.account_balance_rounded,
+                  title: 'Accounting Books & Financial Statements',
+                  subtitle:
+                      'Trial Balance, Profit & Loss, Balance Sheet, Cash Book & Ageing.',
+                  onTap: () => context.push('/accounting/books'),
+                ),
+                RippleActionCard(
+                  icon: Icons.bar_chart_rounded,
+                  title: 'Business Analytics Reports',
+                  subtitle: 'Sales, Purchases, and Stock Valuation breakdown.',
+                  accentColor: AppColors.rippleSky,
+                  onTap: () => context.push('/reports'),
+                ),
+                if (hasPosDrawer)
+                  RippleActionCard(
+                    icon: Icons.point_of_sale_rounded,
+                    title: 'ERP POS Cash Register & X/Z Reports',
+                    subtitle:
+                        'Inspect live drawer shifts, cash variance, and register handovers for $companyName.',
+                    accentColor: AppColors.chaiPrimary,
+                    onTap: () => context.push('/erp/pos-drawer'),
+                  ),
+                RippleActionCard(
+                  icon: Icons.receipt_rounded,
+                  title: 'Record Business Expense',
+                  subtitle: 'Post company expenses directly to ERP expense ledgers.',
+                  accentColor: AppColors.rippleCoral,
+                  onTap: () => context.push('/expenses/new'),
+                ),
+                RippleActionCard(
+                  icon: Icons.account_balance_wallet_outlined,
+                  title: 'Direct Supplier Settlement Voucher (A-33)',
+                  subtitle:
+                      'Allocate FIFO supplier payment across open purchase bills.',
+                  accentColor: AppColors.rippleMint,
+                  onTap: () => _openSupplierSettlementDialog(context, ref),
+                ),
+                RippleActionCard(
+                  icon: Icons.approval_rounded,
+                  title: 'HRM Staff Leave Approvals (A-41)',
+                  subtitle:
+                      'Review and approve or reject employee leave applications.',
+                  accentColor: AppColors.rippleHoney,
+                  onTap: () => _openLeaveApprovalsSheet(context, ref),
+                ),
+              ],
             ),
           ],
-          const SizedBox(height: 10),
-          RippleActionCard(
-            icon: Icons.receipt_rounded,
-            title: 'Record Business Expense',
-            subtitle: 'Post company expenses directly to ERP expense ledgers.',
-            accentColor: AppColors.rippleCoral,
-            onTap: () => context.push('/expenses/new'),
-          ),
-          const SizedBox(height: 10),
-          RippleActionCard(
-            icon: Icons.account_balance_wallet_outlined,
-            title: 'Direct Supplier Settlement Voucher (A-33)',
-            subtitle:
-                'Allocate FIFO supplier payment across open purchase bills.',
-            accentColor: AppColors.rippleMint,
-            onTap: () => _openSupplierSettlementDialog(context, ref),
-          ),
-          const SizedBox(height: 10),
-          RippleActionCard(
-            icon: Icons.approval_rounded,
-            title: 'HRM Staff Leave Approvals (A-41)',
-            subtitle:
-                'Review and approve or reject employee leave applications.',
-            accentColor: AppColors.rippleHoney,
-            onTap: () => _openLeaveApprovalsSheet(context, ref),
-          ),
-        ],
+        ),
       ),
     );
   }

@@ -455,6 +455,167 @@ class AccountingService
         return $this->postJournalEntry($header, $items, $context);
     }
 
+    /**
+     * Automatically post double-entry journal for HRM Payroll disbursements.
+     * Dr. Salaries & Wages Expense (Gross Salary)
+     * Cr. Staff Advance Deduction
+     * Cr. Route Cash Shortage Recovery
+     * Cr. Cash / Bank Settlement Account (Net Payable)
+     */
+    public function postPayrollJournal(\App\Models\Payroll $payroll, ?CompanyContext $context = null, ?int $actor = null): ?JournalEntry
+    {
+        $actor = $actor ?? auth()->id() ?? $payroll->user_id ?? 1;
+        if (!$context && $payroll->company_id) {
+            $branch = \Illuminate\Support\Facades\DB::table('company_branches')->where('company_id', $payroll->company_id)->where('is_active', true)->first();
+            $fy = \Illuminate\Support\Facades\DB::table('fiscal_years')->where('company_id', $payroll->company_id)->first();
+            if ($branch && $fy) {
+                $context = new CompanyContext($payroll->company_id, $branch->id, $fy->id);
+            }
+        }
+        $context = app(CompanyWriteGuard::class)->context($context, $actor);
+        $salaryExpense = $this->getAccount('payroll', $context, $actor) ?? $this->getAccount('expense', $context, $actor);
+        if (!$salaryExpense) {
+            $salaryExpense = ChartOfAccount::forCompany($context)
+                ->where('type', 'expense')
+                ->where(function ($q) {
+                    $q->where('name', 'like', '%salaries%')
+                        ->orWhere('name', 'like', '%payroll%')
+                        ->orWhere('name', 'like', '%operating%');
+                })
+                ->first()
+                ?? ChartOfAccount::forCompany($context)->where('type', 'expense')->first();
+        }
+
+        $cashAccount   = $this->getAccount('cash', $context, $actor) ?? ChartOfAccount::forCompany($context)->where('sub_type', 'cash')->first();
+        $bankAccount   = $this->getAccount('bank', $context, $actor) ?? ChartOfAccount::forCompany($context)->where('sub_type', 'bank')->first();
+        $advanceAccount = $this->getAccount('employee_advance', $context, $actor) ?? $this->getAccount('ar', $context, $actor) ?? ChartOfAccount::forCompany($context)->where('sub_type', 'accounts_receivable')->first();
+        $shortageAccount = $this->getAccount('cash_shortage', $context, $actor) ?? $salaryExpense;
+
+        if (!$salaryExpense) {
+            throw new InvalidArgumentException('Payroll / salary expense account must be configured before posting.');
+        }
+
+        $gross = (float) ($payroll->gross_salary ?: $payroll->amount);
+        $advances = (float) ($payroll->advance_deduction ?? 0);
+        $shortages = (float) ($payroll->shortage_deduction ?? 0);
+        $attendanceDeductions = (float) ($payroll->attendance_deduction ?? 0);
+
+        $payingMethod = strtolower(trim((string) ($payroll->paying_method ?? 'cash')));
+        $settlementAccount = in_array($payingMethod, ['bank', 'transfer', 'cheque', 'neft', 'rtgs'], true)
+            ? ($bankAccount ?? $cashAccount)
+            : ($cashAccount ?? $bankAccount);
+
+        $items = [];
+
+        // 1. Debit Gross Salary Expense
+        $items[] = [
+            'chart_of_account_id' => $salaryExpense->id,
+            'debit' => $gross,
+            'credit' => 0,
+            'memo' => "Gross salary for employee #{$payroll->employee_id} ({$payroll->month})",
+            'partner_type' => 'employee',
+            'partner_id' => $payroll->employee_id,
+        ];
+
+        // 2. Credit Advance Deduction if any
+        if ($advances > 0 && $advanceAccount) {
+            $items[] = [
+                'chart_of_account_id' => $advanceAccount->id,
+                'debit' => 0,
+                'credit' => $advances,
+                'memo' => "Staff advance recovery deduction ({$payroll->month})",
+                'partner_type' => 'employee',
+                'partner_id' => $payroll->employee_id,
+            ];
+        }
+
+        // 3. Credit Cash Shortage Recovery if any
+        if ($shortages > 0 && $shortageAccount) {
+            $items[] = [
+                'chart_of_account_id' => $shortageAccount->id,
+                'debit' => 0,
+                'credit' => $shortages,
+                'memo' => "Route cash shortage recovery deduction ({$payroll->month})",
+                'partner_type' => 'employee',
+                'partner_id' => $payroll->employee_id,
+            ];
+        }
+
+        // 4. Credit Settlement / Cash / Bank for Net Payable (or balancing amount)
+        $totalDebits = array_sum(array_column($items, 'debit'));
+        $totalCredits = array_sum(array_column($items, 'credit'));
+        $remainingCredit = round($totalDebits - $totalCredits, 4);
+
+        if ($remainingCredit > 0 && $settlementAccount) {
+            $items[] = [
+                'chart_of_account_id' => $settlementAccount->id,
+                'debit' => 0,
+                'credit' => $remainingCredit,
+                'memo' => "Net salary disbursement ({$payroll->paying_method}) to employee #{$payroll->employee_id}",
+                'partner_type' => 'employee',
+                'partner_id' => $payroll->employee_id,
+            ];
+        }
+
+        $header = [
+            'entry_date' => $payroll->created_at ? $payroll->created_at->toDateString() : Carbon::now()->toDateString(),
+            'reference_type' => 'payroll',
+            'reference_id' => $payroll->id,
+            'reference_no' => $payroll->reference_no ?: "PAY-{$payroll->id}",
+            'voucher_type' => 'payroll',
+            'description' => "HRM Payroll disbursement #{$payroll->reference_no} for {$payroll->month}",
+            'created_by' => $actor ?? auth()->id() ?? $payroll->user_id,
+        ];
+
+        $entry = $this->postJournalEntry($header, $items, $context);
+        $payroll->update(['journal_entry_id' => $entry->id]);
+        return $entry;
+    }
+
+    /**
+     * Post double-entry journal for driver cash surrenders.
+     * Dr. Cash In Hand
+     * Cr. Driver Clearing / Accounts Receivable
+     */
+    public function postDriverSurrenderJournal(\App\Models\WaterCanDriverSurrender $surrender, ?CompanyContext $context = null, ?int $actor = null): ?JournalEntry
+    {
+        $context = app(CompanyWriteGuard::class)->context($context, $actor ?? auth()->id());
+        $cashAccount = $this->getAccount('cash', $context, $actor);
+        $driverClearing = $this->getAccount('driver_clearing', $context, $actor) ?? $this->getAccount('ar', $context, $actor);
+
+        $amount = (float) ($surrender->surrendered_amount ?? $surrender->amount ?? 0);
+        if ($amount <= 0 || !$cashAccount || !$driverClearing) {
+            return null;
+        }
+
+        $items = [
+            [
+                'chart_of_account_id' => $cashAccount->id,
+                'debit' => $amount,
+                'credit' => 0,
+                'memo' => "Cash surrendered by driver #{$surrender->driver_id} (Slip: {$surrender->id})",
+            ],
+            [
+                'chart_of_account_id' => $driverClearing->id,
+                'debit' => 0,
+                'credit' => $amount,
+                'memo' => "Driver delivery cash clearing relief (Slip: {$surrender->id})",
+            ],
+        ];
+
+        $header = [
+            'entry_date' => $surrender->created_at ? $surrender->created_at->toDateString() : Carbon::now()->toDateString(),
+            'reference_type' => 'driver_surrender',
+            'reference_id' => $surrender->id,
+            'reference_no' => "SURR-{$surrender->id}",
+            'voucher_type' => 'receipt',
+            'description' => "Driver cash surrender settlement #{$surrender->id}",
+            'created_by' => $actor ?? auth()->id(),
+        ];
+
+        return $this->postJournalEntry($header, $items, $context);
+    }
+
     public function getTrialBalance(?string $startDate = null, ?string $endDate = null, ?CompanyContext $context = null): array
     {
         return app(FinancialReportService::class)->getTrialBalance($startDate, $endDate, $context);

@@ -591,6 +591,10 @@
         @if(!$settingsSections)<li class="sidebar-heading"><span>Administration</span></li>@endif
         <li id="developer-menu"><a href="{{ route('developer.index') }}"><i class="dripicons-code"></i><span>Developer</span></a></li>
     @endif
+    @if(!$settingsSections && !\App\Services\Platform\MenuSwitches::isDeveloper())
+        <li class="sidebar-heading"><span>Help &amp; Setup</span></li>
+    @endif
+    <li id="guided-tour-menu"><a href="#guided-tour" class="js-open-guided-tour" data-keywords="tour guide onboarding beginner setup help tutorial"><i class="dripicons-lightbulb"></i><span>Beginner Setup Tour</span></a></li>
 </ul>
 
 {{-- Search-only index: settings pages are found by the menu search and mark Settings as current. --}}

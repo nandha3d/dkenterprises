@@ -1,6 +1,6 @@
 {
   "@@locale": "en",
-  "appName": "ZOLO ERP",
+  "appName": "DK Enterprises",
   "@appName": { "description": "The name of the application" },
   "navHome": "Home",
   "navTasks": "My Tasks",

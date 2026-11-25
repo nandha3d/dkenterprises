@@ -7,6 +7,8 @@ use App\Models\Employee;
 use App\Models\HrmSetting;
 use App\Models\Attendance;
 use App\Models\Warehouse;
+use App\Services\Platform\CompanyContext;
+use App\Support\StaffIdentityResolver;
 use Carbon\Carbon;
 use Auth;
 use DB;
@@ -15,15 +17,24 @@ use Spatie\Permission\Models\Permission;
 
 class AttendanceController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
         $role = Role::find(Auth::user()->role_id);
-        if($role->hasPermissionTo('attendance')) {
+        if ((int) Auth::user()->role_id === 1 || ($role && $role->hasPermissionTo('attendance'))) {
             $lims_employee_list = Employee::where('is_active', true)->get();
+            if ($lims_employee_list->isEmpty() && Auth::check()) {
+                $companyId = (int) ($request->attributes->get(CompanyContext::class)?->companyId
+                    ?? session('company_id')
+                    ?? StaffIdentityResolver::resolveLockedCompanyId(Auth::user()));
+                if ($companyId > 0) {
+                    StaffIdentityResolver::syncUserEmployee(Auth::user(), $companyId);
+                    $lims_employee_list = Employee::where('is_active', true)->get();
+                }
+            }
             $lims_hrm_setting_data = HrmSetting::latest()->first();
             $lims_warehouse_list = Warehouse::where('is_active', true)->get();
             $general_setting = DB::table('general_settings')->latest()->first();
-            if(Auth::user()->role_id > 2 && $general_setting->staff_access == 'own')
+            if(Auth::user()->role_id > 2 && ($general_setting?->staff_access ?? '') == 'own')
             $lims_attendance_data = Attendance::leftJoin('employees', 'employees.id', '=', 'attendances.employee_id')
                 ->leftJoin('users', 'users.id', '=', 'attendances.user_id')
                 ->orderBy('attendances.date', 'desc')
@@ -79,42 +90,55 @@ class AttendanceController extends Controller
     public function store(Request $request)
     {
         $data = $request->all();
-        $employee_ids = $data['employee_id']; // Expecting array of employee IDs
+        $employee_ids = array_values(array_filter((array) ($request->input('employee_id') ?? [])));
+        if (empty($employee_ids)) {
+            return redirect()->back()->with('not_permitted', __('db.Please select at least one employee'));
+        }
+
         $lims_hrm_setting_data = HrmSetting::latest()->first();
-        $checkin = $lims_hrm_setting_data->checkin;
+        $checkin = $lims_hrm_setting_data?->checkin ?? '09:00:00';
+        $inputCheckin = trim((string) ($data['checkin'] ?? '')) !== '' ? trim((string) $data['checkin']) : $checkin;
+        $companyId = (int) ($request->attributes->get(CompanyContext::class)?->companyId
+            ?? session('company_id')
+            ?? StaffIdentityResolver::resolveLockedCompanyId(Auth::user()));
 
         foreach ($employee_ids as $id) {
-            $data['date'] = date('Y-m-d', strtotime(str_replace('/', '-', $data['date'])));
-            $data['user_id'] = Auth::id();
-            $data['employee_id'] = $id;
+            $empData = $data;
+            $empData['date'] = date('Y-m-d', strtotime(str_replace('/', '-', (string) ($data['date'] ?? date('Y-m-d')))));
+            $empData['user_id'] = Auth::id();
+            $empData['employee_id'] = $id;
+            $empData['checkin'] = $inputCheckin;
+            if ($companyId > 0) {
+                $empData['company_id'] = $companyId;
+            }
 
             // Check if a record with the same date, employee_id, and checkin exists
-            $existingAttendance = Attendance::where('date', $data['date'])
+            $existingAttendance = Attendance::where('date', $empData['date'])
                 ->where('employee_id', $id)
-                ->where('checkin', $data['checkin'])
+                ->where('checkin', $empData['checkin'])
                 ->first();
 
             if ($existingAttendance) {
                 // If duplicate is found, return an error message
-                return redirect()->back()->with('error', "Duplicate entry: Check-in time '{$data['checkin']}' for Employee ID $id on {$data['date']} is not permissible.");
+                return redirect()->back()->with('error', "Duplicate entry: Check-in time '{$empData['checkin']}' for Employee ID $id on {$empData['date']} is not permissible.");
             }
 
             // Find existing attendance for the employee on that date
-            $lims_attendance_data = Attendance::whereDate('date', $data['date'])
+            $lims_attendance_data = Attendance::whereDate('date', $empData['date'])
                 ->where('employee_id', $id)
                 ->first();
 
             if (!$lims_attendance_data) {
                 // Calculate status based on the check-in time
-                $diff = strtotime($checkin) - strtotime($data['checkin']);
-                $data['status'] = ($diff >= 0) ? 1 : 0;
+                $diff = strtotime($checkin) - strtotime($empData['checkin']);
+                $empData['status'] = ($diff >= 0) ? 1 : 0;
             } else {
                 // If the record exists, preserve the previous status
-                $data['status'] = $lims_attendance_data->status;
+                $empData['status'] = $lims_attendance_data->status;
             }
 
             // Insert the new attendance record
-            Attendance::create($data);
+            Attendance::create($empData);
         }
 
         return redirect()->back()->with('message', __('db.Attendance created successfully'));
@@ -140,7 +164,7 @@ class AttendanceController extends Controller
 
         $employee_all = Employee::all();
         $lims_hrm_setting_data = HrmSetting::latest()->first();
-        $checkin = $lims_hrm_setting_data->checkin;
+        $checkin = $lims_hrm_setting_data?->checkin ?? '09:00:00';
         $data = [];
         //looping through other columns
         while($columns=fgetcsv($file))

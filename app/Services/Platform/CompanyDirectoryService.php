@@ -65,10 +65,22 @@ class CompanyDirectoryService
             ->map(fn (CompanyGroup $group) => ['id' => $group->id, 'code' => $group->code, 'name' => $group->name,
                 'manageable' => in_array($group->id, $managed, true), 'companies' => []])
             ->keyBy('id')->all();
+        $availableBranchCols = Schema::hasTable('company_branches') ? Schema::getColumnListing('company_branches') : ['id', 'name'];
+        $branchSelect = array_values(array_intersect(['id', 'code', 'name', 'branch_type', 'address', 'phone', 'email'], $availableBranchCols));
+        if (empty($branchSelect)) {
+            $branchSelect = ['id', 'name'];
+        }
+        $hasBranchCode = in_array('code', $branchSelect, true);
+        $companyHasLogo = Schema::hasColumn('companies', 'logo');
+
         $ungrouped = [];
         foreach ($companies as $company) {
-            $branches = $company->branches()->where('is_active', true)->whereIn('id', DB::table('company_user_branches')
-                ->where('company_id', $company->id)->where('user_id', $userId)->select('branch_id'))->orderBy('name')->get(['id', 'name']);
+            $branchQuery = $company->branches()->where('is_active', true)->whereIn('id', DB::table('company_user_branches')
+                ->where('company_id', $company->id)->where('user_id', $userId)->select('branch_id'));
+            if ($hasBranchCode) {
+                $branchQuery->orderByRaw("CASE WHEN code = 'MAIN' THEN 0 ELSE 1 END");
+            }
+            $branches = $branchQuery->orderBy('name')->get($branchSelect);
             $years = $company->fiscalYears()->orderByDesc('start_date')->get(['id', 'name', 'status', 'start_date', 'end_date']);
             $current = $years->first(fn ($year) => $year->start_date->toDateString() <= $today($company)
                 && $year->end_date->toDateString() >= $today($company));
@@ -76,8 +88,17 @@ class CompanyDirectoryService
             $entry = [
                 'id' => $company->id, 'code' => $company->code,
                 'name' => $company->trade_name ?: $company->legal_name, 'legal_name' => $company->legal_name,
+                'logo' => $companyHasLogo ? $company->logo : null,
                 'industry' => $profile->profile_key ?? 'general_trading', 'subtype' => $profile->subtype ?? null,
-                'branches' => $branches->map->only(['id', 'name'])->all(),
+                'branches' => $branches->map(fn ($branch) => [
+                    'id' => $branch->id,
+                    'code' => $branch->code ?? null,
+                    'name' => $branch->name,
+                    'branch_type' => $branch->branch_type ?? null,
+                    'address' => $branch->address ?? null,
+                    'phone' => $branch->phone ?? null,
+                    'email' => $branch->email ?? null,
+                ])->all(),
                 'years' => $years->map(fn ($year) => ['id' => $year->id, 'name' => $year->name, 'status' => $year->status])->all(),
                 'current_year_id' => $current?->id,
                 // Edit / delete from the picker: company administrators only; the details prefill the edit dialog.

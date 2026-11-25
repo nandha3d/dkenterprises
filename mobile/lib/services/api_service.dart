@@ -634,4 +634,193 @@ class ApiService {
 
     return [];
   }
+
+  /// ERP: Fetch Fleet Vehicles (Truck, Auto, Tanker, Can Vehicle)
+  Future<List<Map<String, dynamic>>> fetchVehicles({String? type}) async {
+    final query = type != null ? '?type=$type' : '';
+    for (final url in [activeBaseUrl, localWebUrl, localEmulatorUrl]) {
+      try {
+        final response = await http
+            .get(Uri.parse('$url/water/vehicles$query'), headers: _headers)
+            .timeout(const Duration(seconds: 4));
+        if (response.statusCode == 200) {
+          final decoded = jsonDecode(response.body);
+          if (decoded['data'] is List) {
+            return List<Map<String, dynamic>>.from(decoded['data']);
+          }
+        }
+      } catch (_) {}
+    }
+    return [];
+  }
+
+  /// ERP: Two-Step Order Dispatch - Step 1: Assign Vehicle
+  Future<Map<String, dynamic>> assignVehicleToOrder({
+    required int orderId,
+    required int vehicleId,
+    String? orderType,
+  }) async {
+    final payload = {
+      'vehicle_id': vehicleId,
+      if (orderType != null) 'order_type': orderType,
+    };
+    for (final url in [activeBaseUrl, localWebUrl, localEmulatorUrl]) {
+      try {
+        final response = await http
+            .post(
+              Uri.parse('$url/water/orders/$orderId/assign-vehicle'),
+              headers: _headers,
+              body: jsonEncode(payload),
+            )
+            .timeout(const Duration(seconds: 4));
+        if (response.statusCode == 200 || response.statusCode == 201) {
+          return jsonDecode(response.body);
+        }
+      } catch (_) {}
+    }
+    return {'success': false, 'message': 'Failed to assign vehicle'};
+  }
+
+  /// ERP: Two-Step Order Dispatch: Fetch Available Drivers
+  Future<List<Map<String, dynamic>>> fetchAvailableDrivers({String? vehicleType}) async {
+    final query = vehicleType != null ? '?vehicle_type=$vehicleType' : '';
+    for (final url in [activeBaseUrl, localWebUrl, localEmulatorUrl]) {
+      try {
+        final response = await http
+            .get(Uri.parse('$url/water/available-drivers$query'), headers: _headers)
+            .timeout(const Duration(seconds: 4));
+        if (response.statusCode == 200) {
+          final decoded = jsonDecode(response.body);
+          if (decoded['data'] is List) {
+            return List<Map<String, dynamic>>.from(decoded['data']);
+          }
+        }
+      } catch (_) {}
+    }
+    return [];
+  }
+
+  /// ERP: Two-Step Order Dispatch - Step 2: Assign Driver
+  Future<Map<String, dynamic>> assignDriverToOrder({
+    required int orderId,
+    required int driverId,
+    String? orderType,
+  }) async {
+    final payload = {
+      'driver_id': driverId,
+      if (orderType != null) 'order_type': orderType,
+    };
+    for (final url in [activeBaseUrl, localWebUrl, localEmulatorUrl]) {
+      try {
+        final response = await http
+            .post(
+              Uri.parse('$url/water/orders/$orderId/assign-driver'),
+              headers: _headers,
+              body: jsonEncode(payload),
+            )
+            .timeout(const Duration(seconds: 4));
+        if (response.statusCode == 200 || response.statusCode == 201) {
+          return jsonDecode(response.body);
+        }
+      } catch (_) {}
+    }
+    return {'success': false, 'message': 'Failed to assign driver'};
+  }
+
+  /// ERP: Create Brand New Company from Mobile Phone
+  Future<Map<String, dynamic>> createCompany(Map<String, dynamic> companyData) async {
+    for (final url in [activeBaseUrl, localWebUrl, localEmulatorUrl]) {
+      try {
+        final response = await http
+            .post(
+              Uri.parse('$url/companies'),
+              headers: _headers,
+              body: jsonEncode(companyData),
+            )
+            .timeout(const Duration(seconds: 6));
+        if (response.statusCode == 200 || response.statusCode == 201) {
+          return jsonDecode(response.body);
+        }
+      } catch (_) {}
+    }
+    return {'success': false, 'message': 'Failed to create company from mobile'};
+  }
+
+  /// ERP HRM: Fetch Staff / Drivers
+  Future<List<Map<String, dynamic>>> fetchDrivers() async {
+    for (final url in [activeBaseUrl, localWebUrl, localEmulatorUrl]) {
+      try {
+        final response = await http
+            .get(Uri.parse('$url/hrm/drivers'), headers: _headers)
+            .timeout(const Duration(seconds: 4));
+        if (response.statusCode == 200) {
+          final decoded = jsonDecode(response.body);
+          if (decoded['data'] is List) {
+            return List<Map<String, dynamic>>.from(decoded['data']);
+          }
+        }
+      } catch (_) {}
+    }
+    return [];
+  }
+
+  /// ERP HRM: Calculate Dynamic Payroll from Attendance
+  Future<Map<String, dynamic>> calculatePayroll({
+    required int employeeId,
+    String? month,
+  }) async {
+    final payload = {
+      'employee_id': employeeId,
+      if (month != null) 'month': month,
+    };
+    for (final url in [activeBaseUrl, localWebUrl, localEmulatorUrl]) {
+      try {
+        final response = await http
+            .post(
+              Uri.parse('$url/hrm/payroll/calculate'),
+              headers: _headers,
+              body: jsonEncode(payload),
+            )
+            .timeout(const Duration(seconds: 5));
+        if (response.statusCode == 200) {
+          return jsonDecode(response.body);
+        }
+      } catch (_) {}
+    }
+    return {'success': false, 'message': 'Failed to calculate payroll'};
+  }
+
+  /// ERP Onboarding: Fetch 10-step Beginner Setup Guided Tour
+  Future<Map<String, dynamic>> fetchGuidedTour() async {
+    for (final url in [activeBaseUrl, localWebUrl, localEmulatorUrl]) {
+      try {
+        final response = await http
+            .get(Uri.parse('$url/onboarding/guided-tour'), headers: _headers)
+            .timeout(const Duration(seconds: 4));
+        if (response.statusCode == 200) {
+          return jsonDecode(response.body);
+        }
+      } catch (_) {}
+    }
+    return {'success': false, 'message': 'Failed to load guided tour'};
+  }
+
+  /// ERP Onboarding: Save Guided Tour Progress
+  Future<Map<String, dynamic>> updateGuidedTourProgress(Map<String, dynamic> payload) async {
+    for (final url in [activeBaseUrl, localWebUrl, localEmulatorUrl]) {
+      try {
+        final response = await http
+            .post(
+              Uri.parse('$url/onboarding/guided-tour/progress'),
+              headers: _headers,
+              body: jsonEncode(payload),
+            )
+            .timeout(const Duration(seconds: 4));
+        if (response.statusCode == 200) {
+          return jsonDecode(response.body);
+        }
+      } catch (_) {}
+    }
+    return {'success': false, 'message': 'Failed to update guided tour progress'};
+  }
 }

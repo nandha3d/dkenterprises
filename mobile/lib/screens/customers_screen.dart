@@ -154,7 +154,13 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                 IconButton(
                   tooltip: 'Open Customer & Due GPS Map',
                   icon: Icon(Icons.map_rounded, color: skin.primary, size: 21),
-                  onPressed: () => context.push('/fleet-gps'),
+                  onPressed: () {
+                    final ind = ref.read(authNotifierProvider).activeCompany?.industry;
+                    final route = (ind == 'packaged_water' || ind == 'bulk_water')
+                        ? '/fleet/gps?mode=$ind'
+                        : '/fleet/gps';
+                    context.push(route);
+                  },
                 ),
                 IconButton(
                   tooltip: t ? 'புதுப்பி' : 'Refresh',
@@ -250,7 +256,13 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                     ),
                     InkWell(
                       borderRadius: BorderRadius.circular(20),
-                      onTap: () => context.push('/fleet-gps'),
+                      onTap: () {
+                        final ind = ref.read(authNotifierProvider).activeCompany?.industry;
+                        final route = (ind == 'packaged_water' || ind == 'bulk_water')
+                            ? '/fleet/gps?mode=$ind'
+                            : '/fleet/gps';
+                        context.push(route);
+                      },
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                         decoration: BoxDecoration(

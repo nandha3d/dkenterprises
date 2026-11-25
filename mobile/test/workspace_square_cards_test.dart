@@ -207,19 +207,31 @@ void main() {
       expect(find.text('Aran Cafe'), findsAtLeastNWidgets(1));
       expect(find.text('Bakery & POS'), findsOneWidget);
       expect(find.text('Open Workspace'), findsAtLeastNWidgets(1));
-      expect(find.textContaining('Swipe left or right to switch entities'), findsOneWidget);
+      expect(find.textContaining('Tap any company card to switch & open workspace'), findsOneWidget);
 
       // Verify the new colored top card, charts, and operational carts
       expect(find.text('DK Enterprises Group'), findsAtLeastNWidgets(1));
 
       // Scroll down the ListView to reveal charts and carts on mobile
-      await tester.drag(find.byType(ListView), const Offset(0, -500));
+      final mobileScrollable = find.descendant(
+        of: find.byType(ListView).first,
+        matching: find.byType(Scrollable),
+      ).first;
+      await tester.scrollUntilVisible(
+        find.text('Revenue Share & Multi-Vertical Insights'),
+        300,
+        scrollable: mobileScrollable,
+      );
       await tester.pumpAndSettle();
 
       expect(find.text('Revenue Share & Multi-Vertical Insights'), findsOneWidget);
       expect(find.text('Operations & Service Carts'), findsOneWidget);
 
-      await tester.drag(find.byType(ListView), const Offset(0, -500));
+      await tester.scrollUntilVisible(
+        find.text('Group Treasury & Capital Liquidity'),
+        300,
+        scrollable: mobileScrollable,
+      );
       await tester.pumpAndSettle();
 
       expect(find.text('Group Treasury & Capital Liquidity'), findsOneWidget);
@@ -256,10 +268,26 @@ void main() {
       expect(find.text('Open Workspace'), findsNWidgets(3));
 
       // Verify charts and carts on tablet/desktop by scrolling down the ListView
-      await tester.drag(find.byType(ListView), const Offset(0, -600));
+      final tabletScrollable = find.descendant(
+        of: find.byType(ListView).first,
+        matching: find.byType(Scrollable),
+      ).first;
+      await tester.scrollUntilVisible(
+        find.text('Revenue Share & Multi-Vertical Insights'),
+        300,
+        scrollable: tabletScrollable,
+      );
       await tester.pumpAndSettle();
 
       expect(find.text('Revenue Share & Multi-Vertical Insights'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('Group Treasury & Capital Liquidity'),
+        300,
+        scrollable: tabletScrollable,
+      );
+      await tester.pumpAndSettle();
+
       expect(find.text('Operations & Service Carts'), findsOneWidget);
       expect(find.text('Group Treasury & Capital Liquidity'), findsOneWidget);
     });

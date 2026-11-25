@@ -224,7 +224,7 @@ void main() {
       final chai = RippleSkin.forRole(RippleRole.cafe, Brightness.light);
       final sage = RippleSkin.forRole(RippleRole.fieldAgent, Brightness.light);
 
-      expect(lagoon.skinName, 'Lagoon');
+      expect(lagoon.skinName, 'DK Enterprises');
       expect(lagoon.primary, AppColors.lagoonPrimary);
       expect(aqua.skinName, 'Aqua Day');
       expect(aqua.primary, AppColors.aquaPrimary);

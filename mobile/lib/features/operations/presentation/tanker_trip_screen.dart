@@ -62,6 +62,18 @@ class _TankerTripScreenState extends ConsumerState<TankerTripScreen> {
   int? _selectedCustomerId;
   int? _tankerId;
   String _vehicleNumber = '';
+  String _billingMode = 'volume_kl';
+  final Set<int> _selectedCompartmentIndexes = {};
+
+  Map<String, dynamic>? get _selectedTanker {
+    if (_tankerId == null) return null;
+    for (final t in _tankers) {
+      if (int.tryParse((t['id'] ?? '').toString()) == _tankerId) {
+        return t;
+      }
+    }
+    return null;
+  }
   String _companyName = '';
   String? _gstin;
   String? _upiVpa;
@@ -151,6 +163,19 @@ class _TankerTripScreenState extends ConsumerState<TankerTripScreen> {
       if (qtyKl > 0) {
         _selectedKl = qtyKl;
         _klController.text = qtyKl.toString();
+      }
+      final ordBillingMode = order['billing_mode']?.toString() ?? '';
+      if (ordBillingMode.isNotEmpty) {
+        _billingMode = ordBillingMode;
+      }
+      if (order['unloaded_compartments'] is List) {
+        _selectedCompartmentIndexes.clear();
+        for (final item in (order['unloaded_compartments'] as List)) {
+          if (item is Map) {
+            final idx = int.tryParse((item['index'] ?? '').toString());
+            if (idx != null) _selectedCompartmentIndexes.add(idx);
+          }
+        }
       }
       final rate = (order['trip_rate'] as num?)?.toDouble() ?? 0.0;
       if (rate > 0) {
@@ -274,6 +299,9 @@ class _TankerTripScreenState extends ConsumerState<TankerTripScreen> {
               _klController.text = capKl.toString();
             }
           }
+          if (veh['billing_mode'] != null && _selectedOrderId == null) {
+            _billingMode = veh['billing_mode'].toString();
+          }
         }
 
         if (mData['pending_trips'] is List) {
@@ -291,6 +319,9 @@ class _TankerTripScreenState extends ConsumerState<TankerTripScreen> {
         _tankerId = int.tryParse((_tankers.first['id'] ?? '').toString());
         if (_vehicleNumber.isEmpty) {
           _vehicleNumber = (_tankers.first['vehicle_number'] ?? '').toString();
+        }
+        if (_selectedOrderId == null && _tankers.first['billing_mode'] != null) {
+          _billingMode = _tankers.first['billing_mode'].toString();
         }
       } else if (_tankerId != null &&
           !_tankers.any((t) => int.tryParse((t['id'] ?? '').toString()) == _tankerId)) {
@@ -741,9 +772,34 @@ class _TankerTripScreenState extends ConsumerState<TankerTripScreen> {
         ? _gpayStatus
         : (_paymentMode == 'Cash' ? 'confirmed' : 'not_applicable');
 
+    final selectedTanker = _selectedTanker;
+    final linkedProdId = int.tryParse((selectedTanker?['default_product_id'] ?? '').toString());
+    final rawComps = selectedTanker?['compartments'] ?? selectedTanker?['compartments_json'];
+    final selectedCompsPayload = <Map<String, dynamic>>[];
+    if (rawComps is List) {
+      for (var i = 0; i < rawComps.length; i++) {
+        final item = rawComps[i] is Map ? Map<String, dynamic>.from(rawComps[i] as Map) : null;
+        if (item == null) continue;
+        final idx = int.tryParse((item['index'] ?? (i + 1)).toString()) ?? (i + 1);
+        if (_selectedCompartmentIndexes.contains(idx)) {
+          selectedCompsPayload.add(item);
+        }
+      }
+    }
+
     final payload = <String, dynamic>{
       if (_selectedOrderId != null) 'trip_id': _selectedOrderId,
       if (!_isOutsourcedVehicle && _tankerId != null) 'tanker_id': _tankerId,
+      if (!_isOutsourcedVehicle) 'billing_mode': _billingMode,
+      if (!_isOutsourcedVehicle && linkedProdId != null && linkedProdId > 0) 'product_id': linkedProdId,
+      if (!_isOutsourcedVehicle && selectedCompsPayload.isNotEmpty) ...{
+        'unload_type': selectedCompsPayload.length < (rawComps is List ? rawComps.length : 1)
+            ? 'partial_compartment'
+            : 'full_load',
+        'selected_segments': _selectedCompartmentIndexes.toList(),
+        'segments_count': selectedCompsPayload.length,
+        'unloaded_compartments': selectedCompsPayload,
+      },
       if (!_isOutsourcedVehicle && _vehicleNumber.isNotEmpty) 'vehicle_number': _vehicleNumber,
       if (_isOutsourcedVehicle) ...{
         'is_outsourced_vehicle': true,
@@ -992,44 +1048,230 @@ class _TankerTripScreenState extends ConsumerState<TankerTripScreen> {
                 if (val == null) return;
                 setState(() {
                   _tankerId = val;
+                  _selectedCompartmentIndexes.clear();
                   final match = _tankers.firstWhere(
                     (t) => int.tryParse((t['id'] ?? '').toString()) == val,
                     orElse: () => <String, dynamic>{},
                   );
                   if (match.isNotEmpty) {
                     _vehicleNumber = (match['vehicle_number'] ?? '').toString();
+                    _billingMode = (match['billing_mode'] ?? 'volume_kl').toString();
                     final capKl = (match['capacity_kl'] as num?)?.toDouble() ?? 0.0;
-                    if (_selectedKl <= 0 && capKl > 0) {
+                    final fullOnly = isFullTankOnlyVariant(match);
+                    if ((_selectedKl <= 0 || fullOnly) && capKl > 0) {
                       _selectedKl = capKl;
                       _klController.text = capKl.toStringAsFixed(capKl % 1 == 0 ? 0 : 1);
+                    }
+                    final fullRate = (match['effective_full_load_price'] as num?)?.toDouble() ??
+                        (match['full_load_rate'] as num?)?.toDouble() ??
+                        0.0;
+                    final perKl = (match['rate_per_kl'] as num?)?.toDouble() ?? 0.0;
+                    if (_baseTripRate <= 0 || fullOnly || _billingMode == 'full_load') {
+                      final computedRate = fullRate > 0 ? fullRate : (perKl > 0 ? perKl * _selectedKl : 0.0);
+                      if (computedRate > 0) {
+                        _baseTripRate = computedRate;
+                        _tripRateController.text = computedRate.toStringAsFixed(0);
+                      }
                     }
                   }
                 });
               },
             ),
-            if (supportedCaps.length > 1) ...[
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: supportedCaps.map((cap) {
-                  final selected = (_selectedKl - cap).abs() < 0.01;
-                  return ChoiceChip(
-                    selected: selected,
-                    label: Text(
-                      '${cap.toStringAsFixed(0)} KL',
-                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+            Builder(builder: (_) {
+              final curTanker = _selectedTanker;
+              final prodName = (curTanker?['default_product_name'] ?? '').toString().trim();
+              final perKl = (curTanker?['rate_per_kl'] as num?)?.toDouble() ?? 0.0;
+              final fullRate = (curTanker?['full_load_rate'] as num?)?.toDouble() ??
+                  (curTanker?['effective_full_load_price'] as num?)?.toDouble() ??
+                  0.0;
+              final fullOnly = isFullTankOnlyVariant(curTanker);
+              final rawComps = curTanker?['compartments'] ?? curTanker?['compartments_json'];
+              final compList = rawComps is List
+                  ? rawComps.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+                  : const <Map<String, dynamic>>[];
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (prodName.isNotEmpty || fullOnly) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        if (prodName.isNotEmpty)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: Colors.teal.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              'Linked Product: $prodName${perKl > 0 ? " (₹${perKl.toStringAsFixed(0)}/KL)" : ""}',
+                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.teal),
+                            ),
+                          ),
+                        if (fullOnly)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: Colors.indigo.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: const Text(
+                              'Single Tank · Full Load Only',
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.indigo),
+                            ),
+                          ),
+                      ],
                     ),
-                    onSelected: (_) {
-                      setState(() {
-                        _selectedKl = cap;
-                        _klController.text = cap.toStringAsFixed(0);
-                      });
-                    },
-                  );
-                }).toList(),
-              ),
-            ],
+                  ],
+                  if (compList.length >= 2 || _billingMode != 'volume_kl') ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        ChoiceChip(
+                          selected: _billingMode == 'segment',
+                          label: const Text('Sell Segment-Wise', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                          onSelected: (_) => setState(() => _billingMode = 'segment'),
+                        ),
+                        ChoiceChip(
+                          selected: _billingMode == 'full_load',
+                          label: const Text('Full Load Flat', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                          onSelected: (_) {
+                            setState(() {
+                              _billingMode = 'full_load';
+                              if (fullRate > 0) {
+                                _baseTripRate = fullRate;
+                                _tripRateController.text = fullRate.toStringAsFixed(0);
+                              }
+                            });
+                          },
+                        ),
+                        ChoiceChip(
+                          selected: _billingMode == 'volume_kl',
+                          label: const Text('Per KL', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                          onSelected: (_) => setState(() => _billingMode = 'volume_kl'),
+                        ),
+                      ],
+                    ),
+                  ],
+                  if (compList.length >= 2) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      _billingMode == 'segment'
+                          ? 'Tap Segments Delivered (Segment-Wise Invoice):'
+                          : 'Tap Compartments Unloaded (Partial / Full):',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: skin.muted),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: List.generate(compList.length, (i) {
+                        final comp = compList[i];
+                        final idx = int.tryParse((comp['index'] ?? (i + 1)).toString()) ?? (i + 1);
+                        final lbl = (comp['label'] ?? 'Segment $idx').toString();
+                        final cKl = double.tryParse((comp['volume_kl'] ?? comp['capacity_kl'] ?? comp['kl'] ?? '0').toString()) ?? 0.0;
+                        final cPrice = double.tryParse((comp['price'] ?? comp['segment_price'] ?? '0').toString()) ?? 0.0;
+                        final selected = _selectedCompartmentIndexes.contains(idx);
+                        final volText = cKl.toStringAsFixed(cKl % 1 == 0 ? 0 : 1);
+                        return FilterChip(
+                          selected: selected,
+                          label: Text(
+                            '$lbl ($volText KL${cPrice > 0 ? " · ₹${cPrice.toStringAsFixed(0)}" : ""})',
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                          ),
+                          onSelected: (on) {
+                            setState(() {
+                              if (on) {
+                                _selectedCompartmentIndexes.add(idx);
+                              } else {
+                                _selectedCompartmentIndexes.remove(idx);
+                              }
+                              double sumKl = 0.0;
+                              double sumSegPrice = 0.0;
+                              var selectedCnt = 0;
+                              for (var j = 0; j < compList.length; j++) {
+                                final item = compList[j];
+                                final itemIdx = int.tryParse((item['index'] ?? (j + 1)).toString()) ?? (j + 1);
+                                if (_selectedCompartmentIndexes.contains(itemIdx)) {
+                                  selectedCnt++;
+                                  final itemKl = double.tryParse((item['volume_kl'] ?? item['capacity_kl'] ?? item['kl'] ?? '0').toString()) ?? 0.0;
+                                  final itemPrice = double.tryParse((item['price'] ?? item['segment_price'] ?? '0').toString()) ?? 0.0;
+                                  sumKl += itemKl;
+                                  sumSegPrice += itemPrice > 0 ? itemPrice : (perKl > 0 ? itemKl * perKl : 0.0);
+                                }
+                              }
+                              if (sumKl > 0) {
+                                _selectedKl = sumKl;
+                                _klController.text = sumKl.toStringAsFixed(sumKl % 1 == 0 ? 0 : 1);
+                                final allSelected = selectedCnt >= compList.length;
+                                if (_billingMode == 'segment') {
+                                  final computed = (allSelected && fullRate > 0)
+                                      ? fullRate
+                                      : (sumSegPrice > 0 ? sumSegPrice : (perKl > 0 ? perKl * sumKl : _baseTripRate));
+                                  if (computed > 0) {
+                                    _baseTripRate = computed;
+                                    _tripRateController.text = computed.toStringAsFixed(0);
+                                  }
+                                } else if (perKl > 0) {
+                                  _baseTripRate = perKl * sumKl;
+                                  _tripRateController.text = _baseTripRate.toStringAsFixed(0);
+                                }
+                              }
+                            });
+                          },
+                        );
+                      }),
+                    ),
+                    if (_billingMode == 'segment' && _selectedCompartmentIndexes.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: Colors.purple.withValues(alpha: 0.10),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.purple.withValues(alpha: 0.25)),
+                        ),
+                        child: Text(
+                          'Segment-Wise Billing: ${_selectedCompartmentIndexes.length} of ${compList.length} Segments (${_selectedKl.toStringAsFixed(_selectedKl % 1 == 0 ? 0 : 1)} KL) = ₹${_baseTripRate.toStringAsFixed(0)}',
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.purple),
+                        ),
+                      ),
+                    ],
+                  ] else if (supportedCaps.length > 1) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: supportedCaps.map((cap) {
+                        final selected = (_selectedKl - cap).abs() < 0.01;
+                        return ChoiceChip(
+                          selected: selected,
+                          label: Text(
+                            '${cap.toStringAsFixed(0)} KL',
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                          ),
+                          onSelected: (_) {
+                            setState(() {
+                              _selectedKl = cap;
+                              _klController.text = cap.toStringAsFixed(0);
+                              if (perKl > 0) {
+                                _baseTripRate = perKl * cap;
+                                _tripRateController.text = _baseTripRate.toStringAsFixed(0);
+                              }
+                            });
+                          },
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                ],
+              );
+            }),
           ] else if (_isOutsourcedVehicle) ...[
             Row(
               children: [
@@ -1844,6 +2086,7 @@ class _TankerTripScreenState extends ConsumerState<TankerTripScreen> {
               Expanded(
                 child: TextFormField(
                   controller: _klController,
+                  readOnly: isFullTankOnlyVariant(_selectedTanker),
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
                   onChanged: (v) {
                     final parsed = double.tryParse(v.trim());
@@ -1851,9 +2094,12 @@ class _TankerTripScreenState extends ConsumerState<TankerTripScreen> {
                       setState(() => _selectedKl = parsed);
                     }
                   },
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'Water Volume (KL)',
-                    prefixIcon: Icon(Icons.water_drop_outlined, size: 18),
+                    helperText: isFullTankOnlyVariant(_selectedTanker)
+                        ? 'Full-load only vehicle (no compartments)'
+                        : null,
+                    prefixIcon: const Icon(Icons.water_drop_outlined, size: 18),
                   ),
                 ),
               ),

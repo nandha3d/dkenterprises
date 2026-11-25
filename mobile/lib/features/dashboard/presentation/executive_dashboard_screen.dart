@@ -12,8 +12,10 @@ import '../../../core/network/api_endpoints.dart';
 import '../../../core/providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/ui/company_switcher_sheet.dart';
 import '../../../core/ui/daily_sales_chart.dart';
 import '../../../core/ui/gps_map_interactive_sheets.dart';
+import '../../../core/ui/guided_tour_sheet.dart';
 import '../../../core/ui/ledger_transactions_section.dart';
 import '../../../core/ui/ripple_components.dart';
 import '../../../core/ui/sparkline_chart.dart';
@@ -95,12 +97,70 @@ class _ExecutiveDashboardScreenState
   String _ownerMapFilter = 'all';
   int? _ownerSelectedCustomerId;
   String? _ownerSelectedVehicleKey;
+  Map<String, dynamic>? _guidedTourSummary;
+  bool _tourBannerHidden = false;
 
   @override
   void initState() {
     super.initState();
     _ownerMapController = MapController();
     _loadDashboardData();
+  }
+
+  Future<void> _loadGuidedTourBanner() async {
+    try {
+      final authState = ref.read(authNotifierProvider);
+      final companyId = authState.activeCompany?.id ?? 0;
+      if (companyId <= 0) return;
+
+      final db = ref.read(localDatabaseProvider);
+      final cachedDismissed = await db
+          .getCache('guided_tour_dismissed_$companyId')
+          .timeout(const Duration(milliseconds: 400));
+      if (cachedDismissed == true && mounted) {
+        setState(() => _tourBannerHidden = true);
+        return;
+      }
+
+      final client = ref.read(apiClientProvider);
+      final res = await client.get<Map<String, dynamic>>(
+        ApiEndpoints.onboardingGuidedTour,
+        fromJson: (raw) {
+          if (raw is Map && raw['data'] is Map) {
+            return Map<String, dynamic>.from(raw['data'] as Map);
+          }
+          return raw is Map
+              ? Map<String, dynamic>.from(raw)
+              : <String, dynamic>{};
+        },
+      );
+      if (!mounted) return;
+      if (res.isSuccess && res.dataOrNull != null) {
+        final data = res.dataOrNull!;
+        setState(() {
+          _guidedTourSummary = data;
+          _tourBannerHidden = data['should_auto_show'] != true;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _dismissGuidedTourBanner() async {
+    setState(() => _tourBannerHidden = true);
+    try {
+      final companyId = ref.read(authNotifierProvider).activeCompany?.id ?? 0;
+      if (companyId > 0) {
+        await ref
+            .read(localDatabaseProvider)
+            .saveCache('guided_tour_dismissed_$companyId', true);
+      }
+      await ref.read(apiClientProvider).post<Map<String, dynamic>>(
+        ApiEndpoints.onboardingGuidedTourProgress,
+        data: const {'dismissed_auto_show': true},
+        fromJson: (raw) =>
+            raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{},
+      );
+    } catch (_) {}
   }
 
   @override
@@ -180,6 +240,7 @@ class _ExecutiveDashboardScreenState
       _isLoading = true;
       _errorMessage = null;
     });
+    unawaited(_loadGuidedTourBanner());
 
     final apiClient = ref.read(apiClientProvider);
     final db = ref.read(localDatabaseProvider);
@@ -549,6 +610,120 @@ class _ExecutiveDashboardScreenState
                   activeCompanyId: authState.activeCompany?.id,
                 ),
                 const SizedBox(height: 14),
+
+                if (authState.companies.isEmpty && authState.activeCompany == null) ...[
+                  Container(
+                    key: const Key('exec_zero_company_setup_banner'),
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: skin.surface,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: skin.primary.withValues(alpha: 0.35)),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: skin.primary.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Icon(Icons.add_business_rounded, color: skin.primary),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'No Active Company Yet',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w800,
+                                  color: skin.ink,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                'Create your first business entity to unlock live ledgers, POS & GPS.',
+                                style: TextStyle(fontSize: 12, color: skin.muted),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          onPressed: () => CompanySwitcherSheet.showCreateCompanyModal(context, ref),
+                          child: const Text('Set Up Company'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                ],
+
+                if (!_tourBannerHidden &&
+                    _guidedTourSummary != null &&
+                    _guidedTourSummary!['should_auto_show'] == true) ...[
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF7C3AED)
+                          .withValues(alpha: isDark ? 0.22 : 0.08),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: const Color(0xFF7C3AED).withValues(alpha: 0.35),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.auto_stories_rounded,
+                              color: Color(0xFF7C3AED),
+                              size: 20,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Beginner Setup Tour (${_guidedTourSummary!['completed_steps'] ?? 0}/${_guidedTourSummary!['total_steps'] ?? 10} Ready)',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: skin.ink,
+                                ),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: _dismissGuidedTourBanner,
+                              child: const Text('Hide'),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Configure user roles, trucks/autos, HRM drivers, products, billing & expenses step-by-step.',
+                          style: TextStyle(fontSize: 12, color: skin.muted),
+                        ),
+                        const SizedBox(height: 10),
+                        FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFF7C3AED),
+                          ),
+                          onPressed: () async {
+                            await GuidedSetupTourSheet.show(context);
+                            await _loadGuidedTourBanner();
+                          },
+                          icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                          label: const Text('Continue Tour'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                ],
 
                 // 1C. Owner Live GPS Command Center (Primary View for Bulk Water & Can Delivery)
                 if (isWaterVertical) ...[
@@ -1963,7 +2138,7 @@ class _ExecutiveDashboardScreenState
           subtitle: 'Live prep orders & queue',
           icon: Icons.soup_kitchen_rounded,
           color: AppColors.chaiAction,
-          route: '/operations/pos/kitchen',
+          route: '/pos/kitchen',
         ),
       'bulk_water' => (
           title: 'Live Tanker Radar',

@@ -8,6 +8,7 @@ use App\Services\Industry\IndustryCatalog;
 use App\Services\Platform\CapabilityCatalog;
 use App\Services\Platform\CompanyContextResolver;
 use App\Services\Platform\CompanyDirectoryService;
+use App\Services\Platform\CompanySetupService;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -39,6 +40,7 @@ class CompanySelectorController extends Controller
             'user' => $request->user(),
             'directory' => $directory,
             'currentCompanyId' => (int) $request->session()->get('company_id'),
+            'currentBranchId' => (int) $request->session()->get('branch_id'),
             'isAdmin' => $isAdmin,
             'manageableGroups' => collect($directory['groups'])->where('manageable', true)->values(),
             'ownCompanies' => $isAdmin ? Company::whereNull('company_group_id')->where('status', 'active')
@@ -139,7 +141,42 @@ class CompanySelectorController extends Controller
     {
         $this->directory->deleteGroup($request->user()->id, $group);
 
-        return redirect()->route('company.select', ['manage' => 1])->with('status', 'Group deleted. Its companies are now independent.');
+        return redirect()->route('company.select', $this->pickerParams($request))->with('status', 'Group deleted. Its companies are now independent.');
+    }
+
+    public function storeBranch(Request $request, int $company, CompanySetupService $setup)
+    {
+        $branch = $setup->branch($request->user()->id, $company, $request->only([
+            'code', 'name', 'branch_type', 'address', 'phone', 'email',
+        ]) + [
+            'create_warehouse' => $request->boolean('create_warehouse', true),
+            'grant_all_admins' => true,
+        ]);
+
+        if ((int) $request->session()->get('company_id') === $company) {
+            $request->session()->put('branch_id', $branch->id);
+        }
+
+        return redirect()->route('company.select', $this->pickerParams($request))
+            ->with('status', "Branch {$branch->name} ({$branch->code}) added.");
+    }
+
+    public function updateBranch(Request $request, int $company, int $branch, CompanySetupService $setup)
+    {
+        $updated = $setup->updateBranch($request->user()->id, $company, $branch, $request->only([
+            'code', 'name', 'branch_type', 'address', 'phone', 'email',
+        ]));
+
+        return redirect()->route('company.select', $this->pickerParams($request))
+            ->with('status', "Branch {$updated->name} ({$updated->code}) saved.");
+    }
+
+    private function pickerParams(Request $request): array
+    {
+        return array_filter([
+            'manage' => 1,
+            'return' => $request->input('return'),
+        ]);
     }
 
     private function enter(Request $request, int $companyId, ?int $branchId = null, ?int $yearId = null)

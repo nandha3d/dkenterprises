@@ -26,17 +26,30 @@ abstract final class AppColors {
   static const Color rippleSky = Color(0xFF2E90FA);
   static const Color rippleRuby = Color(0xFFD92D20);
 
-  // Role Skins — Light Primary & Action Accents
-  // 1. Admin ("Lagoon")
-  static const Color lagoonPrimary = Color(0xFF0B5D52);
-  static const Color lagoonAction = Color(0xFFC9F36A);
-  static const Color lagoonDarkPrimary = Color(0xFF3FD5B3);
+  // Brand Colors (Sampled directly from user brand logos)
+  // DK Enterprises Group Brand Green (#7AB443)
+  static const Color dkBrandGreen = Color(0xFF7AB443);
+  static const Color dkBrandGreenDark = Color(0xFF8DC653);
+  static const Color dkBrandGreenLight = Color(0xFFF1F8EB);
+  static const Color dkBrandGreenAction = Color(0xFFC9F36A);
 
-  // 2. Can & Tanker Driver ("Aqua Day")
-  static const Color aquaPrimary = Color(0xFF0E8FB3);
+  // Drinka Mineral Water (20L Can Delivery Service) Brand Cyan/Blue (#0090D8)
+  static const Color drinkaBrandBlue = Color(0xFF0090D8);
+  static const Color drinkaBrandBlueDark = Color(0xFF38BDF8);
+  static const Color drinkaBrandBlueLight = Color(0xFFE6F5FC);
+  static const Color drinkaBrandBlueAction = Color(0xFF0284C7);
+
+  // Role Skins — Light Primary & Action Accents
+  // 1. Admin / Group ("DK Enterprises Green")
+  static const Color lagoonPrimary = dkBrandGreen;
+  static const Color lagoonAction = dkBrandGreenAction;
+  static const Color lagoonDarkPrimary = dkBrandGreenDark;
+
+  // 2. Can & Tanker Driver ("Drinka Aqua Day")
+  static const Color aquaPrimary = drinkaBrandBlue;
   static const Color aquaAction = Color(0xFFFFC933);
-  static const Color aquaCanvasLight = Color(0xFFF3F8FA);
-  static const Color aquaDarkPrimary = Color(0xFF38BDF8);
+  static const Color aquaCanvasLight = Color(0xFFF0F9FD);
+  static const Color aquaDarkPrimary = drinkaBrandBlueDark;
 
   // 3. Cafe / Cashier ("Chai & Crema")
   static const Color chaiPrimary = Color(0xFFC2542D);

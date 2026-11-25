@@ -5,8 +5,10 @@ import '../../../core/providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_typography.dart';
+import '../../../core/ui/adaptive_layout.dart';
 import '../../../core/ui/module_tile.dart';
 import '../../../core/ui/ripple_components.dart';
+import '../../dashboard/presentation/admin_hubs.dart';
 
 class ModuleLauncherScreen extends ConsumerStatefulWidget {
   const ModuleLauncherScreen({super.key});
@@ -231,9 +233,9 @@ class _ModuleLauncherScreenState extends ConsumerState<ModuleLauncherScreen> {
             ),
             _Module(
               title: 'Quotations',
-              description: 'Commercial quotes & price estimates',
+              description: 'Commercial quotes & 1-tap invoice conversion',
               icon: Icons.request_quote_rounded,
-              route: '/sales',
+              route: '__sheet_quotations',
               color: AppColors.info,
             ),
             _Module(
@@ -257,9 +259,9 @@ class _ModuleLauncherScreenState extends ConsumerState<ModuleLauncherScreen> {
             ),
             _Module(
               title: 'Supplier Payments',
-              description: 'Disbursements from cash/bank accounts',
+              description: 'Pay vendors & record disbursements from cash/bank',
               icon: Icons.outbox_rounded,
-              route: '/purchases',
+              route: '/suppliers',
               color: AppColors.warning,
             ),
           ],
@@ -451,7 +453,7 @@ class _ModuleLauncherScreenState extends ConsumerState<ModuleLauncherScreen> {
                 color: AppColors.primary,
               ),
             ]
-            // 4. Textile & Garment Manufacturing Vertical (zoloERP Textiles)
+            // 4. Textile & Garment Manufacturing Vertical (DK Enterprises Textiles)
             else if (industry == 'textile') ...[
               const _Module(
                 title: 'Wholesale Tax Invoicing',
@@ -565,50 +567,93 @@ class _ModuleLauncherScreenState extends ConsumerState<ModuleLauncherScreen> {
             ),
           ),
 
-          // Categories List
+          // Categories List (Single-column mobile, 2-column Bento grid on tablet >= 680dp)
           Expanded(
-            child: ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                ...filteredCategories.map(
-                  (cat) => Padding(
-                    padding: const EdgeInsets.only(bottom: 20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          cat.title,
-                          style: AppTypography.section.copyWith(color: textCol, fontSize: 16),
-                        ),
-                        const SizedBox(height: 10),
-                        ListView.separated(
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          itemCount: cat.modules.length,
-                          separatorBuilder: (_, __) => const SizedBox(height: 8),
-                          itemBuilder: (ctx, modIndex) {
-                            final mod = cat.modules[modIndex];
+            child: AdaptivePageConstraint(
+              maxWidth: 1120,
+              child: ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  ...filteredCategories.map(
+                    (cat) => Padding(
+                      padding: const EdgeInsets.only(bottom: 20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            cat.title,
+                            style: AppTypography.section.copyWith(color: textCol, fontSize: 16),
+                          ),
+                          const SizedBox(height: 10),
+                          LayoutBuilder(
+                            builder: (ctx, constraints) {
+                              void handleTap(_Module mod) {
+                                if (mod.route == '__sheet_quotations') {
+                                  TradeHubScreen.openQuotationsSheet(context, ref);
+                                } else {
+                                  context.push(mod.route);
+                                }
+                              }
 
-                            return ModuleTile(
-                              title: mod.title,
-                              description: mod.description,
-                              icon: mod.icon,
-                              color: mod.color,
-                              onTap: () => context.push(mod.route),
-                            );
-                          },
-                        ),
-                      ],
+                              if (constraints.maxWidth < 680) {
+                                return ListView.separated(
+                                  shrinkWrap: true,
+                                  physics: const NeverScrollableScrollPhysics(),
+                                  itemCount: cat.modules.length,
+                                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                                  itemBuilder: (_, modIndex) {
+                                    final mod = cat.modules[modIndex];
+                                    return ModuleTile(
+                                      title: mod.title,
+                                      description: mod.description,
+                                      icon: mod.icon,
+                                      color: mod.color,
+                                      onTap: () => handleTap(mod),
+                                    );
+                                  },
+                                );
+                              }
+
+                              const gap = 12.0;
+                              final tileW = (constraints.maxWidth - gap) / 2;
+                              return Wrap(
+                                spacing: gap,
+                                runSpacing: gap,
+                                children: cat.modules.map((mod) {
+                                  return SizedBox(
+                                    width: tileW,
+                                    child: ModuleTile(
+                                      title: mod.title,
+                                      description: mod.description,
+                                      icon: mod.icon,
+                                      color: mod.color,
+                                      onTap: () => handleTap(mod),
+                                    ),
+                                  );
+                                }).toList(),
+                              );
+                            },
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-                const BackendPendingTile(
-                  title: 'Team Leave & Shift Approvals (A-41)',
-                  subtitle: 'Viewing/submitting your own leave works, while manager approval actions require new endpoints.',
-                  proposedEndpoint: 'POST /api/v1/hrm/leaves/{id}/approve',
-                  icon: Icons.event_available_rounded,
-                ),
-              ],
+                  if (!isTankerDriver && !isDeliveryDriver && !isCashier && !isFieldAgent) ...[
+                    Text(
+                      'HR & Approvals',
+                      style: AppTypography.section.copyWith(color: textCol, fontSize: 16),
+                    ),
+                    const SizedBox(height: 10),
+                    ModuleTile(
+                      title: 'Team Leave & Shift Approvals',
+                      description: 'Review, approve, or reject employee leave requests.',
+                      icon: Icons.event_available_rounded,
+                      color: AppColors.rippleHoney,
+                      onTap: () => MoneyHubScreen.openLeaveApprovalsSheet(context, ref),
+                    ),
+                  ],
+                ],
+              ),
             ),
           ),
         ],

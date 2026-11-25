@@ -129,10 +129,12 @@ class SyncWorker extends ChangeNotifier {
           final code = failure.statusCode;
           final isPermanentValidationError =
               code == 400 || code == 403 || code == 404 || code == 422;
+          final isStaleServerError =
+              code == 500 || code == 502 || code == 503 || code == 504;
 
-          // After multiple repeated permanent validation rejections, purge the invalid
-          // outbox item automatically so the offline queue never stays permanently wedged.
-          if (attempts >= 2 && isPermanentValidationError) {
+          // After multiple repeated permanent validation rejections or stale 5xx failures,
+          // purge the invalid outbox item so old queued mutations never wedge syncing.
+          if (attempts >= 2 && (isPermanentValidationError || isStaleServerError)) {
             await _db.deleteMutation(id);
             continue;
           }

@@ -43,7 +43,8 @@ final syncWorkerProvider = ChangeNotifierProvider<SyncWorker>((ref) {
 final authNotifierProvider = StateNotifierProvider<AuthNotifier, AuthState>((ref) {
   final client = ref.watch(apiClientProvider);
   final storage = ref.watch(secureStorageProvider);
-  return AuthNotifier(client, storage);
+  final db = ref.watch(localDatabaseProvider);
+  return AuthNotifier(client, storage, localDb: db);
 });
 
 final localeProvider = StateProvider<Locale>((ref) {

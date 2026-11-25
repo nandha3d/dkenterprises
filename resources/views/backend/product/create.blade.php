@@ -287,6 +287,8 @@
                                     </div>
                                 </x-ui.section-box>
 
+                                @include('backend.product.partials.water_vertical_config', ['companyIndustry' => $companyIndustry ?? null, 'product' => null])
+
                                 <!-- BOX 3: Media, Details & SEO (Purple) -->
                                 <x-ui.section-box variant="purple" title="{{__('db.Media, Details & SEO')}}" icon="media">
                                     <div class="form-group">

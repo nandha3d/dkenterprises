@@ -411,6 +411,100 @@ class ProductController extends Controller
         ]);
     }
 
+    private function resolveActiveCompanyIndustry(): array
+    {
+        try {
+            $ctx = app(\App\Services\Platform\CompanyContextResolver::class)->forActor();
+            $companyId = (int) $ctx->companyId;
+        } catch (\Throwable) {
+            $companyId = session('company_id') ? (int) session('company_id') : null;
+        }
+
+        $industry = null;
+        if ($companyId) {
+            if (\Illuminate\Support\Facades\Schema::hasTable('company_industry_settings')) {
+                $industry = DB::table('company_industry_settings')->where('company_id', $companyId)->value('profile_key');
+            }
+            if (!$industry) {
+                $industry = DB::table('companies')->where('id', $companyId)->value('industry');
+            }
+        }
+
+        return [$companyId, $industry ? strtolower(trim((string) $industry)) : null];
+    }
+
+    private function applyWaterVerticalProductData(Request $request, array $data, ?int $companyId, ?Product $existing = null): array
+    {
+        [, $companyIndustry] = $this->resolveActiveCompanyIndustry();
+        $dispatch = app(\App\Services\Water\FleetDispatchService::class);
+
+        if ($companyIndustry === 'bulk_water') {
+            $data['is_water_logistics'] = true;
+            $data['water_vertical_type'] = 'bulk_water';
+            $ratePerKl = $request->filled('rate_per_kl') ? round((float) $request->input('rate_per_kl'), 2) : ($existing?->rate_per_kl ?? null);
+            $fullLoadPrice = $request->filled('full_load_price') ? round((float) $request->input('full_load_price'), 2) : ($existing?->full_load_price ?? null);
+            $rawSegments = $request->input('segments');
+            $segments = is_array($rawSegments)
+                ? $dispatch->normalizeProductSegments($rawSegments, $ratePerKl)
+                : (is_array($existing?->segments_json) ? $existing->segments_json : []);
+
+            $hasSegPrices = collect($segments)->contains(fn ($s) => is_array($s) && isset($s['price']) && (float) $s['price'] > 0);
+            $billingMode = strtolower(trim((string) ($request->input('billing_mode') ?: ($existing?->billing_mode ?? ''))));
+            if (!in_array($billingMode, [Product::BILLING_SEGMENT, Product::BILLING_FULL_LOAD, Product::BILLING_VOLUME_KL], true)) {
+                $billingMode = (!empty($segments) && $hasSegPrices)
+                    ? Product::BILLING_SEGMENT
+                    : ($fullLoadPrice > 0 ? Product::BILLING_FULL_LOAD : Product::BILLING_VOLUME_KL);
+            }
+            $unloadMode = strtolower(trim((string) ($request->input('unload_mode') ?: ($existing?->unload_mode ?? ''))));
+            if (!in_array($unloadMode, ['compartment_partial', 'full_load_only', 'custom_partial'], true)) {
+                $unloadMode = count($segments) >= 2 ? 'compartment_partial' : 'full_load_only';
+            }
+            $totalVol = !empty($segments)
+                ? round(array_sum(array_map(fn ($s) => (float) ($s['volume_kl'] ?? $s['capacity_kl'] ?? 0), $segments)), 2)
+                : round((float) ($request->input('total_volume_kl') ?? ($existing?->total_volume_kl ?? 0)), 2);
+
+            $data['billing_mode'] = $billingMode;
+            $data['unload_mode'] = $unloadMode;
+            $data['rate_per_kl'] = $ratePerKl;
+            $data['full_load_price'] = $fullLoadPrice;
+            if ($request->has('segments') || !empty($segments)) {
+                $data['segments_json'] = !empty($segments) ? array_values($segments) : null;
+            }
+            if ($totalVol > 0) {
+                $data['total_volume_kl'] = $totalVol;
+                $data['water_capacity_spec'] = rtrim(rtrim(number_format($totalVol, 2, '.', ''), '0'), '.') . 'KL';
+            }
+            if ($totalVol > 0 || !empty($segments)) {
+                $data['water_compartment_config'] = $dispatch->buildSegmentConfigSummary($segments, $billingMode, $unloadMode, $totalVol, $fullLoadPrice);
+            }
+            foreach (['base_km_limit', 'excess_km_rate', 'motor_pump_rate', 'waiting_charge_rate'] as $rateCol) {
+                if ($request->filled($rateCol)) {
+                    $data[$rateCol] = (float) $request->input($rateCol);
+                }
+            }
+            if (empty($data['price']) || (float) $data['price'] <= 0) {
+                $segSum = round(array_sum(array_map(fn ($s) => (float) ($s['price'] ?? 0), $segments)), 2);
+                if ($fullLoadPrice > 0) {
+                    $data['price'] = $fullLoadPrice;
+                } elseif ($segSum > 0) {
+                    $data['price'] = $segSum;
+                } elseif ($ratePerKl > 0) {
+                    $data['price'] = $totalVol > 0 && $billingMode !== Product::BILLING_VOLUME_KL ? round($ratePerKl * $totalVol, 2) : $ratePerKl;
+                }
+            }
+            unset($data['segments']);
+        } elseif ($companyIndustry === 'packaged_water') {
+            $data['is_water_logistics'] = true;
+            $data['water_vertical_type'] = 'packaged_water';
+            $data['water_capacity_spec'] = $request->input('water_capacity_spec') ?: ($existing?->water_capacity_spec ?: '20L Can');
+            unset($data['segments'], $data['segments_json'], $data['billing_mode'], $data['unload_mode'], $data['total_volume_kl'], $data['full_load_price'], $data['rate_per_kl']);
+        } else {
+            unset($data['segments'], $data['segments_json'], $data['is_water_logistics'], $data['water_vertical_type'], $data['billing_mode'], $data['unload_mode'], $data['total_volume_kl'], $data['full_load_price'], $data['rate_per_kl']);
+        }
+
+        return $data;
+    }
+
     public function create()
     {
         $role = Role::firstOrCreate(['id' => Auth::user()->role_id]);
@@ -424,16 +518,17 @@ class ProductController extends Controller
             $lims_warehouse_list = Warehouse::where('is_active', true)->get();
             $numberOfProduct = Product::where('is_active', true)->count();
             $custom_fields = CustomField::where('belongs_to', 'product')->get();
+            [, $companyIndustry] = $this->resolveActiveCompanyIndustry();
 
             $general_setting = DB::table('general_settings')->select('modules')->first();
             if(in_array('restaurant',explode(',',$general_setting->modules))){
                 $kitchen_list = DB::table('kitchens')->where('is_active',1)->get();
                 $menu_type_list = DB::table('menu_type')->where('is_active',1)->get();
 
-                return view('backend.product.create',compact('kitchen_list','menu_type_list','lims_product_list_without_variant', 'lims_product_list_with_variant', 'lims_brand_list', 'lims_category_list', 'lims_unit_list', 'lims_tax_list', 'lims_warehouse_list', 'numberOfProduct', 'custom_fields'));
+                return view('backend.product.create',compact('companyIndustry','kitchen_list','menu_type_list','lims_product_list_without_variant', 'lims_product_list_with_variant', 'lims_brand_list', 'lims_category_list', 'lims_unit_list', 'lims_tax_list', 'lims_warehouse_list', 'numberOfProduct', 'custom_fields'));
             }
 
-            return view('backend.product.create',compact('lims_product_list_without_variant', 'lims_product_list_with_variant', 'lims_brand_list', 'lims_category_list', 'lims_unit_list', 'lims_tax_list', 'lims_warehouse_list', 'numberOfProduct', 'custom_fields'));
+            return view('backend.product.create',compact('companyIndustry', 'lims_product_list_without_variant', 'lims_product_list_with_variant', 'lims_brand_list', 'lims_category_list', 'lims_unit_list', 'lims_tax_list', 'lims_warehouse_list', 'numberOfProduct', 'custom_fields'));
         }
         else
             return redirect()->back()->with('not_permitted', __('db.Sorry! You are not allowed to access this module'));
@@ -591,7 +686,8 @@ class ProductController extends Controller
             }
             if(!isset($data['is_sync_disable']) && \Schema::hasColumn('products', 'is_sync_disable'))
                     $data['is_sync_disable'] = null;
-            //return $data;
+
+            $data = $this->applyWaterVerticalProductData($request, $data, null, null);
 
             $lims_product_data = app(\App\Services\ERP\ProductMasterService::class)->create($data, $request->all(),
                 app(\App\Services\Platform\CompanyContextResolver::class)->forActor());
@@ -1315,12 +1411,13 @@ class ProductController extends Controller
             $lims_warehouse_list = Warehouse::where('is_active', true)->get();
             $noOfVariantValue = 0;
             $custom_fields = CustomField::where('belongs_to', 'product')->get();
+            [, $companyIndustry] = $this->resolveActiveCompanyIndustry();
 
             $general_setting = DB::table('general_settings')->select('modules')->first();
             if(in_array('ecommerce', explode(',',$general_setting->modules))) {
                 $product_arr = explode(',',$lims_product_data->related_products);
                 $related_products = DB::table('products')->whereIn('id',$product_arr)->get();
-                return view('backend.product.edit',compact('related_products','lims_product_list_without_variant', 'lims_product_list_with_variant', 'lims_brand_list', 'lims_category_list', 'lims_unit_list', 'lims_tax_list', 'lims_product_data', 'lims_product_variant_data', 'lims_warehouse_list', 'noOfVariantValue', 'custom_fields'));
+                return view('backend.product.edit',compact('companyIndustry','related_products','lims_product_list_without_variant', 'lims_product_list_with_variant', 'lims_brand_list', 'lims_category_list', 'lims_unit_list', 'lims_tax_list', 'lims_product_data', 'lims_product_variant_data', 'lims_warehouse_list', 'noOfVariantValue', 'custom_fields'));
             }
 
             $general_setting = DB::table('general_settings')->select('modules')->first();
@@ -1334,9 +1431,9 @@ class ProductController extends Controller
                 $extra_arr = explode(',',$lims_product_data->extras);
                 $extras = DB::table('products')->whereIn('id',$extra_arr)->get();
 
-                return view('backend.product.edit',compact('kitchen_list','menu_type_list','related_products','extras','lims_product_list_without_variant', 'lims_product_list_with_variant', 'lims_brand_list', 'lims_category_list', 'lims_unit_list', 'lims_tax_list', 'lims_product_data', 'lims_product_variant_data', 'lims_warehouse_list', 'noOfVariantValue', 'custom_fields'));
+                return view('backend.product.edit',compact('companyIndustry','kitchen_list','menu_type_list','related_products','extras','lims_product_list_without_variant', 'lims_product_list_with_variant', 'lims_brand_list', 'lims_category_list', 'lims_unit_list', 'lims_tax_list', 'lims_product_data', 'lims_product_variant_data', 'lims_warehouse_list', 'noOfVariantValue', 'custom_fields'));
             }
-            return view('backend.product.edit',compact('lims_product_list_without_variant', 'lims_product_list_with_variant', 'lims_brand_list', 'lims_category_list', 'lims_unit_list', 'lims_tax_list', 'lims_product_data', 'lims_product_variant_data', 'lims_warehouse_list', 'noOfVariantValue', 'custom_fields'));
+            return view('backend.product.edit',compact('companyIndustry','lims_product_list_without_variant', 'lims_product_list_with_variant', 'lims_brand_list', 'lims_category_list', 'lims_unit_list', 'lims_tax_list', 'lims_product_data', 'lims_product_variant_data', 'lims_warehouse_list', 'noOfVariantValue', 'custom_fields'));
         }
         else
             return redirect()->back()->with('not_permitted', __('db.Sorry! You are not allowed to access this module'));
@@ -1649,6 +1746,7 @@ class ProductController extends Controller
                 $data['guarantee'] = null;
                 $data['guarantee_type'] = null;
             }
+            $data = $this->applyWaterVerticalProductData($request, $data, $masterContext->companyId, $lims_product_data);
             $lims_product_data->update($data);
             $this->applyMasterFields($lims_product_data, $request);
             //inserting data for custom fields

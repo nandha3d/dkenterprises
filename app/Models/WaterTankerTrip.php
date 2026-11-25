@@ -53,8 +53,33 @@ class WaterTankerTrip extends Model
         'scheduled_for_date',
         'schedule_label',
         'notes',
-        'created_by'
+        'created_by',
+        'company_id',
+        'vehicle_id',
+        'vehicle_type',
+        'vehicle_number_snapshot',
+        'driver_user_id',
+        'driver_employee_id',
+        'driver_name_snapshot',
+        'driver_phone_snapshot',
+        'dispatch_stage',
+        'product_id',
+        'unload_type',
+        'billing_mode',
+        'segments_count',
+        'billing_summary',
+        'unloaded_compartments_json',
     ];
+
+    protected $casts = [
+        'unloaded_compartments_json' => 'array',
+        'segments_count' => 'integer',
+    ];
+
+    public function product()
+    {
+        return $this->belongsTo(Product::class, 'product_id');
+    }
 
     public function tanker()
     {

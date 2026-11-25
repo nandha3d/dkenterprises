@@ -9,7 +9,7 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
-  String get appName => 'ZOLO ERP';
+  String get appName => 'DK Enterprises';
 
   @override
   String get navHome => 'Home';

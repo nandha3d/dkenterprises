@@ -69,8 +69,10 @@ class PushNotificationService extends ChangeNotifier {
       await _apiClient.post(
         ApiEndpoints.devicePushToken,
         data: {
+          'token': 'erp-$platform-channel-active',
           'device_token': 'erp-$platform-channel-active',
           'platform': platform,
+          'device_name': 'DK-$platform-Mobile',
           'app_version': '2.0.0',
         },
         fromJson: (d) => d,

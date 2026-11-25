@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../theme/app_theme.dart';
@@ -141,10 +142,9 @@ class _FluidCurvedNavBarState extends State<FluidCurvedNavBar> with SingleTicker
     const bottomFloat = 10.0;
     const totalOuterHeight = barHeight + topOverhang + bottomFloat; // 90.0px invariant
     const innerStackHeight = barHeight + topOverhang; // 80.0px
-    const notchRadius = 35.0;
-    const notchDepth = 24.0;
+    const notchRadius = 26.0;
     const circleRadius = 21.0;
-    const cornerRadius = 22.0;
+    const cornerRadius = 18.0;
 
     final safeSelected = widget.currentIndex.clamp(0, widget.items.length - 1);
 
@@ -161,9 +161,11 @@ class _FluidCurvedNavBarState extends State<FluidCurvedNavBar> with SingleTicker
               builder: (context, constraints) {
                 final totalWidth = constraints.maxWidth;
                 final itemCount = widget.items.length;
-                final slotWidth = totalWidth / itemCount;
+                const sideInset = 10.0;
+                final availableWidth = math.max(0.0, totalWidth - (sideInset * 2));
+                final slotWidth = availableWidth / itemCount;
 
-                double getSlotCenter(int index) => (index * slotWidth) + (slotWidth / 2);
+                double getSlotCenter(int index) => sideInset + (index * slotWidth) + (slotWidth / 2);
 
                 return AnimatedBuilder(
                   animation: _animation,
@@ -195,7 +197,6 @@ class _FluidCurvedNavBarState extends State<FluidCurvedNavBar> with SingleTicker
                                 borderColor: borderCol,
                                 shadowColor: shadowCol,
                                 notchRadius: notchRadius,
-                                notchDepth: notchDepth,
                                 cornerRadius: cornerRadius,
                               ),
                             ),
@@ -205,8 +206,10 @@ class _FluidCurvedNavBarState extends State<FluidCurvedNavBar> with SingleTicker
                             right: 0,
                             bottom: 0,
                             height: barHeight,
-                            child: Row(
-                              children: List.generate(itemCount, (index) {
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: sideInset),
+                              child: Row(
+                                children: List.generate(itemCount, (index) {
                                 final item = widget.items[index];
                                 final isSelected = !item.isActionOnly && index == safeSelected;
 
@@ -329,10 +332,11 @@ class _FluidCurvedNavBarState extends State<FluidCurvedNavBar> with SingleTicker
                                 );
                               }),
                             ),
+                            ),
                           ),
                           Positioned(
                             left: activeX - circleRadius,
-                            bottom: barHeight - circleRadius - 1.0,
+                            bottom: barHeight - circleRadius,
                             width: circleRadius * 2,
                             height: circleRadius * 2,
                             child: IgnorePointer(
@@ -343,8 +347,8 @@ class _FluidCurvedNavBarState extends State<FluidCurvedNavBar> with SingleTicker
                                   color: activeCircleCol,
                                   border: Border.all(
                                     color: isDark
-                                        ? skin.primary.withValues(alpha: 0.35)
-                                        : Colors.white.withValues(alpha: 0.65),
+                                        ? Colors.white.withValues(alpha: 0.60)
+                                        : skin.primary.withValues(alpha: 0.50),
                                     width: 1.5,
                                   ),
                                   boxShadow: [
@@ -352,7 +356,7 @@ class _FluidCurvedNavBarState extends State<FluidCurvedNavBar> with SingleTicker
                                       color: shadowCol,
                                       blurRadius: 10,
                                       spreadRadius: 0.5,
-                                      offset: const Offset(0, 4),
+                                      offset: const Offset(0, 3),
                                     ),
                                   ],
                                 ),
@@ -397,7 +401,6 @@ class _FluidNavBarPainter extends CustomPainter {
   final Color borderColor;
   final Color shadowColor;
   final double notchRadius;
-  final double notchDepth;
   final double cornerRadius;
 
   _FluidNavBarPainter({
@@ -406,7 +409,6 @@ class _FluidNavBarPainter extends CustomPainter {
     required this.borderColor,
     required this.shadowColor,
     required this.notchRadius,
-    required this.notchDepth,
     required this.cornerRadius,
   });
 
@@ -415,6 +417,7 @@ class _FluidNavBarPainter extends CustomPainter {
     final w = size.width;
     final h = size.height;
     final r = cornerRadius;
+    final nr = notchRadius;
 
     final fillPaint = Paint()
       ..color = backgroundColor
@@ -423,26 +426,40 @@ class _FluidNavBarPainter extends CustomPainter {
     final borderPaint = Paint()
       ..color = borderColor
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.1;
+      ..strokeWidth = 1.2;
 
-    final clampedActiveX = activeX.clamp(r + 4.0, w - r - 4.0);
-    final notchStart = (clampedActiveX - notchRadius).clamp(r, clampedActiveX);
-    final notchEnd = (clampedActiveX + notchRadius).clamp(clampedActiveX, w - r);
-    final leftSpan = clampedActiveX - notchStart;
-    final rightSpan = notchEnd - clampedActiveX;
+    const s1 = 6.0;
+    const s2 = 1.0;
+    final a = -nr - s2;
+    final p2xA = (nr * nr) / a;
+    final p2yA = math.sqrt(math.max(0.0, nr * nr - p2xA * p2xA));
 
-    final cp1x = clampedActiveX - leftSpan * 0.52;
-    final cp2x = clampedActiveX - leftSpan * 0.48;
-    final cp3x = clampedActiveX + rightSpan * 0.48;
-    final cp4x = clampedActiveX + rightSpan * 0.52;
+    final p0x = activeX + a - s1;
+    final p1x = activeX + a;
+    final p2x = activeX + p2xA;
+    final p2y = p2yA;
+    final p3x = activeX - p2xA;
+    final p3y = p2yA;
+    final p4x = activeX - a;
+    final p5x = activeX - a + s1;
 
     final path = Path()
       ..moveTo(0, r)
-      ..quadraticBezierTo(0, 0, r, 0)
-      ..lineTo(notchStart, 0)
-      ..cubicTo(cp1x, 0, cp2x, notchDepth, clampedActiveX, notchDepth)
-      ..cubicTo(cp3x, notchDepth, cp4x, 0, notchEnd, 0)
-      ..lineTo(w - r, 0)
+      ..quadraticBezierTo(0, 0, r, 0);
+
+    if (p0x > r) {
+      path.lineTo(p0x, 0);
+    }
+    path
+      ..quadraticBezierTo(p1x, 0, p2x, p2y)
+      ..arcToPoint(Offset(p3x, p3y), radius: Radius.circular(nr), clockwise: false)
+      ..quadraticBezierTo(p4x, 0, p5x, 0);
+
+    if (w - r > p5x) {
+      path.lineTo(w - r, 0);
+    }
+
+    path
       ..quadraticBezierTo(w, 0, w, r)
       ..lineTo(w, h - r)
       ..quadraticBezierTo(w, h, w - r, h)
@@ -450,7 +467,7 @@ class _FluidNavBarPainter extends CustomPainter {
       ..quadraticBezierTo(0, h, 0, h - r)
       ..close();
 
-    canvas.drawShadow(path, shadowColor, 14.0, true);
+    canvas.drawShadow(path, shadowColor, 12.0, true);
     canvas.drawPath(path, fillPaint);
     canvas.drawPath(path, borderPaint);
   }
@@ -461,6 +478,7 @@ class _FluidNavBarPainter extends CustomPainter {
         oldDelegate.backgroundColor != backgroundColor ||
         oldDelegate.borderColor != borderColor ||
         oldDelegate.shadowColor != shadowColor ||
+        oldDelegate.notchRadius != notchRadius ||
         oldDelegate.cornerRadius != cornerRadius;
   }
 }

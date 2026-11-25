@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 220" fill="none">
+  <defs>
+    <pattern id="bpGrid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <path d="M 20 0 L 0 0 0 20" stroke="#94A3B8" stroke-opacity="0.18" stroke-width="0.75"/>
+    </pattern>
+    <linearGradient id="hubGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#18181B"/>
+      <stop offset="100%" stop-color="#27272A"/>
+    </linearGradient>
+    <linearGradient id="cafeWash" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FEF3C7" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#FFEDD5" stop-opacity="0.45"/>
+    </linearGradient>
+    <linearGradient id="waterWash" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#E0F2FE" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#BAE6FD" stop-opacity="0.4"/>
+    </linearGradient>
+    <linearGradient id="tankerWash" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ECFDF5" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#D9F99D" stop-opacity="0.4"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Blueprint Grid Backdrop -->
+  <rect x="8" y="8" width="444" height="204" rx="16" fill="url(#bpGrid)" stroke="#CBD5E1" stroke-opacity="0.45" stroke-width="1"/>
+  <!-- Coordinate Ticks -->
+  <path d="M22 18h8M22 18v8M438 18h-8M438 18v8M22 202h8M22 202v-8M438 202h-8M438 202v-8" stroke="#64748B" stroke-opacity="0.45" stroke-width="1.2" stroke-linecap="round"/>
+
+  <!-- Telemetry Flow Connector Rails -->
+  <path d="M180 110 C138 110, 128 62, 92 62" stroke="#C2542D" stroke-width="1.6" stroke-dasharray="4 4"/>
+  <path d="M280 110 C320 110, 326 60, 366 60" stroke="#0090D8" stroke-width="1.6" stroke-dasharray="4 4"/>
+  <path d="M230 144 L230 162 C230 172, 310 172, 354 172" stroke="#4D8B28" stroke-width="1.6" stroke-dasharray="4 4"/>
+  <circle cx="132" cy="86" r="3" fill="#C2542D"/>
+  <circle cx="324" cy="84" r="3" fill="#0090D8"/>
+  <circle cx="292" cy="172" r="3" fill="#4D8B28"/>
+
+  <!-- Central Holding Ledger Hub -->
+  <g transform="translate(172, 62)">
+    <rect x="0" y="0" width="116" height="86" rx="14" fill="url(#hubGrad)" stroke="#3F3F46" stroke-width="1.2"/>
+    <rect x="12" y="14" width="26" height="26" rx="7" fill="#4D8B28" fill-opacity="0.22" stroke="#7AB443" stroke-width="1.2"/>
+    <path d="M19 27h12M25 21v12" stroke="#A3E635" stroke-width="1.8" stroke-linecap="round"/>
+    <rect x="46" y="16" width="56" height="6" rx="3" fill="#F4F4F5" fill-opacity="0.85"/>
+    <rect x="46" y="27" width="38" height="4" rx="2" fill="#A1A1AA" fill-opacity="0.7"/>
+    <!-- Isolated Ledger Bars -->
+    <rect x="12" y="50" width="92" height="24" rx="6" fill="#09090B" fill-opacity="0.45" stroke="#52525B" stroke-width="0.8"/>
+    <rect x="18" y="57" width="22" height="10" rx="2" fill="#C2542D"/>
+    <rect x="44" y="57" width="26" height="10" rx="2" fill="#0090D8"/>
+    <rect x="74" y="57" width="24" height="10" rx="2" fill="#7AB443"/>
+  </g>
+
+  <!-- Node 1: Cafe & Bakery POS Pavilion (Top Left) -->
+  <g transform="translate(26, 26)">
+    <rect x="0" y="0" width="108" height="68" rx="12" fill="url(#cafeWash)" stroke="#C2542D" stroke-opacity="0.45" stroke-width="1.2"/>
+    <!-- Espresso Cup & Steam -->
+    <path d="M22 44h22v4c0 6-4.5 10-11 10s-11-4-11-10v-4z" fill="#C2542D" fill-opacity="0.18" stroke="#C2542D" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M44 46h4a3.5 3.5 0 0 1 0 7h-4" stroke="#C2542D" stroke-width="1.6" stroke-linecap="round"/>
+    <path d="M28 38c0-3 3-3 3-6M36 38c0-3 3-3 3-6" stroke="#D97706" stroke-width="1.5" stroke-linecap="round"/>
+    <!-- POS Receipt Bar -->
+    <rect x="58" y="20" width="36" height="34" rx="4" fill="#FFFFFF" fill-opacity="0.8" stroke="#D97706" stroke-opacity="0.5" stroke-width="1"/>
+    <path d="M64 28h24M64 34h18M64 40h22" stroke="#C2542D" stroke-opacity="0.7" stroke-width="1.5" stroke-linecap="round"/>
+    <circle cx="84" cy="48" r="3" fill="#D97706"/>
+  </g>
+
+  <!-- Node 2: Packaged 20L Mineral Water (Top Right) -->
+  <g transform="translate(326, 24)">
+    <rect x="0" y="0" width="108" height="72" rx="12" fill="url(#waterWash)" stroke="#0090D8" stroke-opacity="0.45" stroke-width="1.2"/>
+    <!-- Faceted 20L Jar -->
+    <rect x="24" y="13" width="14" height="5" rx="1.5" fill="#0090D8"/>
+    <path d="M23 18h16l4 6v28a4 4 0 0 1-4 4H23a4 4 0 0 1-4-4V24l4-6z" fill="#FFFFFF" fill-opacity="0.82" stroke="#0090D8" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M19 31h24M19 41h24" stroke="#0284C7" stroke-opacity="0.45" stroke-width="1.2"/>
+    <!-- Hydro Ripples -->
+    <circle cx="76" cy="36" r="15" stroke="#0090D8" stroke-opacity="0.28" stroke-width="1.2"/>
+    <circle cx="76" cy="36" r="9" stroke="#0090D8" stroke-opacity="0.5" stroke-width="1.2"/>
+    <path d="M76 28c0 0 5 6 5 9a5 5 0 0 1-10 0c0-3 5-9 5-9z" fill="#0090D8"/>
+  </g>
+
+  <!-- Node 3: Bulk Tanker Logistics (Bottom Right) -->
+  <g transform="translate(300, 126)">
+    <rect x="0" y="0" width="134" height="68" rx="12" fill="url(#tankerWash)" stroke="#4D8B28" stroke-opacity="0.45" stroke-width="1.2"/>
+    <!-- Tanker Cylinder + Cab -->
+    <rect x="16" y="18" width="66" height="26" rx="11" fill="#FFFFFF" fill-opacity="0.88" stroke="#4D8B28" stroke-width="1.6"/>
+    <path d="M38 19v24M60 19v24" stroke="#4D8B28" stroke-opacity="0.35" stroke-width="1.2" stroke-dasharray="2 2"/>
+    <path d="M84 24h16l8 9v11H84V24z" fill="#D9F99D" fill-opacity="0.5" stroke="#4D8B28" stroke-width="1.6" stroke-linejoin="round"/>
+    <circle cx="30" cy="48" r="5" fill="#18181B" stroke="#4D8B28" stroke-width="1.5"/>
+    <circle cx="68" cy="48" r="5" fill="#18181B" stroke="#4D8B28" stroke-width="1.5"/>
+    <circle cx="96" cy="48" r="5" fill="#18181B" stroke="#4D8B28" stroke-width="1.5"/>
+    <path d="M16 57c16-4 32 4 48 0s32-4 52 0" stroke="#0F766E" stroke-opacity="0.45" stroke-width="1.4" stroke-linecap="round"/>
+  </g>
+
+  <!-- Node 4: Branch & Compliance Readout (Bottom Left) -->
+  <g transform="translate(26, 128)">
+    <rect x="0" y="0" width="116" height="66" rx="12" fill="#FFFFFF" fill-opacity="0.85" stroke="#CBD5E1" stroke-width="1.2"/>
+    <circle cx="20" cy="21" r="6" fill="#0F766E" fill-opacity="0.18" stroke="#0F766E" stroke-width="1.4"/>
+    <circle cx="20" cy="43" r="6" fill="#D97706" fill-opacity="0.18" stroke="#D97706" stroke-width="1.4"/>
+    <path d="M20 27v10" stroke="#64748B" stroke-width="1.3" stroke-dasharray="2 2"/>
+    <rect x="34" y="17" width="64" height="6" rx="3" fill="#334155" fill-opacity="0.8"/>
+    <rect x="34" y="39" width="52" height="6" rx="3" fill="#64748B" fill-opacity="0.55"/>
+    <rect x="34" y="49" width="32" height="4" rx="2" fill="#94A3B8" fill-opacity="0.6"/>
+  </g>
+</svg>

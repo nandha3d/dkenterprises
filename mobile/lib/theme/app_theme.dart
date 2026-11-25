@@ -2,13 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 class AppColors {
-  // Brand Primitives from Web App (zolo-tokens.css)
-  static const Color brandPurple = Color(0xFF7D287E); // --zp-700
-  static const Color brandNavy = Color(0xFF021840);   // --zn-900
-  static const Color brandDeepNavy = Color(0xFF010F2A); // --zn-950
-  static const Color brandSky = Color(0xFF0EA5E9);
+  // DK Enterprises Brand Color Tokens
+  static const Color brandPurple = Color(0xFF7AB443); // DK Enterprises Brand Green (#7AB443)
+  static const Color brandNavy = Color(0xFF1E3A1A);   // Deep Green Charcoal
+  static const Color brandDeepNavy = Color(0xFF0F220D);
+  static const Color brandSky = Color(0xFF0090D8);   // Drinka Mineral Water Blue
   static const Color brandCyan = Color(0xFF38BDF8);
-  static const Color brandEmerald = Color(0xFF10B981);
+  static const Color brandEmerald = Color(0xFF7AB443);
   static const Color brandAmber = Color(0xFFF59E0B);
   static const Color brandDanger = Color(0xFFEF4444);
 

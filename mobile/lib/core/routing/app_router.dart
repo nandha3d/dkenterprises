@@ -31,6 +31,7 @@ import '../../features/products/presentation/product_form_screen.dart';
 import '../../features/products/presentation/products_catalog_screen.dart';
 import '../../features/profile/presentation/profile_screen.dart';
 import '../../features/purchases/presentation/purchase_bills_screen.dart';
+import '../../features/purchases/presentation/suppliers_screen.dart';
 import '../../features/reports/presentation/reports_screen.dart';
 import '../../features/sales/presentation/new_sale_bill_screen.dart';
 import '../../features/sales/presentation/sales_invoices_screen.dart';
@@ -79,7 +80,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       final isStaffOrDriver = rippleRole != RippleRole.admin;
 
       if (isLoggingIn) {
-        return isStaffOrDriver ? '/home' : '/workspace';
+        if (isStaffOrDriver) return '/home';
+        if (authState.companies.isEmpty && authState.activeCompany == null) {
+          return '/workspace';
+        }
+        return authState.companies.length == 1 ? '/home' : '/workspace';
       }
 
       if (state.uri.path == '/workspace' && isStaffOrDriver) {
@@ -278,6 +283,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const PurchaseBillsScreen(),
       ),
       GoRoute(
+        path: '/suppliers',
+        builder: (context, state) => const SuppliersScreen(),
+      ),
+      GoRoute(
         path: '/inventory',
         builder: (context, state) => const StockOverviewScreen(),
       ),
@@ -304,6 +313,15 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/customers/onboard',
         builder: (context, state) => const CustomerFormScreen(),
+      ),
+      // Backwards-compatible deep-link aliases
+      GoRoute(
+        path: '/parties/customer-onboard',
+        builder: (context, state) => const CustomerFormScreen(),
+      ),
+      GoRoute(
+        path: '/operations/pos/kitchen',
+        builder: (context, state) => const PosKitchenScreen(),
       ),
       GoRoute(
         path: '/accounting/books',
@@ -396,6 +414,20 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/fleet/gps',
+        builder: (context, state) {
+          final modeStr = state.uri.queryParameters['mode'];
+          final initialMode = modeStr == 'packaged_water'
+              ? FleetViewMode.packagedWater
+              : FleetViewMode.tankers;
+          return FleetGpsScreen(
+            isTamil: false,
+            initialMode: initialMode,
+            lockMode: true,
+          );
+        },
+      ),
+      GoRoute(
+        path: '/fleet-gps',
         builder: (context, state) {
           final modeStr = state.uri.queryParameters['mode'];
           final initialMode = modeStr == 'packaged_water'

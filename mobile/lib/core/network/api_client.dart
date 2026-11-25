@@ -5,7 +5,7 @@ import '../storage/secure_storage_service.dart';
 import 'api_endpoints.dart';
 import 'api_result.dart';
 
-/// Industrial HTTP Client wrapper for Zolo ERP Mobile.
+/// Industrial HTTP Client wrapper for DK Enterprises ERP Mobile.
 class ApiClient {
   final Dio _dio;
   final SecureStorageService _storage;
@@ -17,7 +17,7 @@ class ApiClient {
       : _dio = Dio(
           BaseOptions(
             baseUrl: _storage.getServerUrl(),
-            connectTimeout: const Duration(seconds: 6),
+            connectTimeout: const Duration(seconds: 15),
             receiveTimeout: const Duration(seconds: 15),
             sendTimeout: const Duration(seconds: 15),
             headers: {
@@ -78,7 +78,7 @@ class ApiClient {
   Future<bool> _tryFailoverServer() async {
     final lastFail = _lastFailoverFailureAt;
     if (lastFail != null &&
-        DateTime.now().difference(lastFail) < const Duration(seconds: 25)) {
+        DateTime.now().difference(lastFail) < const Duration(seconds: 3)) {
       return false;
     }
     final existing = _inFlightFailover;
@@ -125,8 +125,8 @@ class ApiClient {
           final probe = Dio(
             BaseOptions(
               baseUrl: candidate,
-              connectTimeout: const Duration(milliseconds: 1200),
-              receiveTimeout: const Duration(milliseconds: 1200),
+              connectTimeout: const Duration(milliseconds: 6000),
+              receiveTimeout: const Duration(milliseconds: 6000),
               headers: const {'Accept': 'application/json'},
             ),
           );

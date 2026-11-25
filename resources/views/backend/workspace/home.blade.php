@@ -15,7 +15,9 @@
     $industry = $current['industry'] ?? 'general_trading';
     $name = $company->trade_name ?: $company->legal_name;
     $initials = fn (string $text) => collect(preg_split('/\s+/', trim($text)))->filter()->take(2)->map(fn ($w) => mb_strtoupper(mb_substr($w, 0, 1)))->implode('');
-    $logo = $company->logo && is_file(public_path($company->logo)) ? asset($company->logo) : null;
+    $logo = $company->logo && is_file(public_path($company->logo))
+        ? asset($company->logo)
+        : asset($industry === 'packaged_water' ? 'images/drinka_logo.png' : 'images/dk_logo.png');
     $modules = [
         'Sales' => ['fa-shopping-cart', 'Bills, quotations and delivery challans'],
         'Purchases' => ['fa-truck', 'Purchase bills, orders and goods received'],
@@ -33,9 +35,9 @@
     @if(session('status'))<div class="zw-flash" role="status"><i class="fa fa-check-circle" aria-hidden="true"></i> {{ session('status') }}</div>@endif
     @if($errors->any())<div class="zw-flash is-error" role="alert">@foreach($errors->all() as $error)<div>{{ $error }}</div>@endforeach</div>@endif
 
-    <div class="zw-hero">
+    <div class="zw-hero" style="border-top: 3px solid {{ $industry === 'packaged_water' ? '#0090D8' : '#7AB443' }};">
         <div class="zw-identity">
-            <span class="zw-mark" aria-hidden="true">@if($logo)<img src="{{ $logo }}" alt="">@else{{ $initials($name) }}@endif</span>
+            <span class="zw-mark" aria-hidden="true" style="background: #fff; padding: 3px;"><img src="{{ $logo }}" alt="{{ $name }}" style="width:100%;height:100%;object-fit:contain;border-radius:8px;"></span>
             <div class="zw-identity-text">
                 <p class="zw-eyebrow">@if($company->group){{ $company->group->name }} <span aria-hidden="true">›</span> @endif<code>{{ $company->code }}</code></p>
                 <h1>{{ $name }}</h1>
@@ -48,7 +50,10 @@
         <form class="zw-context" method="post" action="/workspace/context" aria-label="Active branch and financial year" data-autosubmit>
             @csrf
             <input type="hidden" name="company_id" value="{{ $company->id }}">
-            <span class="zw-context-title">Active branch and financial year</span>
+            <div class="d-flex align-items-center justify-content-between" style="gap:8px;">
+                <span class="zw-context-title">Active branch and financial year</span>
+                <a href="/workspace/setup?company_id={{ $company->id }}#branches-panel" class="zw-link" style="font-size:12px;">Manage / Edit branches →</a>
+            </div>
             <div class="zw-context-fields">
                 @if($branches->count() > 1)
                     <label><span>Branch</span><select name="branch_id">@foreach($branches as $branch)<option value="{{ $branch->id }}" @selected($branch->id === $context->branchId)>{{ $branch->name }}</option>@endforeach</select></label>
@@ -62,29 +67,74 @@
         </form>
     </div>
 
-    <section class="zw-section" aria-labelledby="zw-modules">
-        <div class="zw-section-head"><h2 id="zw-modules">Workspaces</h2><span>{{ $name }}</span></div>
-        <div class="zw-modules">
-            @forelse($navigation as $item)
-                @php
-                    [$icon, $hint] = $modules[$item['label']] ?? ['fa-th-large', 'Open workspace'];
-                @endphp
-                <a class="zw-module" href="{{ $item['url'] }}">
-                    <span class="zw-module-icon" aria-hidden="true"><i class="fa {{ $icon }}"></i></span>
-                    <span class="zw-module-text"><strong>{{ $item['label'] }}</strong><small>{{ $hint }}</small></span>
-                    <span class="zw-module-go" aria-hidden="true">→</span>
-                </a>
-            @empty
-                <p class="zw-empty">Ask your company administrator to enable the workspaces your role needs.</p>
-            @endforelse
+    {{-- Top Company Selector Strip (Companies at the very top for 1-tap switching, followed by Insights & Workspaces) --}}
+    <section class="zw-section" aria-labelledby="zw-companies-top">
+        <div class="zw-section-head">
+            <div>
+                <h2 id="zw-companies-top">Companies &amp; Business Units</h2>
+                <span class="d-block text-muted small mt-1">Select any company card below to switch context immediately</span>
+            </div>
+            <div class="ml-auto d-flex align-items-center gap-2">
+                <a class="zw-link" href="{{ route('company.select', ['manage' => 1, 'return' => 'workspace']) }}">+ Manage / Add Companies</a>
+            </div>
+        </div>
+        <div class="row">
+            @foreach($sections as $section)
+                @foreach($section['companies'] as $entry)
+                    @php
+                        $isCurrent = $entry['id'] === $company->id;
+                        $entryInd = $entry['industry'] ?? 'general_trading';
+                        $entryAccent = $entryInd === 'packaged_water' ? '#0090D8' : '#7AB443';
+                        $entryLogo = asset($entryInd === 'packaged_water' ? 'images/drinka_logo.png' : 'images/dk_logo.png');
+                        $cInsightQuick = $insights['companies'][$entry['id']] ?? null;
+                    @endphp
+                    <div class="col-md-4 col-sm-6 mb-3">
+                        <div class="card border-0 shadow-sm h-100" style="border-left: 4px solid {{ $entryAccent }} !important; {{ $isCurrent ? 'background:#f7fbf3;' : '' }}">
+                            <div class="card-body p-3 d-flex flex-column justify-content-between">
+                                <div class="d-flex align-items-center justify-content-between mb-2">
+                                    <div class="d-flex align-items-center">
+                                        <img src="{{ $entryLogo }}" alt="{{ $entry['name'] }}" class="mr-2 rounded" style="width:36px;height:36px;object-fit:contain;background:#fff;border:1px solid #e2e8f0;padding:2px;">
+                                        <div>
+                                            <strong class="d-block text-dark" style="font-size:14px;">{{ $entry['name'] }}</strong>
+                                            <small class="text-muted">{{ $industries[$entryInd] ?? 'Business' }} · <code>{{ $entry['code'] }}</code></small>
+                                        </div>
+                                    </div>
+                                    @if($isCurrent)
+                                        <span class="badge text-white px-2 py-1" style="background:{{ $entryAccent }};">Active</span>
+                                    @endif
+                                </div>
+                                @if($cInsightQuick)
+                                    <div class="d-flex justify-content-between small text-muted mb-2 pt-2 border-top">
+                                        <span>Revenue: <strong class="text-dark">₹{{ number_format($cInsightQuick['revenue'], 0) }}</strong></span>
+                                        <span>Net: <strong class="{{ ($cInsightQuick['is_loss'] ?? false) ? 'text-danger' : 'text-success' }}">₹{{ number_format($cInsightQuick['profit'], 0) }}</strong></span>
+                                    </div>
+                                @endif
+                                @if(!$isCurrent && count($entry['branches']) > 0)
+                                    <form method="post" action="/workspace/context" class="m-0">
+                                        @csrf
+                                        <input type="hidden" name="company_id" value="{{ $entry['id'] }}">
+                                        <input type="hidden" name="branch_id" value="{{ $entry['branches'][0]['id'] }}">
+                                        @if(count($entry['years']) > 0)
+                                            <input type="hidden" name="financial_year_id" value="{{ $entry['current_year_id'] ?? $entry['years'][0]['id'] }}">
+                                        @endif
+                                        <button type="submit" class="btn btn-sm btn-block font-weight-bold text-white" style="background:{{ $entryAccent }};">Switch to {{ $entry['code'] }} →</button>
+                                    </form>
+                                @elseif($isCurrent)
+                                    <a href="{{ route('dashboard') }}" class="btn btn-sm btn-outline-dark btn-block font-weight-bold">Open Dashboard →</a>
+                                @endif
+                            </div>
+                        </div>
+                    </div>
+                @endforeach
+            @endforeach
         </div>
     </section>
 
     <section class="zw-section zw-section-insights" aria-labelledby="zw-companies">
         <div class="zw-section-head">
             <div>
-                <h2 id="zw-companies">Switch company & Master Group Insights</h2>
-                <span class="d-block text-muted small mt-1">Consolidated master analytics, interactive charts, and direct company context switching</span>
+                <h2 id="zw-companies">Whole Company &amp; Master Group Insights</h2>
+                <span class="d-block text-muted small mt-1">Consolidated master analytics, interactive charts, and per-company trajectory graphs</span>
             </div>
             <div class="ml-auto d-flex align-items-center gap-2">
                 <span>{{ $otherCount > 0 ? $otherCount.' other '.\Illuminate\Support\Str::plural('company', $otherCount) : 'Single company' }}</span>
@@ -494,6 +544,24 @@
                 </div>
             </div>
         @endforeach
+    </section>
+
+    <section class="zw-section" aria-labelledby="zw-modules">
+        <div class="zw-section-head"><h2 id="zw-modules">Active Workspaces &amp; Operations</h2><span>{{ $name }}</span></div>
+        <div class="zw-modules">
+            @forelse($navigation as $item)
+                @php
+                    [$icon, $hint] = $modules[$item['label']] ?? ['fa-th-large', 'Open workspace'];
+                @endphp
+                <a class="zw-module" href="{{ $item['url'] }}">
+                    <span class="zw-module-icon" aria-hidden="true"><i class="fa {{ $icon }}"></i></span>
+                    <span class="zw-module-text"><strong>{{ $item['label'] }}</strong><small>{{ $hint }}</small></span>
+                    <span class="zw-module-go" aria-hidden="true">→</span>
+                </a>
+            @empty
+                <p class="zw-empty">Ask your company administrator to enable the workspaces your role needs.</p>
+            @endforelse
+        </div>
     </section>
 </div>
 @endsection

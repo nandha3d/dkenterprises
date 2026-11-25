@@ -10,8 +10,8 @@ $activeYear = $companyContext ? \Illuminate\Support\Facades\DB::table('fiscal_ye
   <meta charset="utf-8">
   <meta http-equiv="X-UA-Compatible" content="IE=edge">
   @if(!config('database.connections.zoloerp_landlord'))
-  <link rel="icon" type="image/png" href="{{url('logo', $general_setting->favicon ?? $general_setting->site_logo)}}" />
-  <title>{{$general_setting->site_title}}</title>
+  <link rel="icon" type="image/png" href="{{ asset('images/dk_logo.png') }}" />
+  <title>{{ ($general_setting->site_title && !str_contains(strtolower($general_setting->site_title), 'zolo')) ? $general_setting->site_title : 'DK Enterprises' }}</title>
   <meta name="description" content="">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="all,follow">
@@ -91,8 +91,8 @@ $activeYear = $companyContext ? \Illuminate\Support\Facades\DB::table('fiscal_ye
   <link rel="stylesheet" href="<?php echo versioned_asset('css/custom-rtl.css') ?>" type="text/css" id="custom-style">
   @endif
   @else
-  <link rel="icon" type="image/png" href="{{url('logo', $general_setting->favicon ?? $general_setting->site_logo)}}" />
-  <title>{{$general_setting->site_title}}</title>
+  <link rel="icon" type="image/png" href="{{ asset('images/dk_logo.png') }}" />
+  <title>{{ ($general_setting->site_title && !str_contains(strtolower($general_setting->site_title), 'zolo')) ? $general_setting->site_title : 'DK Enterprises' }}</title>
   <meta name="description" content="">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="all,follow">
@@ -233,12 +233,10 @@ $activeYear = $companyContext ? \Illuminate\Support\Facades\DB::table('fiscal_ye
     <span class="brand-big">
       <a href="{{url('/dashboard') }}" class="zolo-brand-link">
         <div class="zolo-brand-container">
-          <div class="zolo-brand-mark">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <path d="M4 6.5H20L10 17.5H20" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
+          <div class="zolo-brand-mark" style="background:#fff;padding:2px;border-radius:8px;">
+            <img src="{{ asset(($activeCompany && ($activeCompany->industry ?? '') === 'packaged_water') ? 'images/drinka_logo.png' : 'images/dk_logo.png') }}" alt="DK Enterprises" style="width:24px;height:24px;object-fit:contain;">
           </div>
-          <div class="zolo-brand-badge">zolo<span class="zolo-accent">ERP</span></div>
+          <div class="zolo-brand-badge">DK <span class="zolo-accent" style="color:#7AB443;">ERP</span></div>
         </div>
       </a>
     </span>
@@ -312,9 +310,10 @@ $activeYear = $companyContext ? \Illuminate\Support\Facades\DB::table('fiscal_ye
           @endif
           --}}
           <li class="nav-item">
-            <button type="button" class="topbar-shortcuts topbar-guided-tour-btn" id="btn-open-guided-tour" title="Interactive Setup Guided Tour">
+            <button type="button" class="topbar-shortcuts topbar-guided-tour-btn" id="btn-open-guided-tour" title="Beginner Setup Guided Tour (Access Anytime)">
               <i class="dripicons-lightbulb" aria-hidden="true"></i>
               <span>Guided Tour</span>
+              <span class="badge badge-pill ml-1" id="topbar-tour-progress-badge"></span>
             </button>
           </li>
           <li class="nav-item"><button type="button" class="topbar-shortcuts" data-shortcut-help title="Keyboard shortcuts (?)"><i class="dripicons-information" aria-hidden="true"></i><span>Shortcuts</span><kbd>?</kbd></button></li>

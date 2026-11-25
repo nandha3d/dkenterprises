@@ -3,14 +3,19 @@
 namespace App\Http\Controllers;
 
 use App\Models\Customer;
+use App\Models\Employee;
+use App\Models\Product;
 use App\Models\WaterCanDelivery;
 use App\Models\WaterCanRoute;
 use App\Models\WaterTanker;
 use App\Models\WaterTankerTrip;
 use App\Services\Accounting\AccountingService;
+use App\Services\Water\FleetDispatchService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
 
 class WaterLogisticsController extends Controller
 {
@@ -21,21 +26,65 @@ class WaterLogisticsController extends Controller
         $this->accountingService = $accountingService;
     }
 
-    public function index(Request $request)
+    private function resolveActiveCompanyId(Request $request): ?int
     {
         $companyContext = $request->attributes->get(\App\Services\Platform\CompanyContext::class);
         $companyId = $companyContext?->companyId ?? session('company_id');
-        $activeCompany = $companyId ? \App\Models\Company::find($companyId) : null;
-        $industry = $request->query('vertical') ?? ($activeCompany ? $activeCompany->industry : null);
+        return $companyId ? (int) $companyId : null;
+    }
 
-        if (!in_array($industry, ['bulk_water', 'packaged_water'])) {
-            $industry = ($activeCompany && ($activeCompany->code === 'TMWS' || str_contains(strtolower($activeCompany->trade_name ?? ''), 'tanker') || str_contains(strtolower($activeCompany->trade_name ?? ''), 'murugan')))
-                ? 'bulk_water'
-                : 'packaged_water';
+    private function resolveCompanyVertical(?int $companyId, ?\App\Models\Company $activeCompany): ?string
+    {
+        if ($companyId && Schema::hasTable('company_industry_settings')) {
+            $profileKey = strtolower(trim((string) DB::table('company_industry_settings')->where('company_id', $companyId)->value('profile_key')));
+            if (in_array($profileKey, ['bulk_water', 'packaged_water'], true)) {
+                return $profileKey;
+            }
         }
 
+        if ($activeCompany) {
+            $compInd = strtolower(trim((string) ($activeCompany->industry ?? '')));
+            if (in_array($compInd, ['bulk_water', 'packaged_water'], true)) {
+                return $compInd;
+            }
+            $haystack = strtolower(trim(($activeCompany->code ?? '') . ' ' . ($activeCompany->trade_name ?? '') . ' ' . ($activeCompany->legal_name ?? '')));
+            if (str_contains($haystack, 'tanker') || str_contains($haystack, 'murugan') || str_contains($haystack, 'tmws') || str_contains($haystack, 'stmw') || str_contains($haystack, 'bulk')) {
+                return 'bulk_water';
+            }
+            if (str_contains($haystack, 'drink') || str_contains($haystack, 'can') || str_contains($haystack, 'waters')) {
+                return 'packaged_water';
+            }
+        }
+
+        return null;
+    }
+
+    public function index(Request $request)
+    {
+        $companyId = $this->resolveActiveCompanyId($request);
+        $activeCompany = $companyId ? \App\Models\Company::find($companyId) : null;
+        $requestedVertical = strtolower(trim((string) $request->query('vertical', '')));
+        $industry = in_array($requestedVertical, ['bulk_water', 'packaged_water'], true)
+            ? $requestedVertical
+            : ($this->resolveCompanyVertical($companyId, $activeCompany) ?? 'packaged_water');
+
+        $dispatch = app(FleetDispatchService::class);
+        $vehicleTypes = $dispatch->getVehicleTypes($companyId);
+        $waterProducts = Product::withoutGlobalScopes()
+            ->where('is_active', true)
+            ->when($companyId, fn ($q) => $q->where(fn ($sub) => $sub->where('company_id', $companyId)->orWhereNull('company_id')))
+            ->orderByDesc('is_water_logistics')
+            ->orderBy('name')
+            ->get();
+        $employees = Employee::withoutGlobalScopes()
+            ->where('is_active', true)
+            ->when($companyId, fn ($q) => $q->where(fn ($sub) => $sub->where('company_id', $companyId)->orWhereNull('company_id')))
+            ->orderBy('name')
+            ->get(['id', 'name', 'phone_number', 'role_type', 'assigned_vehicle_type', 'user_id']);
+        $fleetVehicles = collect([]);
+
         if ($industry === 'packaged_water') {
-            // Strict DK Waters isolation: Packaged drinking water only. Never query or compute bulk tankers.
+            // Strict Packaged Water isolation: Packaged drinking water only. Never query or compute bulk tankers.
             $tankers = collect([]);
             $trips = collect([]);
             $totalTankerTrips = 0;
@@ -43,33 +92,40 @@ class WaterLogisticsController extends Controller
             $totalTankerRevenue = 0.0;
             $totalTankerExpenses = 0.0;
 
-            $routes = WaterCanRoute::where('is_active', true)->get();
-            $deliveries = WaterCanDelivery::with(['route', 'customer'])->latest()->take(50)->get();
+            $fleetVehicles = WaterTanker::where('is_active', true)
+                ->with(['defaultProduct', 'driverEmployee'])
+                ->when($companyId, fn ($q) => $q->where(fn ($sub) => $sub->where('company_id', $companyId)->orWhereNull('company_id')))
+                ->where(fn ($q) => $q->where('vehicle_type', '!=', 'tanker')->orWhereNull('vehicle_type'))
+                ->orderBy('vehicle_number')
+                ->get();
+
+            $routes = WaterCanRoute::where('is_active', true)
+                ->when($companyId, fn ($q) => $q->where(fn ($sub) => $sub->where('company_id', $companyId)->orWhereNull('company_id')))
+                ->get();
+            $deliveries = WaterCanDelivery::with(['route', 'customer'])
+                ->when($companyId, fn ($q) => $q->where(fn ($sub) => $sub->where('company_id', $companyId)->orWhereNull('company_id')))
+                ->latest()->take(50)->get();
             $customers = Customer::where('is_active', true)
-                ->where(function ($q) use ($activeCompany) {
-                    $targetId = $activeCompany ? $activeCompany->id : 3;
-                    $q->where('company_id', $targetId);
-                })
+                ->when($companyId, fn ($q) => $q->where('company_id', $companyId))
                 ->select('id', 'name', 'phone_number')
                 ->get();
 
-            if ($customers->isEmpty()) {
-                $customers = Customer::where('is_active', true)->select('id', 'name', 'phone_number')->get();
-            }
-
             $canInventories = DB::table('water_can_inventories')
                 ->leftJoin('customers', 'water_can_inventories.customer_id', '=', 'customers.id')
+                ->when($companyId && Schema::hasColumn('water_can_inventories', 'company_id'), fn ($q) => $q->where('water_can_inventories.company_id', $companyId))
                 ->select('water_can_inventories.*', 'customers.name as customer_name', 'customers.phone_number')
                 ->get();
 
             $nonCompletedStatuses = ['ordered', 'pending', 'dispatched', 'assigned', 'in_transit', 'cancelled'];
-            $totalCanDeliveries = (int) WaterCanDelivery::whereNotIn(DB::raw("LOWER(COALESCE(status, 'completed'))"), $nonCompletedStatuses)->sum('cans_delivered');
-            $totalCanRevenue = (float) WaterCanDelivery::whereNotIn(DB::raw("LOWER(COALESCE(status, 'completed'))"), $nonCompletedStatuses)->sum('total_amount');
-            $totalCansHeld = (int) DB::table('water_can_inventories')->sum('total_cans_held');
-            $totalDepositHeld = (float) DB::table('water_can_inventories')->sum('deposit_held');
+            $delBase = WaterCanDelivery::when($companyId, fn ($q) => $q->where('company_id', $companyId));
+            $totalCanDeliveries = (int) (clone $delBase)->whereNotIn(DB::raw("LOWER(COALESCE(status, 'completed'))"), $nonCompletedStatuses)->sum('cans_delivered');
+            $totalCanRevenue = (float) (clone $delBase)->whereNotIn(DB::raw("LOWER(COALESCE(status, 'completed'))"), $nonCompletedStatuses)->sum('total_amount');
+            $invBase = DB::table('water_can_inventories')->when($companyId && Schema::hasColumn('water_can_inventories', 'company_id'), fn ($q) => $q->where('company_id', $companyId));
+            $totalCansHeld = (int) (clone $invBase)->sum('total_cans_held');
+            $totalDepositHeld = (float) (clone $invBase)->sum('deposit_held');
             $activeRoutesCount = $routes->count();
         } else {
-            // Strict TMWS isolation: Bulk commercial water tankers only. Never query or compute packaged water routes.
+            // Strict Bulk Water isolation: Bulk commercial water tankers only. Never query or compute packaged water routes.
             $routes = collect([]);
             $deliveries = collect([]);
             $canInventories = collect([]);
@@ -79,28 +135,30 @@ class WaterLogisticsController extends Controller
             $totalDepositHeld = 0.0;
             $activeRoutesCount = 0;
 
-            $tankers = WaterTanker::where('is_active', true)->get();
-            $trips = WaterTankerTrip::with(['tanker', 'customer'])->latest()->take(50)->get();
+            $tankers = WaterTanker::where('is_active', true)
+                ->with(['defaultProduct', 'driverEmployee'])
+                ->when($companyId, fn ($q) => $q->where(fn ($sub) => $sub->where('company_id', $companyId)->orWhereNull('company_id')))
+                ->orderBy('vehicle_number')
+                ->get();
+            $fleetVehicles = $tankers;
+            $trips = WaterTankerTrip::with(['tanker', 'customer'])
+                ->when($companyId, fn ($q) => $q->where(fn ($sub) => $sub->where('company_id', $companyId)->orWhereNull('company_id')))
+                ->latest()->take(50)->get();
             $customers = Customer::where('is_active', true)
-                ->where(function ($q) use ($activeCompany) {
-                    $targetId = $activeCompany ? $activeCompany->id : 2;
-                    $q->where('company_id', $targetId);
-                })
+                ->when($companyId, fn ($q) => $q->where('company_id', $companyId))
                 ->select('id', 'name', 'phone_number')
                 ->get();
 
-            if ($customers->isEmpty()) {
-                $customers = Customer::where('is_active', true)->select('id', 'name', 'phone_number')->get();
-            }
-
-            $totalTankerTrips = WaterTankerTrip::count();
-            $totalWaterDispatchedKl = (float) WaterTankerTrip::sum('water_quantity_kl');
-            $totalTankerRevenue = (float) WaterTankerTrip::sum('trip_rate');
-            $totalTankerExpenses = (float) WaterTankerTrip::sum(DB::raw('COALESCE(diesel_expense, 0) + COALESCE(driver_batta, 0) + COALESCE(toll_expense, 0)'));
+            $tripBase = WaterTankerTrip::when($companyId, fn ($q) => $q->where(fn ($sub) => $sub->where('company_id', $companyId)->orWhereNull('company_id')));
+            $totalTankerTrips = (clone $tripBase)->count();
+            $totalWaterDispatchedKl = (float) (clone $tripBase)->sum('water_quantity_kl');
+            $totalTankerRevenue = (float) (clone $tripBase)->sum('trip_rate');
+            $totalTankerExpenses = (float) (clone $tripBase)->sum(DB::raw('COALESCE(diesel_expense, 0) + COALESCE(driver_batta, 0) + COALESCE(toll_expense, 0)'));
         }
 
         return view('backend.water_logistics.index', compact(
-            'tankers', 'trips', 'routes', 'deliveries', 'customers', 'canInventories',
+            'tankers', 'fleetVehicles', 'trips', 'routes', 'deliveries', 'customers', 'canInventories',
+            'vehicleTypes', 'waterProducts', 'employees',
             'totalTankerTrips', 'totalWaterDispatchedKl', 'totalCanDeliveries', 'totalTankerRevenue',
             'totalTankerExpenses', 'totalCanRevenue', 'totalCansHeld', 'totalDepositHeld', 'activeRoutesCount',
             'activeCompany', 'industry'
@@ -118,16 +176,29 @@ class WaterLogisticsController extends Controller
         ]);
 
         $tripNumber = 'TRIP-' . date('Ymd') . '-' . rand(100, 999);
+        $companyId = $this->resolveActiveCompanyId($request);
+        $tanker = WaterTanker::find($request->tanker_id);
+        $activeCompName = $companyId ? (DB::table('companies')->where('id', $companyId)->value('trade_name') ?? 'Mother Plant') : 'Mother Plant';
+        $unloadedComps = $request->input('unloaded_compartments_json');
+        if (is_string($unloadedComps) && $unloadedComps !== '') {
+            $unloadedComps = json_decode($unloadedComps, true);
+        }
 
-        DB::transaction(function () use ($request, $tripNumber) {
+        DB::transaction(function () use ($request, $tripNumber, $companyId, $tanker, $activeCompName, $unloadedComps) {
             WaterTankerTrip::create([
+                'company_id' => $companyId ?? $tanker?->company_id,
                 'trip_number' => $tripNumber,
                 'tanker_id' => $request->tanker_id,
+                'product_id' => $request->input('product_id') ?: $tanker?->default_product_id,
                 'customer_id' => $request->customer_id,
                 'trip_date' => $request->trip_date ?? now()->toDateString(),
-                'source_plant' => $request->source_plant ?? 'Borewell Filtration Plant 1',
+                'source_plant' => $request->source_plant ?: ($activeCompName . ' RO Plant'),
                 'destination_site' => $request->destination_site,
                 'water_quantity_kl' => $request->water_quantity_kl,
+                'unload_type' => $request->input('unload_type', 'full_load'),
+                'billing_mode' => $request->input('billing_mode') ?: ($tanker?->billing_mode ?? 'volume_kl'),
+                'segments_count' => is_array($unloadedComps) && count($unloadedComps) > 0 ? count($unloadedComps) : 1,
+                'unloaded_compartments_json' => is_array($unloadedComps) ? $unloadedComps : null,
                 'trip_rate' => $request->trip_rate,
                 'diesel_expense' => $request->diesel_expense ?? 0,
                 'toll_expense' => $request->toll_expense ?? 0,
@@ -244,9 +315,20 @@ class WaterLogisticsController extends Controller
 
     private function applyPackagedWaterRequestContext(Request $request): void
     {
+        $activeId = $this->resolveActiveCompanyId($request);
+        if ($activeId) {
+            $activeComp = \App\Models\Company::find($activeId);
+            if ($this->resolveCompanyVertical($activeId, $activeComp) === 'packaged_water') {
+                $request->headers->set('X-Company-ID', (string) $activeId);
+                $request->attributes->set('erp.company_id', $activeId);
+                return;
+            }
+        }
         $user = Auth::user();
         if ($user && \App\Support\StaffIdentityResolver::isSuperAdmin($user)) {
-            $pwCompanyId = (int) (DB::table('companies')->where('industry', 'packaged_water')->value('id') ?? 3);
+            $pwCompanyId = (int) (DB::table('company_industry_settings')->where('profile_key', 'packaged_water')->value('company_id')
+                ?? DB::table('companies')->where('industry', 'packaged_water')->value('id')
+                ?? ($activeId ?: 1));
             $request->headers->set('X-Company-ID', (string) $pwCompanyId);
             $request->attributes->set('erp.company_id', $pwCompanyId);
         }
@@ -254,11 +336,20 @@ class WaterLogisticsController extends Controller
 
     private function applyBulkWaterRequestContext(Request $request): void
     {
+        $activeId = $this->resolveActiveCompanyId($request);
+        if ($activeId) {
+            $activeComp = \App\Models\Company::find($activeId);
+            if ($this->resolveCompanyVertical($activeId, $activeComp) === 'bulk_water') {
+                $request->headers->set('X-Company-ID', (string) $activeId);
+                $request->attributes->set('erp.company_id', $activeId);
+                return;
+            }
+        }
         $user = Auth::user();
         if ($user && \App\Support\StaffIdentityResolver::isSuperAdmin($user)) {
-            $bwCompanyId = (int) (DB::table('companies')->where('industry', 'bulk_water')->value('id')
-                ?? DB::table('companies')->where('code', 'TMWS')->value('id')
-                ?? 2);
+            $bwCompanyId = (int) (DB::table('company_industry_settings')->where('profile_key', 'bulk_water')->value('company_id')
+                ?? DB::table('companies')->where('industry', 'bulk_water')->value('id')
+                ?? ($activeId ?: 1));
             $request->headers->set('X-Company-ID', (string) $bwCompanyId);
             $request->attributes->set('erp.company_id', $bwCompanyId);
         }
@@ -331,8 +422,9 @@ class WaterLogisticsController extends Controller
                 $this->applyPackagedWaterRequestContext($request);
                 $request->merge(['vertical_type' => 'can']);
             } else {
-                $ctxCompanyId = $request->attributes->get(\App\Services\Platform\CompanyContext::class)?->companyId ?? session('company_id');
-                $industry = $ctxCompanyId ? strtolower((string) DB::table('companies')->where('id', $ctxCompanyId)->value('industry')) : 'packaged_water';
+                $ctxCompanyId = $this->resolveActiveCompanyId($request);
+                $ctxCompany = $ctxCompanyId ? \App\Models\Company::find($ctxCompanyId) : null;
+                $industry = $this->resolveCompanyVertical($ctxCompanyId, $ctxCompany) ?? 'packaged_water';
                 if ($industry === 'bulk_water') {
                     $this->applyBulkWaterRequestContext($request);
                     $request->merge(['vertical_type' => 'tanker']);
@@ -623,10 +715,12 @@ class WaterLogisticsController extends Controller
 
         if ($isCompleting && $tripRate > 0 && $trip->customer_id) {
             try {
-                $notifyCompanyId = (int) (request()->attributes->get(\App\Services\Platform\CompanyContext::class)?->companyId
+                $notifyCompanyId = (int) ($trip->company_id
+                    ?? request()->attributes->get(\App\Services\Platform\CompanyContext::class)?->companyId
                     ?? session('company_id')
-                    ?? DB::table('companies')->where('code', 'TMWS')->value('id')
-                    ?? 2);
+                    ?? DB::table('company_industry_settings')->where('profile_key', 'bulk_water')->value('company_id')
+                    ?? DB::table('companies')->where('industry', 'bulk_water')->value('id')
+                    ?? 1);
                 $freshTrip = DB::table('water_tanker_trips')->where('id', $trip->id)->first();
                 if ($freshTrip) {
                     $kl = max(1.0, (float) ($freshTrip->water_quantity_kl ?? 10.0));
@@ -1022,5 +1116,104 @@ class WaterLogisticsController extends Controller
                 ] : null,
             ]))
         ]);
+    }
+
+    public function storeVehicle(Request $request)
+    {
+        return $this->persistVehicleFromWeb($request, null);
+    }
+
+    public function updateVehicle(Request $request, int $id)
+    {
+        return $this->persistVehicleFromWeb($request, $id);
+    }
+
+    private function persistVehicleFromWeb(Request $request, ?int $id)
+    {
+        $companyId = $this->resolveActiveCompanyId($request) ?? 1;
+        $data = $request->all();
+
+        if (empty($data['default_product_id']) && !empty($data['product_name'])) {
+            $data['new_product'] = [
+                'name' => trim((string) $data['product_name']),
+                'price' => $data['full_load_rate'] ?? ($data['rate_per_kl'] ?? 0),
+                'rate_per_kl' => $data['rate_per_kl'] ?? null,
+                'full_load_price' => $data['full_load_rate'] ?? null,
+            ];
+        }
+
+        try {
+            $vehicle = app(FleetDispatchService::class)->upsertVehicle($data, $id, $companyId);
+        } catch (ValidationException $e) {
+            if ($request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => collect($e->errors())->flatten()->first(), 'errors' => $e->errors()], 422);
+            }
+            return redirect()->back()->withErrors($e->errors())->with('not_permitted', collect($e->errors())->flatten()->first());
+        }
+
+        if ($request->expectsJson()) {
+            return response()->json(['success' => true, 'data' => $vehicle, 'message' => $id ? 'Vehicle updated successfully.' : 'Vehicle added successfully.'], $id ? 200 : 201);
+        }
+
+        $actionLabel = $id ? 'updated' : 'added';
+        return redirect()->back()->with('message', "Vehicle {$vehicle->vehicle_number} {$actionLabel} and compartment/product configuration saved.");
+    }
+
+    public function destroyVehicle(Request $request, int $id)
+    {
+        $companyId = $this->resolveActiveCompanyId($request);
+        $vehicle = WaterTanker::when($companyId, fn ($q) => $q->where(fn ($sub) => $sub->where('company_id', $companyId)->orWhereNull('company_id')))
+            ->findOrFail($id);
+
+        $hasTrips = WaterTankerTrip::where('tanker_id', $vehicle->id)->exists();
+        if ($hasTrips) {
+            $vehicle->update(['is_active' => false]);
+        } else {
+            $vehicle->delete();
+        }
+
+        if ($request->expectsJson()) {
+            return response()->json(['success' => true, 'message' => "Vehicle {$vehicle->vehicle_number} removed."]);
+        }
+
+        return redirect()->back()->with('message', "Vehicle {$vehicle->vehicle_number} removed from active fleet.");
+    }
+
+    public function storeVehicleType(Request $request)
+    {
+        $companyId = $this->resolveActiveCompanyId($request) ?? 1;
+        try {
+            $res = app(FleetDispatchService::class)->addVehicleType($companyId, $request->all());
+        } catch (ValidationException $e) {
+            if ($request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => collect($e->errors())->flatten()->first(), 'errors' => $e->errors()], 422);
+            }
+            return redirect()->back()->withErrors($e->errors())->with('not_permitted', collect($e->errors())->flatten()->first());
+        }
+
+        if ($request->expectsJson()) {
+            return response()->json(['success' => true, 'data' => $res, 'message' => 'Vehicle type added.'], 201);
+        }
+
+        return redirect()->back()->with('message', "Vehicle type '{$res['type']['label']}' added.");
+    }
+
+    public function destroyVehicleType(Request $request, string $code)
+    {
+        $companyId = $this->resolveActiveCompanyId($request) ?? 1;
+        try {
+            $res = app(FleetDispatchService::class)->deleteVehicleType($companyId, $code);
+        } catch (ValidationException $e) {
+            if ($request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => collect($e->errors())->flatten()->first(), 'errors' => $e->errors()], 422);
+            }
+            return redirect()->back()->withErrors($e->errors())->with('not_permitted', collect($e->errors())->flatten()->first());
+        }
+
+        if ($request->expectsJson()) {
+            return response()->json(['success' => true, 'data' => $res, 'message' => 'Vehicle type deleted.']);
+        }
+
+        return redirect()->back()->with('message', "Vehicle type deleted.");
     }
 }

@@ -17,8 +17,9 @@ class AuthController extends BaseApiController
     public function login(Request $request): JsonResponse
     {
         $validator = Validator::make($request->all(), [
-            'name' => 'required_without:email|string',
-            'email' => 'required_without:name|string',
+            'name' => 'required_without_all:email,username|string',
+            'username' => 'required_without_all:email,name|string',
+            'email' => 'required_without_all:name,username|string',
             'password' => 'required|string',
         ]);
 
@@ -26,12 +27,13 @@ class AuthController extends BaseApiController
             return $this->sendError('Validation Error', $validator->errors(), 422);
         }
 
-        $user = null;
-        if ($request->filled('name')) {
-            $user = User::where('name', $request->name)->where('is_active', true)->where('is_deleted', false)->first();
-        } elseif ($request->filled('email')) {
-            $user = User::where('email', $request->email)->where('is_active', true)->where('is_deleted', false)->first();
-        }
+        $identifier = trim((string) ($request->input('username') ?? $request->input('name') ?? $request->input('email') ?? ''));
+        $lowerIdentifier = strtolower($identifier);
+        $user = User::where(function ($q) use ($identifier, $lowerIdentifier) {
+            $q->whereRaw('LOWER(name) = ?', [$lowerIdentifier])
+                ->orWhereRaw('LOWER(email) = ?', [$lowerIdentifier])
+                ->orWhere('phone', $identifier);
+        })->where('is_active', true)->where('is_deleted', false)->first();
 
         if (!$user || !Hash::check($request->password, $user->password)) {
             return $this->sendError('Unauthorized', ['credentials' => 'Invalid username/email or password.'], 401);
@@ -79,7 +81,7 @@ class AuthController extends BaseApiController
      */
     public function logout(Request $request): JsonResponse
     {
-        $request->user()->currentAccessToken()->delete();
+        $request->user()?->currentAccessToken()?->delete();
         return $this->sendResponse([], 'Logged out successfully');
     }
 }

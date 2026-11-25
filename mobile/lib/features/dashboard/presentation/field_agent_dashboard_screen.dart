@@ -366,7 +366,7 @@ class _FieldAgentDashboardScreenState
                           height: 52,
                           child: OutlinedButton.icon(
                             onPressed: () =>
-                                context.push('/parties/customer-onboard'),
+                                context.push('/customers/onboard'),
                             style: OutlinedButton.styleFrom(
                               backgroundColor: skin.surface,
                               foregroundColor: skin.ink,

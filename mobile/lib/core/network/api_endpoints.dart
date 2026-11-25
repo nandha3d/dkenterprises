@@ -1,14 +1,14 @@
 /// Centralized API Endpoint catalog for DK Enterprises ERP Mobile.
 abstract final class ApiEndpoints {
-  static const String defaultBaseUrl = 'http://dk-track.test/api/v1';
   static const String cloudBaseUrl = 'https://dkenterprises.animazon.in/api/v1';
+  static const String defaultBaseUrl = cloudBaseUrl;
 
   static const List<String> fallbackBaseUrls = [
+    'https://dkenterprises.animazon.in/api/v1',
     'http://dk-track.test/api/v1',
     'https://dk-track.test/api/v1',
     'http://127.0.0.1:8000/api/v1',
     'http://localhost:8000/api/v1',
-    'https://dkenterprises.animazon.in/api/v1',
   ];
 
   static const String baseUrl = String.fromEnvironment(
@@ -26,6 +26,14 @@ abstract final class ApiEndpoints {
   static const String authLogout = '/auth/logout';
   static const String me = '/me';
   static const String companies = '/companies';
+  static const String meCompanies = '/me/companies';
+  static const String meBranches = '/me/branches';
+  static String meCompanyById(int id) => '/me/companies/$id';
+  static String companyById(int id) => '/companies/$id';
+  static String companySetup(int companyId) => '/companies/$companyId/setup';
+  static String companyBranches(int companyId) => '/companies/$companyId/branches';
+  static String companyBranchById(int companyId, int branchId) => '/companies/$companyId/branches/$branchId';
+  static String companyWarehouses(int companyId) => '/companies/$companyId/warehouses';
 
   // Core Financials & Dashboards
   static const String workspace = '/mobile/workspace';
@@ -86,14 +94,22 @@ abstract final class ApiEndpoints {
   static const String expenseCategories = '/expenses/categories';
   static const String adminResetDemoData = '/admin/reset-demo-data';
 
-  // HRM & Attendance
+  // HRM & Attendance / Staff / Drivers / Payroll
+  static const String hrmMetadata = '/hrm/metadata';
+  static const String hrmEmployees = '/hrm/employees';
+  static String hrmEmployeeById(int id) => '/hrm/employees/$id';
+  static const String hrmDrivers = '/hrm/drivers';
+  static String hrmDriverById(int id) => '/hrm/drivers/$id';
   static const String attendanceStatus = '/hrm/attendance/status';
+  static const String attendanceSummary = '/hrm/attendance/summary';
   static const String checkIn = '/hrm/attendance/check-in';
   static const String checkOut = '/hrm/attendance/check-out';
   static const String leaves = '/hrm/leaves';
   static String leaveApprove(int id) => '/hrm/leaves/$id/approve';
   static String leaveReject(int id) => '/hrm/leaves/$id/reject';
   static const String leaveTypes = '/hrm/leave-types';
+  static const String payrollCalculate = '/hrm/payroll/calculate';
+  static const String payroll = '/hrm/payroll';
 
   // Repair Jobs
   static const String repairJobs = '/repair/jobs';
@@ -102,15 +118,32 @@ abstract final class ApiEndpoints {
   // Field Operations (Packaged Water & Bulk Tankers)
   static const String driverManifest = '/mobile/driver/manifest';
   static const String waterCanRoutes = '/water/routes';
+  static const String waterVehicleTypes = '/water/vehicle-types';
+  static String waterVehicleTypeByCode(String code) => '/water/vehicle-types/$code';
+  static const String waterVehicles = '/water/vehicles';
+  static String waterVehicleById(int id) => '/water/vehicles/$id';
+  static const String fleetVehicles = '/fleet/vehicles';
+  static String fleetVehicleById(int id) => '/fleet/vehicles/$id';
   static const String waterPickupPoints = '/water/pickup-points';
   static const String waterVerifyPaymentProof = '/water/payments/verify-proof';
+  static const String waterOrders = '/water/orders';
+  static const String waterAvailableDrivers = '/water/available-drivers';
+  static const String fleetAvailableDrivers = '/fleet/available-drivers';
+  static String waterOrderAssignVehicle(int id) => '/water/orders/$id/assign-vehicle';
+  static String waterOrderAssignDriver(int id) => '/water/orders/$id/assign-driver';
+  static String fleetOrderAssignVehicle(int id) => '/fleet/orders/$id/assign-vehicle';
+  static String fleetOrderAssignDriver(int id) => '/fleet/orders/$id/assign-driver';
   static const String waterCanOrders = '/water/can-orders';
   static String waterCanOrderAdjust(int id) => '/water/can-orders/$id/adjust';
+  static String waterCanOrderAssignVehicle(int id) => '/water/can-orders/$id/assign-vehicle';
+  static String waterCanOrderAssignDriver(int id) => '/water/can-orders/$id/assign-driver';
   static String waterCanOrderStart(int id) => '/water/can-orders/$id/start';
   static String waterCanOrderClose(int id) => '/water/can-orders/$id/close';
   static String waterCanOrderCancel(int id) => '/water/can-orders/$id/cancel';
   static const String waterTankerOrders = '/water/tanker-orders';
   static String waterTankerOrderAdjust(int id) => '/water/tanker-orders/$id/adjust';
+  static String waterTankerOrderAssignVehicle(int id) => '/water/tanker-orders/$id/assign-vehicle';
+  static String waterTankerOrderAssignDriver(int id) => '/water/tanker-orders/$id/assign-driver';
   static String waterTankerOrderCancel(int id) => '/water/tanker-orders/$id/cancel';
   static const String waterSchedules = '/water/schedules';
   static String waterScheduleDetail(int id) => '/water/schedules/$id';
@@ -162,4 +195,8 @@ abstract final class ApiEndpoints {
   static const String fleetDriverActivity = '/mobile/fleet/driver-activity';
   static const String fleetPing = '/mobile/fleet/ping';
   static String customerHistory(int id) => '/mobile/customers/$id/history';
+
+  // Onboarding & Beginner Guided Tour
+  static const String onboardingGuidedTour = '/onboarding/guided-tour';
+  static const String onboardingGuidedTourProgress = '/onboarding/guided-tour/progress';
 }

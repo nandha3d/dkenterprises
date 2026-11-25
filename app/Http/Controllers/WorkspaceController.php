@@ -67,12 +67,39 @@ class WorkspaceController extends Controller
 
     public function setup(Request $request)
     {
-        $company = app(CompanySetupService::class)->company($request->user()->id, $this->companyId($request));
-        $branches = $company->branches()->where('is_active', true)->whereIn('id', DB::table('company_user_branches')
-            ->where('company_id', $company->id)->where('user_id', $request->user()->id)->select('branch_id'))->get(['id', 'name']);
+        $userId = $request->user()->id;
+        $setupService = app(CompanySetupService::class);
+        $company = $setupService->company($userId, $this->companyId($request));
+        $canManage = $setupService->canManageCompany($userId, $company->id);
+        $branchesQuery = $company->branches()->where('is_active', true);
+        if (!$canManage) {
+            $branchesQuery->whereIn('id', DB::table('company_user_branches')
+                ->where('company_id', $company->id)->where('user_id', $userId)->select('branch_id'));
+        }
+        $branches = $branchesQuery
+            ->orderByRaw("CASE WHEN branch_type = 'main' OR code = 'MAIN' THEN 0 ELSE 1 END")
+            ->orderBy('id')
+            ->get(['id', 'code', 'name', 'branch_type', 'address', 'phone', 'email']);
+
+        $userCompanyIds = DB::table('company_user')->where('user_id', $userId)->pluck('company_id');
+        $userCompanies = Company::where('status', 'active')->whereIn('id', $userCompanyIds)
+            ->orderBy('legal_name')->get(['id', 'code', 'legal_name', 'trade_name', 'industry']);
+        $mainBranches = DB::table('company_branches')
+            ->whereIn('company_id', $userCompanyIds)
+            ->where('is_active', true)
+            ->orderByRaw("CASE WHEN branch_type = 'main' OR code = 'MAIN' THEN 0 ELSE 1 END")
+            ->orderBy('id')
+            ->get(['id', 'company_id', 'code', 'name', 'branch_type'])
+            ->groupBy('company_id')
+            ->map(fn ($grp) => $grp->first())
+            ->values();
+
         $data = ['company' => $company->only(['id', 'code', 'legal_name', 'trade_name', 'state_code', 'base_currency_id']),
             'print_format' => $company->settings_json['print_format'] ?? 'a4',
-            'branches' => $branches, 'years' => $company->fiscalYears()->get(['id', 'name', 'start_date', 'end_date', 'status']),
+            'branches' => $branches,
+            'userCompanies' => $userCompanies,
+            'mainBranches' => $mainBranches,
+            'years' => $company->fiscalYears()->get(['id', 'name', 'start_date', 'end_date', 'status']),
             'warehouses' => Warehouse::where('company_id', $company->id)->whereIn('branch_id', $branches->pluck('id'))->get(['id', 'branch_id', 'name']),
             'currencies' => DB::table('currencies')->get(['id', 'code', 'name']),
             'capabilities' => app(CapabilityService::class)->snapshot($company->id),
@@ -100,13 +127,28 @@ class WorkspaceController extends Controller
     public function save(Request $request, string $section)
     {
         $service = app(CompanySetupService::class);
+        $targetCompanyId = ($section === 'branch' && $request->filled('target_company_id'))
+            ? (int) $request->input('target_company_id')
+            : $this->companyId($request);
         $record = match ($section) {
-            'company' => $service->update($request->user()->id, $this->companyId($request), $request->all()),
-            'branch' => $service->branch($request->user()->id, $this->companyId($request), $request->all()),
+            'company' => $service->update($request->user()->id, $targetCompanyId, $request->all()),
+            'branch' => $service->branch($request->user()->id, $targetCompanyId, $request->all()),
             'warehouse' => $service->location($request->user()->id, $this->companyId($request), $request->all()),
         };
         return $request->is('api/*') ? response()->json(['data' => ['id' => $record->id]], 200)
             : back()->with('status', 'Setup saved.');
+    }
+
+    public function updateBranch(Request $request, int $branch)
+    {
+        $service = app(CompanySetupService::class);
+        $targetCompanyId = $request->filled('target_company_id')
+            ? (int) $request->input('target_company_id')
+            : $this->companyId($request);
+        $updated = $service->updateBranch($request->user()->id, $targetCompanyId, $branch, $request->all());
+        return $request->is('api/*')
+            ? response()->json(['data' => ['id' => $updated->id, 'branch' => $updated]], 200)
+            : back()->with('status', "Branch '{$updated->name}' updated.");
     }
 
     private function companyId(Request $request): ?int

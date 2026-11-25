@@ -72,19 +72,19 @@ Future<void> main() async {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(sharedPrefs),
       ],
-      child: const ZoloErpApp(),
+      child: const DkEnterprisesApp(),
     ),
   );
 }
 
-class ZoloErpApp extends ConsumerStatefulWidget {
-  const ZoloErpApp({super.key});
+class DkEnterprisesApp extends ConsumerStatefulWidget {
+  const DkEnterprisesApp({super.key});
 
   @override
-  ConsumerState<ZoloErpApp> createState() => _ZoloErpAppState();
+  ConsumerState<DkEnterprisesApp> createState() => _DkEnterprisesAppState();
 }
 
-class _ZoloErpAppState extends ConsumerState<ZoloErpApp> {
+class _DkEnterprisesAppState extends ConsumerState<DkEnterprisesApp> {
   @override
   void initState() {
     super.initState();
@@ -122,7 +122,7 @@ class _ZoloErpAppState extends ConsumerState<ZoloErpApp> {
     final rippleRole = ref.watch(activeRippleRoleProvider);
 
     return MaterialApp.router(
-      title: 'DK Enterprises ERP',
+      title: 'DK Enterprises',
       debugShowCheckedModeBanner: false,
       scaffoldMessengerKey: rootScaffoldMessengerKey,
       theme: AppTheme.themeForRole(rippleRole, Brightness.light),
@@ -135,3 +135,7 @@ class _ZoloErpAppState extends ConsumerState<ZoloErpApp> {
     );
   }
 }
+
+/// Backward compatibility alias for widget tests
+typedef ZoloErpApp = DkEnterprisesApp;
+

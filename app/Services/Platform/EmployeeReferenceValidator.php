@@ -5,16 +5,20 @@ namespace App\Services\Platform;
 use App\Models\Biller;
 use App\Models\Department;
 use App\Models\Designation;
+use App\Models\Employee;
 use App\Models\Shift;
+use App\Models\User;
 use App\Models\Warehouse;
+use App\Support\StaffIdentityResolver;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
 /** Validate staff references before creating a global user or storing an uploaded portrait. */
 final class EmployeeReferenceValidator
 {
-    public function validate(Request $request): void
+    public function validate(Request $request, ?Employee $existingEmployee = null): void
     {
         $context = $request->attributes->get(CompanyContext::class);
         abort_unless($context instanceof CompanyContext, 403);
@@ -30,5 +34,25 @@ final class EmployeeReferenceValidator
             ->where('company_id', $context->companyId)->where('user_id', $request->input('user_id'))->exists()) {
             throw ValidationException::withMessages(['user_id' => 'Select a company member.']);
         }
+        if ($request->filled('default_vehicle_id') && Schema::hasTable('water_tankers')) {
+            $vehicleQuery = DB::table('water_tankers')->where('id', (int) $request->input('default_vehicle_id'));
+            if (Schema::hasColumn('water_tankers', 'company_id')) {
+                $vehicleQuery->where(function ($q) use ($context) {
+                    $q->where('company_id', $context->companyId)->orWhereNull('company_id');
+                });
+            }
+            if (!$vehicleQuery->exists()) {
+                throw ValidationException::withMessages(['default_vehicle_id' => 'Select an authorized company-owned vehicle.']);
+            }
+        }
+
+        $roleId = $request->filled('role_id')
+            ? (int) $request->input('role_id')
+            : ($existingEmployee?->role_id ? (int) $existingEmployee->role_id : null);
+        $user = $request->filled('user_id')
+            ? User::find((int) $request->input('user_id'))
+            : $existingEmployee?->user;
+
+        StaffIdentityResolver::validateDriverConfiguration($request->all(), $roleId, $user, $existingEmployee);
     }
 }

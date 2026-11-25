@@ -19,7 +19,32 @@ class ProductResource extends JsonResource
             'warranty', 'guarantee', 'warranty_type', 'guarantee_type',
             'in_stock', 'track_inventory', 'is_active', 'is_online',
             'kitchen_id', 'menu_type', 'extras', 'is_addon', 'variant_option', 'variant_value',
+            'is_water_logistics', 'water_vertical_type', 'water_capacity_spec', 'water_compartment_config',
+            'billing_mode', 'unload_mode', 'total_volume_kl', 'segments_json', 'full_load_price', 'rate_per_kl',
+            'base_km_limit', 'excess_km_rate', 'motor_pump_rate', 'waiting_charge_rate',
         ]);
+        $segments = is_array($this->resource->segments_json) ? array_values($this->resource->segments_json) : [];
+        $data['segments'] = $segments;
+        if (!empty($segments)) {
+            $sums = [0.0];
+            foreach ($segments as $seg) {
+                $vol = round((float) (is_array($seg) ? ($seg['volume_kl'] ?? $seg['capacity_kl'] ?? 0) : 0), 2);
+                if ($vol <= 0) {
+                    continue;
+                }
+                foreach ($sums as $s) {
+                    $sums[] = round($s + $vol, 2);
+                }
+                $sums = array_values(array_unique($sums));
+            }
+            $supported = array_values(array_filter($sums, fn ($v) => $v > 0));
+            sort($supported);
+            $data['supported_capacities'] = $supported;
+        } elseif ((float) ($this->resource->total_volume_kl ?? 0) > 0) {
+            $data['supported_capacities'] = [(float) $this->resource->total_volume_kl];
+        } else {
+            $data['supported_capacities'] = [];
+        }
         foreach (['category', 'brand', 'unit'] as $relation) {
             if ($this->resource->relationLoaded($relation)) $data[$relation] = $this->resource->$relation?->only(['id', 'name', 'unit_name', 'code']);
         }

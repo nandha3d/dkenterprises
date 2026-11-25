@@ -70,10 +70,13 @@ return new class extends Migration
 
             // Assign to company_user
             if (Schema::hasTable('company_user')) {
-                DB::table('company_user')->updateOrInsert(
-                    ['company_id' => $u['company_id'], 'user_id' => $userId],
-                    ['is_default' => true, 'updated_at' => now()]
-                );
+                $companyExists = DB::table('companies')->where('id', $u['company_id'])->exists();
+                if ($companyExists) {
+                    DB::table('company_user')->updateOrInsert(
+                        ['company_id' => $u['company_id'], 'user_id' => $userId],
+                        ['is_default' => true, 'updated_at' => now()]
+                    );
+                }
             }
 
             // Assign to company branch
