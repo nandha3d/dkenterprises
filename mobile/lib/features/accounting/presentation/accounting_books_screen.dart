@@ -9,6 +9,7 @@ import '../../../core/ui/adaptive_layout.dart';
 import '../../../core/ui/amount_text.dart';
 import '../../../core/ui/empty_state.dart';
 import '../../../core/ui/error_state.dart';
+import '../../../core/ui/ledger_transactions_section.dart';
 
 class AccountingBooksScreen extends ConsumerStatefulWidget {
   const AccountingBooksScreen({super.key});
@@ -270,7 +271,14 @@ class _AccountingBooksScreenState extends ConsumerState<AccountingBooksScreen> {
                                 final isCredit = tx['is_credit'] == true || tx['is_credit'] == 1;
                                 final dateStr = tx['date']?.toString() ?? '';
                                 final formattedAmount = '${isCredit ? "+" : "-"}${AmountText.format(amount)}';
-                                return _buildLedgerRow(title, formattedAmount, isCredit, dateStr, skin);
+                                return _buildLedgerRow(
+                                  title,
+                                  formattedAmount,
+                                  isCredit,
+                                  dateStr,
+                                  skin,
+                                  onTap: () => showJournalPostingDetailSheet(context, tx),
+                                );
                               },
                             ),
             ),
@@ -285,8 +293,9 @@ class _AccountingBooksScreenState extends ConsumerState<AccountingBooksScreen> {
     String amountStr,
     bool isCredit,
     String dateStr,
-    RippleSkin skin,
-  ) {
+    RippleSkin skin, {
+    VoidCallback? onTap,
+  }) {
     final badgeCol = isCredit ? AppColors.success : AppColors.danger;
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
@@ -296,6 +305,8 @@ class _AccountingBooksScreenState extends ConsumerState<AccountingBooksScreen> {
         border: Border.all(color: skin.hairline),
       ),
       child: ListTile(
+        onTap: onTap,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         leading: CircleAvatar(
           backgroundColor: badgeCol.withValues(alpha: 0.12),
           child: Icon(
@@ -306,9 +317,16 @@ class _AccountingBooksScreenState extends ConsumerState<AccountingBooksScreen> {
         ),
         title: Text(title, style: AppTypography.label.copyWith(color: skin.ink)),
         subtitle: Text(dateStr, style: AppTypography.caption.copyWith(color: skin.muted)),
-        trailing: Text(
-          amountStr,
-          style: AppTypography.numberInline.copyWith(fontSize: 15, fontWeight: FontWeight.w800, color: badgeCol),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              amountStr,
+              style: AppTypography.numberInline.copyWith(fontSize: 15, fontWeight: FontWeight.w800, color: badgeCol),
+            ),
+            const SizedBox(width: 4),
+            Icon(Icons.chevron_right_rounded, size: 16, color: skin.muted),
+          ],
         ),
       ),
     );

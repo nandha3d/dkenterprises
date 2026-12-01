@@ -12,6 +12,7 @@ import '../../../core/network/api_endpoints.dart';
 import '../../../core/providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/ui/business_insights_card.dart';
 import '../../../core/ui/company_switcher_sheet.dart';
 import '../../../core/ui/daily_sales_chart.dart';
 import '../../../core/ui/gps_map_interactive_sheets.dart';
@@ -794,6 +795,17 @@ class _ExecutiveDashboardScreenState
                   gstTotal: dailyGstTotal,
                   skin: skin,
                   isDark: isDark,
+                ),
+                const SizedBox(height: 16),
+
+                // 5C. Business-Oriented Product, Seasonality & Cost-Cutting Intelligence
+                BusinessInsightsCard(
+                  insights: _financials?['business_insights'] is Map
+                      ? Map<String, dynamic>.from(_financials!['business_insights'] as Map)
+                      : null,
+                  skin: skin,
+                  isDark: isDark,
+                  isLoading: isInitialLoading,
                 ),
                 const SizedBox(height: 16),
 

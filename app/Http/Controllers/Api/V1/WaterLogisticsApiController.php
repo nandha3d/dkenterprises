@@ -5409,6 +5409,14 @@ class WaterLogisticsApiController extends BaseApiController
         $user = Auth::user();
         $isDriverOrStaff = $user && in_array(strtolower($user->name), ['driver', 'delivery_driver', 'tanker_driver', 'tanker', 'agent']);
 
+        if (!$isDriverOrStaff) {
+            $ledgerEntries = $this->enrichLedgerEntriesWithDetails($ledgerEntries, (int) $companyId);
+        }
+
+        $businessInsights = $isDriverOrStaff
+            ? null
+            : app(\App\Services\Platform\CompanyInsightService::class)->businessIntelligence((int) $companyId);
+
         $data = [
             'company_id' => (int) $companyId,
             'is_restricted' => $isDriverOrStaff,
@@ -5444,6 +5452,9 @@ class WaterLogisticsApiController extends BaseApiController
             'receivables_trend' => $isDriverOrStaff ? [] : $receivablesTrend,
             'payables_trend' => $isDriverOrStaff ? [] : $payablesTrend,
 
+            // Business-Oriented Intelligence (Top Selling, Dead Stock, Seasonality, Cost Cuts, Improvements)
+            'business_insights' => $businessInsights,
+
             // Live Accounting Ledger Postings with Flexible Date Range
             'ledger_period' => $ledgerPeriod,
             'ledger_period_label' => $ledgerPeriodLabel,
@@ -5452,6 +5463,345 @@ class WaterLogisticsApiController extends BaseApiController
         ];
 
         return $this->sendResponse($data, 'Real-time financial ledger balances retrieved');
+    }
+
+    /**
+     * Enrich ledger posting summaries with double-entry Dr/Cr legs, notes, and line items.
+     */
+    private function enrichLedgerEntriesWithDetails(array $ledgerEntries, int $companyId): array
+    {
+        if (empty($ledgerEntries)) {
+            return [];
+        }
+
+        try {
+            $saleIds = [];
+            $paymentIds = [];
+            $expenseIds = [];
+            $canIds = [];
+            $voucherNos = [];
+
+            foreach ($ledgerEntries as $entry) {
+                $id = (string) ($entry['id'] ?? '');
+                if (!empty($entry['voucher_no'])) {
+                    $voucherNos[] = (string) $entry['voucher_no'];
+                }
+                if (str_starts_with($id, 'sale_')) {
+                    $saleIds[] = (int) substr($id, 5);
+                } elseif (str_starts_with($id, 'rcpt_')) {
+                    $paymentIds[] = (int) substr($id, 5);
+                } elseif (str_starts_with($id, 'fb_rcpt_')) {
+                    $paymentIds[] = (int) substr($id, 8);
+                } elseif (str_starts_with($id, 'exp_')) {
+                    $expenseIds[] = (int) substr($id, 4);
+                } elseif (str_starts_with($id, 'fb_exp_')) {
+                    $expenseIds[] = (int) substr($id, 7);
+                } elseif (str_starts_with($id, 'can_')) {
+                    $canIds[] = (int) substr($id, 4);
+                }
+            }
+
+            // 1. Product line items for sales bills
+            $saleItemsMap = [];
+            $saleMetaMap = [];
+            $saleIds = array_values(array_unique(array_filter($saleIds)));
+            if (!empty($saleIds)) {
+                if (Schema::hasTable('sales')) {
+                    $saleCols = ['id', 'paid_amount', 'grand_total'];
+                    if (Schema::hasColumn('sales', 'sale_note')) {
+                        $saleCols[] = 'sale_note';
+                    }
+                    $sRows = DB::table('sales')
+                        ->whereIn('id', $saleIds)
+                        ->select($saleCols)
+                        ->get();
+                    foreach ($sRows as $sr) {
+                        $saleMetaMap[(int) $sr->id] = $sr;
+                    }
+                }
+                if (Schema::hasTable('product_sales') && Schema::hasTable('products')) {
+                    $itemRows = DB::table('product_sales')
+                        ->join('products', 'product_sales.product_id', '=', 'products.id')
+                        ->whereIn('product_sales.sale_id', $saleIds)
+                        ->select(
+                            'product_sales.sale_id',
+                            'products.name as name',
+                            'products.code as code',
+                            'product_sales.qty',
+                            'product_sales.net_unit_price as unit_price',
+                            'product_sales.total'
+                        )
+                        ->get();
+                    foreach ($itemRows as $ir) {
+                        $saleItemsMap[(int) $ir->sale_id][] = [
+                            'name' => (string) $ir->name,
+                            'code' => (string) ($ir->code ?? ''),
+                            'qty' => round((float) $ir->qty, 2),
+                            'unit_price' => round((float) $ir->unit_price, 2),
+                            'total' => round((float) $ir->total, 2),
+                        ];
+                    }
+                }
+            }
+
+            // 2. Payment receipts metadata
+            $paymentMetaMap = [];
+            $paymentIds = array_values(array_unique(array_filter($paymentIds)));
+            if (!empty($paymentIds) && Schema::hasTable('payments')) {
+                $pRows = DB::table('payments')
+                    ->leftJoin('sales', 'payments.sale_id', '=', 'sales.id')
+                    ->whereIn('payments.id', $paymentIds)
+                    ->select('payments.id', 'payments.payment_note', 'sales.reference_no as sale_ref')
+                    ->get();
+                foreach ($pRows as $pr) {
+                    $paymentMetaMap[(int) $pr->id] = $pr;
+                }
+            }
+
+            // 3. Expense notes & tags
+            $expenseMetaMap = [];
+            $expenseIds = array_values(array_unique(array_filter($expenseIds)));
+            if (!empty($expenseIds) && Schema::hasTable('expenses')) {
+                $expCols = ['id', 'note'];
+                foreach (['payment_account', 'vehicle_or_staff_tag', 'bill_no'] as $col) {
+                    if (Schema::hasColumn('expenses', $col)) {
+                        $expCols[] = $col;
+                    }
+                }
+                $eRows = DB::table('expenses')->whereIn('id', $expenseIds)->select($expCols)->get();
+                foreach ($eRows as $er) {
+                    $expenseMetaMap[(int) $er->id] = $er;
+                }
+            }
+
+            // 4. Can delivery metadata
+            $canMetaMap = [];
+            $canIds = array_values(array_unique(array_filter($canIds)));
+            if (!empty($canIds) && Schema::hasTable('water_can_deliveries')) {
+                $cRows = DB::table('water_can_deliveries')
+                    ->whereIn('id', $canIds)
+                    ->select('id', 'cans_delivered', 'empty_cans_returned', 'can_rate', 'total_amount', 'order_notes', 'adjustment_note')
+                    ->get();
+                foreach ($cRows as $cr) {
+                    $canMetaMap[(int) $cr->id] = $cr;
+                }
+            }
+
+            // 5. Real double-entry journal lines when present
+            $journalsByRef = [];
+            $journalsByVoucher = [];
+            $allRefIds = array_values(array_unique(array_merge($saleIds, $paymentIds, $expenseIds, $canIds)));
+            $uniqueVouchers = array_values(array_unique(array_filter($voucherNos)));
+            if ((!empty($allRefIds) || !empty($uniqueVouchers)) && Schema::hasTable('journal_entries') && Schema::hasTable('journal_items') && Schema::hasTable('chart_of_accounts')) {
+                $jeRows = DB::table('journal_entries')
+                    ->where('company_id', $companyId)
+                    ->where(function ($q) use ($allRefIds, $uniqueVouchers) {
+                        if (!empty($allRefIds)) {
+                            $q->whereIn('reference_id', $allRefIds);
+                        }
+                        if (!empty($uniqueVouchers)) {
+                            $q->orWhereIn('reference_no', $uniqueVouchers)
+                              ->orWhereIn('entry_number', $uniqueVouchers);
+                        }
+                    })
+                    ->select('id', 'entry_number', 'reference_type', 'reference_id', 'reference_no', 'description')
+                    ->get();
+
+                $jeIds = $jeRows->pluck('id')->all();
+                $itemsByJe = [];
+                if (!empty($jeIds)) {
+                    $jiRows = DB::table('journal_items')
+                        ->join('chart_of_accounts', 'journal_items.chart_of_account_id', '=', 'chart_of_accounts.id')
+                        ->whereIn('journal_items.journal_entry_id', $jeIds)
+                        ->select(
+                            'journal_items.journal_entry_id',
+                            'chart_of_accounts.code as account_code',
+                            'chart_of_accounts.name as account_name',
+                            'journal_items.debit',
+                            'journal_items.credit',
+                            'journal_items.memo'
+                        )
+                        ->get();
+                    foreach ($jiRows as $ji) {
+                        $itemsByJe[(int) $ji->journal_entry_id][] = [
+                            'account_code' => (string) $ji->account_code,
+                            'account_name' => (string) $ji->account_name,
+                            'debit' => round((float) $ji->debit, 2),
+                            'credit' => round((float) $ji->credit, 2),
+                            'memo' => $ji->memo ? (string) $ji->memo : null,
+                        ];
+                    }
+                }
+
+                foreach ($jeRows as $je) {
+                    $lines = $itemsByJe[(int) $je->id] ?? [];
+                    if (empty($lines)) {
+                        continue;
+                    }
+                    $payload = [
+                        'journal_entry_id' => (int) $je->id,
+                        'entry_number' => (string) ($je->entry_number ?? ''),
+                        'description' => (string) ($je->description ?? ''),
+                        'lines' => $lines,
+                    ];
+                    if ($je->reference_type && $je->reference_id) {
+                        $journalsByRef[strtolower((string) $je->reference_type) . ':' . (int) $je->reference_id] = $payload;
+                    }
+                    if (!empty($je->reference_no)) {
+                        $journalsByVoucher[(string) $je->reference_no] = $payload;
+                    }
+                    if (!empty($je->entry_number)) {
+                        $journalsByVoucher[(string) $je->entry_number] = $payload;
+                    }
+                }
+            }
+
+            // 6. Attach details + synthesized balanced double-entry legs as fallback
+            foreach ($ledgerEntries as &$entry) {
+                $id = (string) ($entry['id'] ?? '');
+                $voucher = (string) ($entry['voucher_no'] ?? '');
+                $amt = round((float) ($entry['amount'] ?? 0), 2);
+                $category = (string) ($entry['category'] ?? '');
+                $acCode = (string) ($entry['account_code'] ?? '1010');
+                $acName = (string) ($entry['account_name'] ?? 'Main Cash');
+                $mode = (string) ($entry['payment_mode'] ?? 'Cash');
+
+                $sourceType = $category;
+                $sourceId = null;
+                $note = null;
+                $items = [];
+                $extraTags = [];
+
+                if (str_starts_with($id, 'sale_')) {
+                    $sourceType = 'sale';
+                    $sourceId = (int) substr($id, 5);
+                    $items = $saleItemsMap[$sourceId] ?? [];
+                    $sm = $saleMetaMap[$sourceId] ?? null;
+                    if ($sm) {
+                        $note = !empty($sm->sale_note) ? (string) $sm->sale_note : null;
+                        $paid = round((float) ($sm->paid_amount ?? 0), 2);
+                        $grand = round((float) ($sm->grand_total ?? $amt), 2);
+                        $extraTags['paid_amount'] = $paid;
+                        $extraTags['due_amount'] = round(max(0.0, $grand - $paid), 2);
+                    }
+                } elseif (str_starts_with($id, 'rcpt_') || str_starts_with($id, 'fb_rcpt_')) {
+                    $sourceType = 'payment';
+                    $sourceId = str_starts_with($id, 'fb_rcpt_') ? (int) substr($id, 8) : (int) substr($id, 5);
+                    $pm = $paymentMetaMap[$sourceId] ?? null;
+                    if ($pm) {
+                        $note = !empty($pm->payment_note) ? (string) $pm->payment_note : (!empty($pm->sale_ref) ? "Against Invoice #{$pm->sale_ref}" : null);
+                    }
+                } elseif (str_starts_with($id, 'exp_') || str_starts_with($id, 'fb_exp_')) {
+                    $sourceType = 'expense';
+                    $sourceId = str_starts_with($id, 'fb_exp_') ? (int) substr($id, 7) : (int) substr($id, 4);
+                    $em = $expenseMetaMap[$sourceId] ?? null;
+                    if ($em) {
+                        $note = !empty($em->note) ? (string) $em->note : null;
+                        if (!empty($em->payment_account)) {
+                            $entry['payment_mode'] = (string) $em->payment_account;
+                            $mode = (string) $em->payment_account;
+                        }
+                        if (!empty($em->vehicle_or_staff_tag)) {
+                            $extraTags['tag'] = (string) $em->vehicle_or_staff_tag;
+                        }
+                        if (!empty($em->bill_no)) {
+                            $extraTags['bill_no'] = (string) $em->bill_no;
+                        }
+                    }
+                } elseif (str_starts_with($id, 'can_')) {
+                    $sourceType = 'water_can_delivery';
+                    $sourceId = (int) substr($id, 4);
+                    $cm = $canMetaMap[$sourceId] ?? null;
+                    if ($cm) {
+                        $note = $cm->order_notes ?: ($cm->adjustment_note ?: null);
+                        if (($cm->cans_delivered ?? 0) > 0) {
+                            $items[] = [
+                                'name' => '20L Water Can Delivery',
+                                'code' => 'CAN-20L',
+                                'qty' => (float) $cm->cans_delivered,
+                                'unit_price' => round((float) ($cm->can_rate ?? 0), 2),
+                                'total' => round((float) ($cm->total_amount ?? $amt), 2),
+                            ];
+                        }
+                    }
+                }
+
+                $matchedJournal = null;
+                if ($sourceId) {
+                    $matchedJournal = $journalsByRef[$sourceType . ':' . $sourceId]
+                        ?? ($sourceType === 'sale' ? ($journalsByRef['sales:' . $sourceId] ?? null) : null);
+                }
+                if (!$matchedJournal && $voucher !== '') {
+                    $matchedJournal = $journalsByVoucher[$voucher] ?? null;
+                }
+
+                if ($matchedJournal) {
+                    $entry['journal_entry_id'] = $matchedJournal['journal_entry_id'];
+                    $entry['entry_number'] = $matchedJournal['entry_number'];
+                    $entry['journal_lines'] = $matchedJournal['lines'];
+                    if (empty($note) && !empty($matchedJournal['description'])) {
+                        $note = $matchedJournal['description'];
+                    }
+                } else {
+                    $isBankMode = stripos($mode, 'bank') !== false || stripos($mode, 'upi') !== false || stripos($mode, 'card') !== false || stripos($mode, 'gpay') !== false;
+                    $cashOrBankCode = $isBankMode ? '1020' : '1010';
+                    $cashOrBankName = $isBankMode ? 'Bank / UPI Account' : 'Main Cash';
+
+                    if ($category === 'receipt') {
+                        $entry['journal_lines'] = [
+                            ['account_code' => $cashOrBankCode, 'account_name' => $cashOrBankName, 'debit' => $amt, 'credit' => 0.0, 'memo' => "Received via {$mode}"],
+                            ['account_code' => '1030', 'account_name' => 'Accounts Receivable', 'debit' => 0.0, 'credit' => $amt, 'memo' => $entry['party_name'] ?? 'Customer Settlement'],
+                        ];
+                    } elseif ($category === 'sale') {
+                        $paid = (float) ($extraTags['paid_amount'] ?? $amt);
+                        $due = (float) ($extraTags['due_amount'] ?? 0.0);
+                        $lines = [];
+                        if ($paid > 0) {
+                            $lines[] = ['account_code' => $cashOrBankCode, 'account_name' => $cashOrBankName, 'debit' => $paid, 'credit' => 0.0, 'memo' => 'Collected at sale'];
+                        }
+                        if ($due > 0) {
+                            $lines[] = ['account_code' => '1030', 'account_name' => 'Accounts Receivable', 'debit' => $due, 'credit' => 0.0, 'memo' => 'Customer credit balance'];
+                        }
+                        if (empty($lines)) {
+                            $lines[] = ['account_code' => '1030', 'account_name' => 'Accounts Receivable', 'debit' => $amt, 'credit' => 0.0, 'memo' => $entry['party_name'] ?? 'Customer'];
+                        }
+                        $lines[] = ['account_code' => '4010', 'account_name' => 'Sales Revenue', 'debit' => 0.0, 'credit' => $amt, 'memo' => $voucher];
+                        $entry['journal_lines'] = $lines;
+                    } elseif ($category === 'expense') {
+                        $entry['journal_lines'] = [
+                            ['account_code' => $acCode, 'account_name' => $acName, 'debit' => $amt, 'credit' => 0.0, 'memo' => $entry['party_name'] ?? 'Expense'],
+                            ['account_code' => $cashOrBankCode, 'account_name' => $cashOrBankName, 'debit' => 0.0, 'credit' => $amt, 'memo' => "Paid via {$mode}"],
+                        ];
+                    } else {
+                        $revCode = $category === 'trip' ? '4020' : '4010';
+                        $revName = $category === 'trip' ? 'Bulk Water Freight' : 'Delivery Revenue';
+                        $entry['journal_lines'] = [
+                            ['account_code' => $acCode, 'account_name' => $acName, 'debit' => $amt, 'credit' => 0.0, 'memo' => $mode],
+                            ['account_code' => $revCode, 'account_name' => $revName, 'debit' => 0.0, 'credit' => $amt, 'memo' => $voucher],
+                        ];
+                    }
+                }
+
+                $entry['source_type'] = $sourceType;
+                if ($sourceId !== null) {
+                    $entry['source_id'] = $sourceId;
+                }
+                if ($note !== null && $note !== '') {
+                    $entry['note'] = $note;
+                }
+                if (!empty($items)) {
+                    $entry['items'] = $items;
+                }
+                if (!empty($extraTags)) {
+                    $entry['meta'] = $extraTags;
+                }
+            }
+            unset($entry);
+        } catch (\Throwable $e) {
+            return $ledgerEntries;
+        }
+
+        return $ledgerEntries;
     }
 
     /**
