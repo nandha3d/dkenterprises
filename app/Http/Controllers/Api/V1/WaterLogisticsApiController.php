@@ -570,14 +570,35 @@ class WaterLogisticsApiController extends BaseApiController
             $saleType = 'bakery_van';
             $saleNote = 'Bakery Van Supply (' . ($delivery->delivery_no ?? $delivery->id) . ')';
         } else {
-            $syncItems[] = [
-                'product_code' => 'CAN-20L',
-                'name' => "{$sizeLabel} Packaged Drinking Water",
-                'qty' => max(1.0, (float) ($delivery->cans_delivered ?? 1)),
-                'unit_price' => (float) ($delivery->can_rate ?? 35.0),
-                'discount' => $discount,
-                'hsn_sac' => '22019010',
-            ];
+            $waterItems = !empty($delivery->items_json)
+                ? (json_decode((string) $delivery->items_json, true) ?: [])
+                : [];
+            if (!empty($waterItems) && is_array($waterItems)) {
+                foreach ($waterItems as $wi) {
+                    $wQty = max(1.0, (float) ($wi['qty'] ?? 1));
+                    $wRate = max(0.0, (float) ($wi['unit_price'] ?? $wi['rate'] ?? ($delivery->can_rate ?? 35.0)));
+                    $wName = trim((string) ($wi['name'] ?? $wi['can_size'] ?? $sizeLabel));
+                    $wCode = 'WAT-' . strtoupper(substr(preg_replace('/[^A-Z0-9]+/i', '', $wName) ?: 'CAN20L', 0, 12));
+                    $syncItems[] = [
+                        'product_code' => $wCode,
+                        'name' => $wName !== '' ? $wName : "{$sizeLabel} Packaged Drinking Water",
+                        'qty' => $wQty,
+                        'unit_price' => $wRate,
+                        'discount' => empty($syncItems) ? $discount : 0.0,
+                        'hsn_sac' => '22019010',
+                    ];
+                }
+            }
+            if (empty($syncItems)) {
+                $syncItems[] = [
+                    'product_code' => 'CAN-20L',
+                    'name' => "{$sizeLabel} Packaged Drinking Water",
+                    'qty' => max(1.0, (float) ($delivery->cans_delivered ?? 1)),
+                    'unit_price' => (float) ($delivery->can_rate ?? 35.0),
+                    'discount' => $discount,
+                    'hsn_sac' => '22019010',
+                ];
+            }
             $saleType = 'water_can';
             $saleNote = "{$sizeLabel} Delivery (" . ($delivery->delivery_no ?? $delivery->id) . ')';
         }
@@ -956,6 +977,7 @@ class WaterLogisticsApiController extends BaseApiController
             'payment_verification_status' => $row->payment_verification_status ?? 'confirmed',
             'payment_proof_path' => $row->payment_proof_path ?? null,
             'item_category' => $row->item_category ?? 'water_can',
+            'items' => !empty($row->items_json) ? (json_decode((string) $row->items_json, true) ?: []) : [],
             'bakery_items' => !empty($row->bakery_items_json) ? (json_decode((string) $row->bakery_items_json, true) ?: []) : [],
             'bakery_pieces_delivered' => (int) ($row->bakery_pieces_delivered ?? 0),
             'created_at' => $row->created_at ?? null,
@@ -2388,11 +2410,39 @@ class WaterLogisticsApiController extends BaseApiController
             );
         }
 
+        $rawOrderItems = $request->input('items') ?? $request->input('water_items');
+        if (is_string($rawOrderItems) && $rawOrderItems !== '') {
+            $rawOrderItems = json_decode($rawOrderItems, true) ?: [];
+        }
+        $normalizedOrderItems = [];
+        $itemsQtySum = 0;
+        $itemsAmountSum = 0.0;
+        if (is_array($rawOrderItems)) {
+            foreach ($rawOrderItems as $oi) {
+                $oQty = max(0, (int) ($oi['qty'] ?? 0));
+                if ($oQty < 1) {
+                    continue;
+                }
+                $oRate = max(0.0, round((float) ($oi['unit_price'] ?? $oi['rate'] ?? 0), 2));
+                $oName = trim((string) ($oi['name'] ?? $oi['can_size'] ?? '20L Can'));
+                $normalizedOrderItems[] = [
+                    'product_id' => !empty($oi['product_id']) ? (int) $oi['product_id'] : null,
+                    'name' => $oName,
+                    'can_size' => trim((string) ($oi['can_size'] ?? $oName)),
+                    'qty' => $oQty,
+                    'unit_price' => $oRate,
+                    'total' => round($oQty * $oRate, 2),
+                ];
+                $itemsQtySum += $oQty;
+                $itemsAmountSum += ($oQty * $oRate);
+            }
+        }
+
         $orderedCans = (int) ($request->input('ordered_cans')
             ?? $request->input('cans_ordered')
             ?? $request->input('cans_delivered')
             ?? $request->input('qty')
-            ?? 0);
+            ?? ($itemsQtySum > 0 ? $itemsQtySum : 0));
         if ($orderedCans < 1 || $orderedCans > 1000) {
             return $this->sendError(
                 'Validation error',
@@ -2534,7 +2584,7 @@ class WaterLogisticsApiController extends BaseApiController
                 'unit_rate' => $estimatedRate,
             ]);
 
-            return WaterCanDelivery::create([
+            $createData = [
                 'delivery_no' => $orderNo,
                 'delivery_date' => $deliveryDate,
                 'route_id' => $routeId,
@@ -2562,7 +2612,11 @@ class WaterLogisticsApiController extends BaseApiController
                 'delivery_lat' => $lat !== null && $lat !== '' ? (float) $lat : null,
                 'delivery_lng' => $lng !== null && $lng !== '' ? (float) $lng : null,
                 'created_by' => $actorId,
-            ]);
+            ];
+            if (!empty($normalizedOrderItems) && Schema::hasColumn('water_can_deliveries', 'items_json')) {
+                $createData['items_json'] = json_encode($normalizedOrderItems);
+            }
+            return WaterCanDelivery::create($createData);
         });
 
         $actorName = Auth::user()
@@ -2960,6 +3014,39 @@ class WaterLogisticsApiController extends BaseApiController
         if (!in_array($itemCategory, ['water_can', 'bakery_supply'], true)) {
             $itemCategory = 'water_can';
         }
+        $rawWaterItems = $request->input('items') ?? $request->input('water_items');
+        if (is_string($rawWaterItems) && $rawWaterItems !== '') {
+            $rawWaterItems = json_decode($rawWaterItems, true) ?: [];
+        }
+        $waterItems = [];
+        $waterSubtotal = 0.0;
+        $waterQtySum = 0;
+        if ($itemCategory === 'water_can' && is_array($rawWaterItems) && !empty($rawWaterItems)) {
+            foreach ($rawWaterItems as $wi) {
+                $wQty = max(0, (int) ($wi['qty'] ?? 0));
+                if ($wQty < 1) {
+                    continue;
+                }
+                $wRate = max(0.0, round((float) ($wi['unit_price'] ?? $wi['rate'] ?? $unitPrice), 2));
+                $wName = trim((string) ($wi['name'] ?? $wi['can_size'] ?? '20L Can'));
+                $waterItems[] = [
+                    'product_id' => !empty($wi['product_id']) ? (int) $wi['product_id'] : null,
+                    'name' => $wName,
+                    'can_size' => trim((string) ($wi['can_size'] ?? $wName)),
+                    'qty' => $wQty,
+                    'unit_price' => $wRate,
+                    'total' => round($wQty * $wRate, 2),
+                ];
+                $waterQtySum += $wQty;
+                $waterSubtotal += ($wQty * $wRate);
+            }
+        }
+        $waterSubtotal = round($waterSubtotal, 2);
+        if (!empty($waterItems) && $waterQtySum > 0) {
+            $cansDelivered = $waterQtySum;
+            $unitPrice = round($waterSubtotal / $waterQtySum, 2);
+        }
+
         $rawBakeryItems = $request->input('bakery_items') ?? $request->input('bakery_items_json');
         if (is_string($rawBakeryItems) && $rawBakeryItems !== '') {
             $rawBakeryItems = json_decode($rawBakeryItems, true) ?: [];
@@ -3048,7 +3135,7 @@ class WaterLogisticsApiController extends BaseApiController
         $adjustmentNote = $request->filled('adjustment_note') ? trim((string) $request->input('adjustment_note')) : null;
         $baseTotal = ($itemCategory === 'bakery_supply' && $cansDelivered === 0)
             ? ($bakerySubtotal > 0 ? $bakerySubtotal : (float) ($request->input('total_amount') ?? 0))
-            : ($cansDelivered * $unitPrice);
+            : (!empty($waterItems) ? $waterSubtotal : ($cansDelivered * $unitPrice));
 
         if ($request->filled('net_total_amount')) {
             $totalAmount = round(max(0.0, (float) $request->input('net_total_amount')), 2);
@@ -3114,7 +3201,18 @@ class WaterLogisticsApiController extends BaseApiController
             $configuredManagerPin === '' ? '2580' : '',
         ])));
         $validOverridePin = $overridePin !== '' && in_array($overridePin, $allowedOverridePins, true);
-        $rateDiscounted = $unitPrice < ($masterRate - 0.01);
+        $rateDiscounted = false;
+        if (!empty($waterItems)) {
+            foreach ($waterItems as $wi) {
+                if (stripos((string) ($wi['can_size'] ?? $wi['name'] ?? ''), '20l') !== false
+                    && (float) ($wi['unit_price'] ?? 0) < ($masterRate - 0.01)) {
+                    $rateDiscounted = true;
+                    break;
+                }
+            }
+        } else {
+            $rateDiscounted = $unitPrice < ($masterRate - 0.01);
+        }
 
         if ($enforceAntiCheat && ($rateDiscounted || $request->boolean('rate_override_used')) && !$validOverridePin) {
             return $this->sendError(
@@ -3212,7 +3310,7 @@ class WaterLogisticsApiController extends BaseApiController
             $cansDelivered, $emptyReturned, $unitPrice, $totalAmount, $cashCollected, $paymentMode,
             $lat, $lng, $refillPhoto, $todayMorningLoaded, $orderedCans, $clientOrderRef,
             $extraCharge, $discountAmount, $adjustmentNote, $verificationStatus, $proofPath,
-            $itemCategory, $bakeryItems, $bakeryPieces
+            $itemCategory, $waterItems, $bakeryItems, $bakeryPieces, $request
         ) {
             if ($existingOrder) {
                 $existingOrder->update([
@@ -3262,6 +3360,10 @@ class WaterLogisticsApiController extends BaseApiController
                 ]);
             }
 
+            $canSizeSummary = !empty($waterItems)
+                ? (count($waterItems) === 1 ? $waterItems[0]['name'] : ($waterItems[0]['name'] . ' +' . (count($waterItems) - 1) . ' more'))
+                : trim((string) ($request->input('can_size') ?? ''));
+
             $extraCols = [];
             $candidateCols = [
                 'extra_charge' => $extraCharge,
@@ -3270,6 +3372,8 @@ class WaterLogisticsApiController extends BaseApiController
                 'payment_verification_status' => $verificationStatus,
                 'payment_proof_path' => $proofPath,
                 'item_category' => $itemCategory,
+                'items_json' => !empty($waterItems) ? json_encode($waterItems) : null,
+                'can_size' => $canSizeSummary !== '' ? substr($canSizeSummary, 0, 50) : null,
                 'bakery_items_json' => !empty($bakeryItems) ? json_encode($bakeryItems) : null,
                 'bakery_pieces_delivered' => $bakeryPieces,
             ];

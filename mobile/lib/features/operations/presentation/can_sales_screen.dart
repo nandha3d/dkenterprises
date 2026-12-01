@@ -47,6 +47,10 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
   bool _isBakeryMode = false;
   final List<({String name, int qty, double rate})> _bakeryItems = [];
 
+  // Multi-SKU Water Cart Lines (supports selling 20L Can + 1L Box + 500ml Box etc. on one bill)
+  final List<({String size, int qty, double rate, int? productId})> _waterCartLines = [];
+  List<Map<String, dynamic>> _catalogProducts = [];
+
   // +Extra / -Discount & GPay Pending vs Confirmed Proof
   double _extraCharge = 0.0;
   double _discountAmount = 0.0;
@@ -126,6 +130,28 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
         order['item_category']?.toString() == 'bakery_supply') {
       _isBakeryMode = true;
     }
+    final rawItems = order['items'];
+    if (rawItems is List && rawItems.isNotEmpty) {
+      _waterCartLines.clear();
+      for (final item in rawItems) {
+        if (item is! Map) continue;
+        final itemQty = int.tryParse((item['qty'] ?? 0).toString()) ?? 0;
+        final itemRate = double.tryParse((item['unit_price'] ?? item['rate'] ?? 0).toString()) ?? 0.0;
+        final itemSize = (item['name'] ?? item['can_size'] ?? '20L Can').toString();
+        final itemProdId = int.tryParse((item['product_id'] ?? '').toString());
+        if (itemQty > 0) {
+          _waterCartLines.add((
+            size: itemSize,
+            qty: itemQty,
+            rate: itemRate > 0 ? itemRate : (_pricePerCan > 0 ? _pricePerCan : 35.0),
+            productId: itemProdId,
+          ));
+        }
+      }
+      if (_waterCartLines.isNotEmpty) {
+        _deliveredCans = 0;
+      }
+    }
   }
 
   bool get _isDeliveryDriverUser {
@@ -161,12 +187,25 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
         return data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
       },
     );
+    final productsFuture = client.get(
+      ApiEndpoints.products,
+      fromJson: (data) {
+        final list = data is Map && data['data'] is List
+            ? data['data'] as List
+            : (data is List ? data : []);
+        return list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      },
+    );
 
     final res = await custFuture;
     final manifestRes = await manifestFuture;
+    final productsRes = await productsFuture;
     if (!mounted) return;
 
     setState(() {
+      if (productsRes.isSuccess) {
+        _catalogProducts = productsRes.dataOrNull ?? [];
+      }
       if (manifestRes.isSuccess) {
         final m = manifestRes.dataOrNull ?? const <String, dynamic>{};
         _companyName = m['company_name']?.toString() ?? _companyName;
@@ -328,12 +367,54 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
     return '';
   }
 
-  int get _emptyDeficit => _isBakeryMode ? 0 : (_deliveredCans - _returnedEmpties).clamp(0, 999);
+  List<({String size, int qty, double rate, int? productId})> get _effectiveWaterLines {
+    final lines = List<({String size, int qty, double rate, int? productId})>.from(_waterCartLines);
+    if (_deliveredCans > 0) {
+      final matchedProd = _catalogProducts.cast<Map<String, dynamic>?>().firstWhere(
+            (p) => p != null && (p['name']?.toString().toLowerCase() == _selectedCanSize.toLowerCase()),
+            orElse: () => null,
+          );
+      final prodId = matchedProd != null ? int.tryParse((matchedProd['id'] ?? '').toString()) : null;
+      final existingIdx = lines.indexWhere(
+        (l) => l.size.toLowerCase() == _selectedCanSize.toLowerCase() && (l.rate - _pricePerCan).abs() < 0.01,
+      );
+      if (existingIdx >= 0) {
+        final cur = lines[existingIdx];
+        lines[existingIdx] = (
+          size: cur.size,
+          qty: cur.qty + _deliveredCans,
+          rate: cur.rate,
+          productId: cur.productId ?? prodId,
+        );
+      } else {
+        lines.add((
+          size: _selectedCanSize,
+          qty: _deliveredCans,
+          rate: _pricePerCan,
+          productId: prodId,
+        ));
+      }
+    }
+    return lines;
+  }
+
+  int get _totalWaterUnits => _effectiveWaterLines.fold<int>(0, (sum, l) => sum + l.qty);
+  double get _waterSubtotal => _effectiveWaterLines.fold<double>(0.0, (sum, l) => sum + (l.qty * l.rate));
+  double get _effectiveAvgWaterRate =>
+      _totalWaterUnits > 0 ? double.parse((_waterSubtotal / _totalWaterUnits).toStringAsFixed(2)) : _pricePerCan;
+  String get _effectiveWaterSummary {
+    final lines = _effectiveWaterLines;
+    if (lines.isEmpty) return _selectedCanSize;
+    if (lines.length == 1) return lines.first.size;
+    return '${lines.first.size} +${lines.length - 1} more';
+  }
+
+  int get _emptyDeficit => _isBakeryMode ? 0 : (_totalWaterUnits - _returnedEmpties).clamp(0, 999);
   double get _jarDepositLiability => _emptyDeficit * _jarDepositRate;
-  bool get _exceedsVanStock => !_isBakeryMode && _deliveredCans > _vanRemainingCans;
+  bool get _exceedsVanStock => !_isBakeryMode && _totalWaterUnits > _vanRemainingCans;
   int get _bakeryPiecesDelivered => _bakeryItems.fold<int>(0, (sum, e) => sum + e.qty);
   double get _bakerySubtotal => _bakeryItems.fold<double>(0.0, (sum, e) => sum + (e.qty * e.rate));
-  double get _baseSubtotal => _isBakeryMode ? _bakerySubtotal : (_deliveredCans * _pricePerCan);
+  double get _baseSubtotal => _isBakeryMode ? _bakerySubtotal : _waterSubtotal;
   double get _totalBill => (_baseSubtotal + _extraCharge - _discountAmount).clamp(0.0, double.infinity);
 
   @override
@@ -552,6 +633,115 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
     }
   }
 
+  void _commitActiveWaterLineToCart() {
+    if (_deliveredCans <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Set Delivered Full Cans (>= 1) first, then tap Add to Bill.'),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      return;
+    }
+    if (_pricePerCan <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Set unit price (₹) above 0 before adding item to bill.'),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      return;
+    }
+    final matchedProd = _catalogProducts.cast<Map<String, dynamic>?>().firstWhere(
+          (p) => p != null && (p['name']?.toString().toLowerCase() == _selectedCanSize.toLowerCase()),
+          orElse: () => null,
+        );
+    final prodId = matchedProd != null ? int.tryParse((matchedProd['id'] ?? '').toString()) : null;
+    setState(() {
+      final idx = _waterCartLines.indexWhere(
+        (l) => l.size.toLowerCase() == _selectedCanSize.toLowerCase() && (l.rate - _pricePerCan).abs() < 0.01,
+      );
+      if (idx >= 0) {
+        final cur = _waterCartLines[idx];
+        _waterCartLines[idx] = (
+          size: cur.size,
+          qty: cur.qty + _deliveredCans,
+          rate: cur.rate,
+          productId: cur.productId ?? prodId,
+        );
+      } else {
+        _waterCartLines.add((
+          size: _selectedCanSize,
+          qty: _deliveredCans,
+          rate: _pricePerCan,
+          productId: prodId,
+        ));
+      }
+      _deliveredCans = 0;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Added $_selectedCanSize to bill (${_waterCartLines.length} items in bill). Select next size/product.'),
+        backgroundColor: AppColors.success,
+      ),
+    );
+  }
+
+  Future<void> _editWaterCartLineRate(int index) async {
+    final cur = _waterCartLines[index];
+    final rateCtrl = TextEditingController(
+      text: cur.rate > 0 ? cur.rate.toStringAsFixed(cur.rate % 1 == 0 ? 0 : 2) : '',
+    );
+    final newRate = await showDialog<double>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Override Rate · ${cur.size}'),
+        content: TextField(
+          controller: rateCtrl,
+          autofocus: true,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: const InputDecoration(labelText: 'Unit Price (₹)'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(null), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () {
+              final r = double.tryParse(rateCtrl.text.trim());
+              if (r != null && r > 0) Navigator.of(ctx).pop(r);
+            },
+            child: const Text('Apply'),
+          ),
+        ],
+      ),
+    );
+    rateCtrl.dispose();
+    if (newRate == null || !mounted) return;
+    if (_rateLocked &&
+        _masterCustomerRate > 0 &&
+        cur.size.toLowerCase().contains('20l') &&
+        newRate < _masterCustomerRate - 0.01) {
+      final approvedPin = await showDialog<String>(
+        context: context,
+        builder: (ctx) => _RateOverridePinDialog(
+          customerName: _customerController.text.trim(),
+          masterRate: _masterCustomerRate,
+          requestedRate: newRate,
+          expectedPin: _managerOverridePin,
+        ),
+      );
+      if (approvedPin == null || !mounted) return;
+      setState(() {
+        _rateOverrideUsed = true;
+        _overridePin = approvedPin;
+        _waterCartLines[index] = (size: cur.size, qty: cur.qty, rate: newRate, productId: cur.productId);
+      });
+      return;
+    }
+    setState(() {
+      _waterCartLines[index] = (size: cur.size, qty: cur.qty, rate: newRate, productId: cur.productId);
+    });
+  }
+
   Future<void> _openAdjustmentDialog() async {
     final extraCtrl = TextEditingController(
       text: _extraCharge > 0 ? _extraCharge.toStringAsFixed(0) : '',
@@ -688,10 +878,11 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
   }
 
   void _openCanPrintStudio({PosPrintFormat format = PosPrintFormat.canNeckTag50x38}) {
-    if (_deliveredCans <= 0 || _pricePerCan <= 0) {
+    final waterLines = _effectiveWaterLines;
+    if (waterLines.isEmpty || _totalWaterUnits <= 0 || _totalBill <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Enter delivered cans count and per-can rate before printing.'),
+          content: Text('Enter delivered items count and unit rate before printing.'),
           backgroundColor: AppColors.warning,
         ),
       );
@@ -706,10 +897,7 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
     final vehicleLabel = (_vehicleNumber?.trim().isNotEmpty ?? false)
         ? 'Water Route Van · ${_vehicleNumber!.trim()}'
         : 'Packaged Water Route';
-    final sizeCode = _selectedCanSize
-        .toUpperCase()
-        .replaceAll(RegExp(r'[^A-Z0-9]+'), '-');
-    final heldAfter = (_deliveredCans - _returnedEmpties).clamp(0, 999);
+    final heldAfter = (_totalWaterUnits - _returnedEmpties).clamp(0, 999);
     PosPrintPreviewSheet.show(
       context,
       companyName: compName,
@@ -717,7 +905,7 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
       gstin: gstin,
       upiVpa: upiVpa,
       referenceNo: 'CAN-${DateTime.now().millisecondsSinceEpoch.toString().substring(7)}',
-      tokenNumber: _deliveredCans.toString().padLeft(3, '0'),
+      tokenNumber: _totalWaterUnits.toString().padLeft(3, '0'),
       customerName: _customerController.text.trim().isEmpty
           ? 'Route Customer'
           : _customerController.text.trim(),
@@ -725,22 +913,22 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
       priceTier: _priceTier,
       paymentMethod: _paymentMode,
       initialFormat: format,
-      items: [
-        PosPrintLineItem(
-          name: '$_selectedCanSize Packaged Drinking Water',
-          code: sizeCode,
-          qty: _deliveredCans.toDouble(),
-          unitPrice: _pricePerCan,
-          unitLabel: _selectedCanSize,
-          note: 'Empty Jars Returned: $_returnedEmpties · Balance Held: $heldAfter',
-        ),
-      ],
+      items: waterLines
+          .map((wl) => PosPrintLineItem(
+                name: wl.size.toLowerCase().contains('water') ? wl.size : '${wl.size} Packaged Drinking Water',
+                code: wl.size.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]+'), '-'),
+                qty: wl.qty.toDouble(),
+                unitPrice: wl.rate,
+                unitLabel: wl.size,
+                note: 'Empty Jars Returned: $_returnedEmpties · Balance Held: $heldAfter',
+              ))
+          .toList(),
       grandTotal: _totalBill,
       paidAmount: _paymentMode == 'Credit' ? 0.0 : _totalBill,
       extraTelemetryMeta: {
-        'Full Cans Delivered': '$_deliveredCans Cans',
-        'Empty Jars Returned': '$_returnedEmpties Cans',
-        'Net Balance Held': '$heldAfter Cans',
+        'Full Cans Delivered': '$_totalWaterUnits Units',
+        'Empty Jars Returned': '$_returnedEmpties Jars',
+        'Net Balance Held': '$heldAfter Jars',
         if (_verifiedQrPayload != null && _verifiedQrPayload!.isNotEmpty) 'Premises QR': _verifiedQrPayload!,
       },
     );
@@ -757,7 +945,7 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
         );
         return;
       }
-    } else if (_deliveredCans <= 0) {
+    } else if (_totalWaterUnits <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Set Delivered Full Cans (>= 1) first to book customer order.'),
@@ -784,12 +972,27 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
     final syncWorker = ref.read(syncWorkerProvider);
     final idempotencyKey = const Uuid().v4();
 
+    final waterLines = _effectiveWaterLines;
+    final totalUnits = _isBakeryMode ? _bakeryPiecesDelivered : _totalWaterUnits;
+    final avgRate = _effectiveAvgWaterRate > 0 ? _effectiveAvgWaterRate : 35.0;
+
     final orderPayload = <String, dynamic>{
       if (_selectedCustomerId != null) 'customer_id': _selectedCustomerId,
       if (_customerController.text.trim().isNotEmpty) 'customer_name': _customerController.text.trim(),
-      'ordered_cans': _deliveredCans,
-      'can_size': _selectedCanSize,
-      'can_rate': _pricePerCan > 0 ? _pricePerCan : 35.0,
+      'ordered_cans': totalUnits,
+      'can_size': _effectiveWaterSummary,
+      'can_rate': avgRate,
+      if (!_isBakeryMode && waterLines.isNotEmpty)
+        'items': waterLines
+            .map((l) => {
+                  if (l.productId != null) 'product_id': l.productId,
+                  'name': l.size,
+                  'can_size': l.size,
+                  'qty': l.qty,
+                  'unit_price': l.rate,
+                  'total': l.qty * l.rate,
+                })
+            .toList(),
       'payment_mode': _paymentMode,
       'start_immediately': true,
       'order_source': 'mobile_driver',
@@ -913,6 +1116,8 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
       return;
     }
 
+    final waterLines = _effectiveWaterLines;
+
     if (_isBakeryMode) {
       if (_bakeryPiecesDelivered <= 0 || _bakerySubtotal <= 0) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -924,20 +1129,20 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
         return;
       }
     } else {
-      if (_deliveredCans <= 0) {
+      if (waterLines.isEmpty || _totalWaterUnits <= 0) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Delivered full cans must be at least 1.'),
+            content: Text('Delivered full cans / products must be at least 1.'),
             backgroundColor: AppColors.warning,
           ),
         );
         return;
       }
 
-      if (_pricePerCan <= 0) {
+      if (waterLines.any((l) => l.rate <= 0)) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Select a customer rate or enter per-can rate first.'),
+            content: Text('Set a unit rate (> ₹0) for every delivered item.'),
             backgroundColor: AppColors.warning,
           ),
         );
@@ -1006,15 +1211,25 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
         'empty_cans_returned': 0,
         'returned_empties': 0,
       } else ...{
-        'cans_delivered': _deliveredCans,
-        'delivered_cans': _deliveredCans,
-        'can_size': _selectedCanSize,
+        'cans_delivered': _totalWaterUnits,
+        'delivered_cans': _totalWaterUnits,
+        'can_size': _effectiveWaterSummary,
         'empty_cans_returned': _returnedEmpties,
         'returned_empties': _returnedEmpties,
-        'unit_price': _pricePerCan,
-        'can_rate': _pricePerCan,
+        'unit_price': _effectiveAvgWaterRate,
+        'can_rate': _effectiveAvgWaterRate,
         'master_rate': _masterCustomerRate,
-        'price_per_can': _pricePerCan,
+        'price_per_can': _effectiveAvgWaterRate,
+        'items': waterLines
+            .map((l) => {
+                  if (l.productId != null) 'product_id': l.productId,
+                  'name': l.size,
+                  'can_size': l.size,
+                  'qty': l.qty,
+                  'unit_price': l.rate,
+                  'total': l.qty * l.rate,
+                })
+            .toList(),
       },
       'extra_charge': _extraCharge,
       'discount_amount': _discountAmount,
@@ -1108,7 +1323,7 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
         content: Text(
           offlineQueued
               ? 'Delivery saved offline with anti-cheat telemetry & will sync automatically.'
-              : 'Delivery of $_deliveredCans cans (₹${_totalBill.toStringAsFixed(0)} via $_paymentMode) posted to ERP ledger.',
+              : 'Delivery of ${_isBakeryMode ? _bakeryPiecesDelivered : _totalWaterUnits} items (₹${_totalBill.toStringAsFixed(0)} via $_paymentMode) posted to ERP ledger.',
           style: const TextStyle(fontSize: 13),
         ),
         actions: [
@@ -1687,7 +1902,7 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
             ),
             const SizedBox(height: 16),
           ] else ...[
-            // Big Stepper: Delivered Cans
+            // Big Stepper + Multi-Product Water Cart: Delivered Full Cans & Products
             Builder(
               builder: (context) {
                 final skin = RippleSkin.of(context);
@@ -1709,20 +1924,42 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
                             ),
                             const SizedBox(width: 10),
                             Expanded(
-                              child: Text('Delivered Full Cans', style: AppTypography.section.copyWith(color: textCol)),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: skin.primary.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(8),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('Delivered Full Cans & Items', style: AppTypography.section.copyWith(color: textCol)),
+                                  if (_waterCartLines.isNotEmpty)
+                                    Text(
+                                      '${_waterCartLines.length} added · $_totalWaterUnits total units · ₹${_waterSubtotal.toStringAsFixed(0)}',
+                                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: mutedCol),
+                                    ),
+                                ],
                               ),
-                              child: Text(
-                                '₹${_pricePerCan.toStringAsFixed(0)} / can',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.bold,
-                                  color: skin.primary,
+                            ),
+                            InkWell(
+                              onTap: _openCustomRateDialog,
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                                decoration: BoxDecoration(
+                                  color: skin.primary.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: skin.primary.withValues(alpha: 0.25)),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      '₹${_pricePerCan.toStringAsFixed(0)} / unit',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.bold,
+                                        color: skin.primary,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Icon(Icons.edit_rounded, size: 12, color: skin.primary),
+                                  ],
                                 ),
                               ),
                             ),
@@ -1731,8 +1968,53 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
                         const Divider(height: 24),
                         WaterContainerSizeSelector(
                           selectedSize: _selectedCanSize,
-                          onChanged: (size) => setState(() => _selectedCanSize = size),
+                          onChanged: (size) {
+                            final matched = _catalogProducts.cast<Map<String, dynamic>?>().firstWhere(
+                                  (p) => p != null && (p['name']?.toString().toLowerCase() == size.toLowerCase()),
+                                  orElse: () => null,
+                                );
+                            final catPrice = matched != null
+                                ? double.tryParse((matched['price'] ?? 0).toString()) ?? 0.0
+                                : 0.0;
+                            setState(() {
+                              _selectedCanSize = size;
+                              if (size.toLowerCase().contains('20l') && _masterCustomerRate > 0) {
+                                _pricePerCan = _masterCustomerRate;
+                              } else if (catPrice > 0) {
+                                _pricePerCan = catPrice;
+                              }
+                            });
+                          },
                         ),
+                        if (_catalogProducts.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: _catalogProducts.take(8).map((p) {
+                                final pName = p['name']?.toString() ?? 'Item';
+                                final pPrice = double.tryParse((p['price'] ?? 0).toString()) ?? 0.0;
+                                return Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: ActionChip(
+                                    avatar: Icon(Icons.add_shopping_cart_rounded, size: 14, color: skin.primary),
+                                    label: Text(
+                                      pPrice > 0 ? '$pName (₹${pPrice.toStringAsFixed(0)})' : pName,
+                                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                                    ),
+                                    onPressed: () {
+                                      setState(() {
+                                        _selectedCanSize = pName;
+                                        if (pPrice > 0) _pricePerCan = pPrice;
+                                        if (_deliveredCans == 0) _deliveredCans = 1;
+                                      });
+                                    },
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 16),
                         ScrollableHeroCounter(
                           value: _deliveredCans,
@@ -1741,6 +2023,114 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
                           unitLabel: 'Delivered $_selectedCanSize',
                           onChanged: (v) => setState(() => _deliveredCans = v),
                         ),
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: _commitActiveWaterLineToCart,
+                            icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+                            label: Text(
+                              _waterCartLines.isEmpty
+                                  ? 'Add to Multi-Product Bill (Sell More SKUs)'
+                                  : 'Add $_selectedCanSize & Select Next Product',
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                        ),
+                        if (_waterCartLines.isNotEmpty) ...[
+                          const Divider(height: 22),
+                          Text(
+                            'Added Bill Items (${_waterCartLines.length})',
+                            style: AppTypography.label.copyWith(color: textCol),
+                          ),
+                          const SizedBox(height: 8),
+                          ...List.generate(_waterCartLines.length, (idx) {
+                            final wl = _waterCartLines[idx];
+                            final lineTotal = wl.qty * wl.rate;
+                            return Container(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: borderCol),
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          wl.size,
+                                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: textCol),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        InkWell(
+                                          onTap: () => _editWaterCartLineRate(idx),
+                                          child: Text(
+                                            '${wl.qty} × ₹${wl.rate.toStringAsFixed(0)} = ₹${lineTotal.toStringAsFixed(0)} (Tap rate to edit)',
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w700,
+                                              color: skin.primary,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  IconButton(
+                                    onPressed: () {
+                                      setState(() {
+                                        if (wl.qty > 1) {
+                                          _waterCartLines[idx] = (
+                                            size: wl.size,
+                                            qty: wl.qty - 1,
+                                            rate: wl.rate,
+                                            productId: wl.productId,
+                                          );
+                                        } else {
+                                          _waterCartLines.removeAt(idx);
+                                        }
+                                      });
+                                    },
+                                    icon: const Icon(Icons.remove_circle_outline_rounded, size: 20),
+                                    constraints: const BoxConstraints(),
+                                    padding: const EdgeInsets.all(4),
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                                    child: Text(
+                                      '${wl.qty}',
+                                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: textCol),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    onPressed: () {
+                                      setState(() {
+                                        _waterCartLines[idx] = (
+                                          size: wl.size,
+                                          qty: wl.qty + 1,
+                                          rate: wl.rate,
+                                          productId: wl.productId,
+                                        );
+                                      });
+                                    },
+                                    icon: Icon(Icons.add_circle_outline_rounded, size: 20, color: skin.primary),
+                                    constraints: const BoxConstraints(),
+                                    padding: const EdgeInsets.all(4),
+                                  ),
+                                  IconButton(
+                                    onPressed: () => setState(() => _waterCartLines.removeAt(idx)),
+                                    icon: const Icon(Icons.delete_outline_rounded, size: 19, color: AppColors.danger),
+                                    constraints: const BoxConstraints(),
+                                    padding: const EdgeInsets.all(4),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }),
+                        ],
                       ],
                     ),
                   ),

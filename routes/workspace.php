@@ -10,6 +10,8 @@ Route::prefix('workspace')->middleware(['web', 'auth'])->group(function () {
     Route::get('setup', [WorkspaceController::class, 'setup'])->middleware('common');
     Route::post('setup/branch/{branch}', [WorkspaceController::class, 'updateBranch'])->whereNumber('branch')->name('workspace.setup.branch.update');
     Route::match(['put', 'patch'], 'setup/branch/{branch}', [WorkspaceController::class, 'updateBranch'])->whereNumber('branch');
+    Route::post('setup/warehouse/{warehouse}', [WorkspaceController::class, 'updateWarehouse'])->whereNumber('warehouse')->name('workspace.setup.warehouse.update');
+    Route::match(['put', 'patch'], 'setup/warehouse/{warehouse}', [WorkspaceController::class, 'updateWarehouse'])->whereNumber('warehouse');
     Route::post('setup/{section}', [WorkspaceController::class, 'save'])->where('section', 'company|branch|warehouse');
 });
 Route::prefix('api/v1')->middleware(['api', 'auth:sanctum'])->group(function () {

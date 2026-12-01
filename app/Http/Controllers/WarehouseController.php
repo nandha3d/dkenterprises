@@ -14,30 +14,60 @@ use Illuminate\Support\Facades\DB;
 class WarehouseController extends Controller
 {
     use CacheForget;
-    public function index()
+    public function index(Request $request)
     {
+        $context = $request->attributes->get(\App\Services\Platform\CompanyContext::class);
         $lims_warehouse_all = Warehouse::where('is_active', true)->get();
         $numberOfWarehouse = Warehouse::where('is_active', true)->count();
-        return view('backend.warehouse.create', compact('lims_warehouse_all', 'numberOfWarehouse'));
+        $branches = $context
+            ? DB::table('company_branches')
+                ->where('company_id', $context->companyId)
+                ->where('is_active', true)
+                ->orderBy('id')
+                ->get(['id', 'code', 'name'])
+            : collect();
+        return view('backend.warehouse.create', compact('lims_warehouse_all', 'numberOfWarehouse', 'branches', 'context'));
     }
 
     public function store(Request $request)
     {
+        $context = $request->attributes->get(\App\Services\Platform\CompanyContext::class);
         $this->validate($request, [
             'name' => [
                 'max:255',
-                    Rule::unique('warehouses')->where(function ($query) {
-                    return $query->where('is_active', 1);
+                    Rule::unique('warehouses')->where(function ($query) use ($context) {
+                    $query->where('is_active', 1);
+                    if ($context) {
+                        $query->where('company_id', $context->companyId);
+                    }
+                    return $query;
                 }),
             ],
         ]);
         $input = $request->all();
         $input['is_active'] = true;
+        if ($context) {
+            $input['company_id'] = $context->companyId;
+            $input['branch_id'] = (int) ($input['branch_id'] ?? $context->branchId);
+        }
+        $isShared = filter_var($input['is_shared'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        if (\Illuminate\Support\Facades\Schema::hasColumn('warehouses', 'is_shared')) {
+            $input['is_shared'] = $isShared;
+        } else {
+            unset($input['is_shared']);
+        }
+        $sharedBranchIds = $isShared
+            ? array_values(array_unique(array_map('intval', $request->input('branch_ids', []))))
+            : [];
 
-        DB::transaction(function () use ($input, $request) {
+        DB::transaction(function () use ($input, $request, $context, $sharedBranchIds) {
             $warehouse = Warehouse::create($input);
+            if ($context) {
+                app(\App\Services\Platform\CompanySetupService::class)
+                    ->syncWarehouseBranches($warehouse, $context->companyId, $sharedBranchIds);
+            }
             app(\App\Services\Inventory\InventoryMovementService::class)->initializeWarehouse(
-                $warehouse->id, $request->attributes->get(\App\Services\Platform\CompanyContext::class),
+                $warehouse->id, $context,
             );
         });
 
@@ -48,22 +78,44 @@ class WarehouseController extends Controller
     public function edit($id)
     {
         $lims_warehouse_data = Warehouse::findOrFail($id);
+        $lims_warehouse_data->setAttribute('shared_branch_ids', $lims_warehouse_data->sharedBranchIds());
         return $lims_warehouse_data;
     }
 
     public function update(Request $request, $id)
     {
+        $context = $request->attributes->get(\App\Services\Platform\CompanyContext::class);
         $this->validate($request, [
             'name' => [
                 'max:255',
-                    Rule::unique('warehouses')->ignore($request->warehouse_id)->where(function ($query) {
-                    return $query->where('is_active', 1);
+                    Rule::unique('warehouses')->ignore($request->warehouse_id)->where(function ($query) use ($context) {
+                    $query->where('is_active', 1);
+                    if ($context) {
+                        $query->where('company_id', $context->companyId);
+                    }
+                    return $query;
                 }),
             ],
         ]);
         $input = $request->all();
-        $lims_warehouse_data = Warehouse::find($input['warehouse_id']);
-        $lims_warehouse_data->update($input);
+        $lims_warehouse_data = Warehouse::findOrFail($input['warehouse_id']);
+        $isShared = filter_var($input['is_shared'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        if (\Illuminate\Support\Facades\Schema::hasColumn('warehouses', 'is_shared')) {
+            $input['is_shared'] = $isShared;
+        } else {
+            unset($input['is_shared']);
+        }
+        $sharedBranchIds = $isShared
+            ? array_values(array_unique(array_map('intval', $request->input('branch_ids', []))))
+            : [];
+
+        DB::transaction(function () use ($lims_warehouse_data, $input, $context, $sharedBranchIds) {
+            $lims_warehouse_data->update($input);
+            if ($context) {
+                app(\App\Services\Platform\CompanySetupService::class)
+                    ->syncWarehouseBranches($lims_warehouse_data, $context->companyId, $sharedBranchIds);
+            }
+        });
         $this->cacheForget('warehouse_list');
         return redirect('warehouse')->with('message', __('db.Data updated successfully'));
     }

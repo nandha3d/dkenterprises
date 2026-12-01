@@ -61,17 +61,25 @@ class PosApiController extends BaseApiController
         $userId = (int) Auth::id();
 
         $warehouses = Warehouse::query()
-            ->where('company_id', $companyId)
+            ->accessibleInBranch($companyId, $context->branchId)
             ->where('is_active', true)
             ->orderByRaw('CASE WHEN branch_id = ? THEN 0 ELSE 1 END', [$context->branchId])
             ->orderBy('id')
-            ->get(['id', 'name', 'branch_id', 'phone', 'address']);
+            ->get(['id', 'name', 'branch_id', 'is_shared', 'phone', 'address']);
+
+        if ($warehouses->isEmpty()) {
+            $createdId = $this->ensureBranchDefaultWarehouse($context);
+            $warehouses = Warehouse::query()
+                ->whereKey($createdId)
+                ->get(['id', 'name', 'branch_id', 'is_shared', 'phone', 'address']);
+        }
 
         $requestedWarehouseId = $request->filled('warehouse_id') ? (int) $request->input('warehouse_id') : null;
-        $activeWarehouse = $warehouses->firstWhere('id', $requestedWarehouseId) ?? $warehouses->first();
+        $activeWarehouse = ($requestedWarehouseId ? $warehouses->firstWhere('id', $requestedWarehouseId) : null)
+            ?? $warehouses->first();
         $warehouseId = $activeWarehouse?->id;
 
-        $openRegister = $this->findOpenRegister($userId, $companyId, $warehouseId);
+        $openRegister = $this->findOpenRegister($userId, $companyId, $warehouseId, $context->branchId);
         if ($openRegister && $warehouseId === null) {
             $warehouseId = (int) $openRegister->warehouse_id;
         }
@@ -1541,8 +1549,19 @@ class PosApiController extends BaseApiController
                 $context = $this->guard->context($context, $userId);
                 $businessDate = $this->guard->begin($context, now()->toDateString());
 
-                $warehouseId = $validated['warehouse_id'] ?? $existingDraft?->warehouse_id ?? $this->resolveDefaultWarehouseId($context);
-                $warehouse = $this->guard->warehouse($warehouseId, $context, $userId, false);
+                $requestedWarehouseId = $validated['warehouse_id'] ?? $existingDraft?->warehouse_id;
+                $warehouseId = null;
+                if ($requestedWarehouseId) {
+                    $candidateWh = Warehouse::withoutGlobalScope('request_company')
+                        ->where('company_id', $context->companyId)
+                        ->whereKey((int) $requestedWarehouseId)
+                        ->first();
+                    if ($candidateWh && $candidateWh->isAccessibleInBranch($context->branchId)) {
+                        $warehouseId = (int) $candidateWh->id;
+                    }
+                }
+                $warehouseId ??= $this->resolveDefaultWarehouseId($context);
+                $warehouse = $this->guard->warehouse($warehouseId, $context, $userId, true);
 
                 $requestedCustomerId = $validated['customer_id'] ?? $existingDraft?->customer_id;
                 if ($requestedCustomerId) {
@@ -1940,11 +1959,13 @@ class PosApiController extends BaseApiController
         return [['method' => $method, 'amount' => $paid, 'note' => null]];
     }
 
-    private function findOpenRegister(int $userId, int $companyId, ?int $warehouseId = null): ?CashRegister
+    private function findOpenRegister(int $userId, int $companyId, ?int $warehouseId = null, ?int $branchId = null): ?CashRegister
     {
-        $warehouseIds = Warehouse::query()
-            ->where('company_id', $companyId)
-            ->pluck('id');
+        $warehouseQuery = Warehouse::query()->where('company_id', $companyId);
+        if ($branchId !== null) {
+            $warehouseQuery->accessibleInBranch($companyId, $branchId);
+        }
+        $warehouseIds = $warehouseQuery->pluck('id');
 
         if ($warehouseIds->isEmpty()) {
             return null;
@@ -1966,7 +1987,9 @@ class PosApiController extends BaseApiController
     {
         if ($request->filled('cash_register_id')) {
             $id = (int) $request->input('cash_register_id');
-            $warehouseIds = Warehouse::where('company_id', $context->companyId)->pluck('id');
+            $warehouseIds = Warehouse::query()
+                ->accessibleInBranch($context->companyId, $context->branchId)
+                ->pluck('id');
             $valid = CashRegister::query()
                 ->whereKey($id)
                 ->where('status', true)
@@ -1980,8 +2003,8 @@ class PosApiController extends BaseApiController
             return (int) $valid;
         }
 
-        $open = $this->findOpenRegister($userId, $context->companyId, $warehouseId)
-            ?? $this->findOpenRegister($userId, $context->companyId, null);
+        $open = $this->findOpenRegister($userId, $context->companyId, $warehouseId, $context->branchId)
+            ?? $this->findOpenRegister($userId, $context->companyId, null, $context->branchId);
 
         return $open ? (int) $open->id : null;
     }
@@ -2127,16 +2150,21 @@ class PosApiController extends BaseApiController
         })->values()->all();
     }
 
-    private function resolveDefaultWarehouseId(CompanyContext $context): ?int
+    private function resolveDefaultWarehouseId(CompanyContext $context): int
     {
         $id = Warehouse::query()
-            ->where('company_id', $context->companyId)
+            ->accessibleInBranch($context->companyId, $context->branchId)
             ->where('is_active', true)
             ->orderByRaw('CASE WHEN branch_id = ? THEN 0 ELSE 1 END', [$context->branchId])
             ->orderBy('id')
             ->value('id');
 
-        return $id ? (int) $id : null;
+        return $id ? (int) $id : $this->ensureBranchDefaultWarehouse($context);
+    }
+
+    private function ensureBranchDefaultWarehouse(CompanyContext $context): int
+    {
+        return (int) Warehouse::createBranchDefault($context->companyId, $context->branchId)->id;
     }
 
     private function resolveDefaultCustomerId(int $companyId, ?int $preferredId = null): ?int

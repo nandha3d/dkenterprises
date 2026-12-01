@@ -7,6 +7,47 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/ui/amount_text.dart';
 
+class _SaleLineItem {
+  int? productId;
+  String itemName;
+  final TextEditingController qtyController;
+  final TextEditingController priceController;
+
+  _SaleLineItem({
+    this.productId,
+    required this.itemName,
+    double qty = 1,
+    double unitPrice = 0,
+  })  : qtyController = TextEditingController(
+          text: (qty - qty.roundToDouble()).abs() < 0.001
+              ? qty.round().toString()
+              : qty.toStringAsFixed(2),
+        ),
+        priceController = TextEditingController(
+          text: unitPrice > 0 ? unitPrice.toStringAsFixed(2) : '',
+        );
+
+  double get qty => (double.tryParse(qtyController.text.trim()) ?? 0.0).clamp(0.0, 999999.0);
+  double get unitPrice => (double.tryParse(priceController.text.trim()) ?? 0.0).clamp(0.0, 9999999.0);
+  double get lineTotal => double.parse((qty * unitPrice).toStringAsFixed(2));
+
+  void setQty(double nextQty) {
+    final safe = nextQty < 1 ? 1.0 : nextQty;
+    qtyController.text = (safe - safe.roundToDouble()).abs() < 0.001
+        ? safe.round().toString()
+        : safe.toStringAsFixed(2);
+  }
+
+  void setPrice(double nextPrice) {
+    priceController.text = nextPrice > 0 ? nextPrice.toStringAsFixed(2) : '';
+  }
+
+  void dispose() {
+    qtyController.dispose();
+    priceController.dispose();
+  }
+}
+
 class NewSaleBillScreen extends ConsumerStatefulWidget {
   const NewSaleBillScreen({super.key});
 
@@ -17,17 +58,21 @@ class NewSaleBillScreen extends ConsumerStatefulWidget {
 class _NewSaleBillScreenState extends ConsumerState<NewSaleBillScreen> {
   final _customerController = TextEditingController(text: 'Walk-in Retail Customer');
   String _paymentMode = 'Cash'; // Cash, UPI, Credit
-  int _qty = 1;
-  double _unitPrice = 35.0;
-  String _selectedProductName = 'Standard Commercial Item';
-  int? _selectedProductId;
   List<Map<String, dynamic>> _products = [];
+  final List<_SaleLineItem> _lines = [];
   bool _isLoadingProducts = true;
   bool _isSubmitting = false;
 
   @override
   void initState() {
     super.initState();
+    _lines.add(
+      _SaleLineItem(
+        itemName: 'Standard Commercial Item',
+        qty: 1,
+        unitPrice: 35.0,
+      ),
+    );
     _fetchProducts();
   }
 
@@ -42,50 +87,146 @@ class _NewSaleBillScreenState extends ConsumerState<NewSaleBillScreen> {
         return list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
       },
     );
-    if (mounted) {
-      setState(() {
-        _isLoadingProducts = false;
-        if (res.isSuccess && (res.dataOrNull?.isNotEmpty ?? false)) {
-          _products = res.dataOrNull ?? [];
+    if (!mounted) return;
+    setState(() {
+      _isLoadingProducts = false;
+      if (res.isSuccess && (res.dataOrNull?.isNotEmpty ?? false)) {
+        _products = res.dataOrNull ?? [];
+        if (_lines.length == 1 && _lines.first.productId == null) {
           final first = _products.first;
-          _selectedProductId = first['id'] as int?;
-          _selectedProductName = first['name']?.toString() ?? 'Standard Product';
-          _unitPrice = (first['price'] as num?)?.toDouble() ?? 35.0;
+          final catalogPrice = (first['price'] as num?)?.toDouble() ?? 0.0;
+          _lines.first.productId = first['id'] as int?;
+          _lines.first.itemName = first['name']?.toString() ?? 'Standard Product';
+          _lines.first.setPrice(catalogPrice);
         }
-      });
-    }
+      }
+    });
   }
 
   @override
   void dispose() {
     _customerController.dispose();
+    for (final line in _lines) {
+      line.dispose();
+    }
     super.dispose();
   }
 
-  double get _totalAmount => _qty * _unitPrice;
+  double get _totalQty => _lines.fold<double>(0.0, (sum, l) => sum + l.qty);
+  double get _totalAmount =>
+      double.parse(_lines.fold<double>(0.0, (sum, l) => sum + l.lineTotal).toStringAsFixed(2));
+
+  void _addProductLine([Map<String, dynamic>? presetProduct]) {
+    setState(() {
+      if (presetProduct != null) {
+        final id = presetProduct['id'] as int?;
+        final existingIdx = id != null ? _lines.indexWhere((l) => l.productId == id) : -1;
+        if (existingIdx >= 0) {
+          _lines[existingIdx].setQty(_lines[existingIdx].qty + 1);
+          return;
+        }
+        _lines.add(
+          _SaleLineItem(
+            productId: id,
+            itemName: presetProduct['name']?.toString() ?? 'Product',
+            qty: 1,
+            unitPrice: (presetProduct['price'] as num?)?.toDouble() ?? 0.0,
+          ),
+        );
+        return;
+      }
+
+      if (_products.isNotEmpty) {
+        final nextProd = _products.firstWhere(
+          (p) => !_lines.any((l) => l.productId == p['id']),
+          orElse: () => _products.first,
+        );
+        _lines.add(
+          _SaleLineItem(
+            productId: nextProd['id'] as int?,
+            itemName: nextProd['name']?.toString() ?? 'Product',
+            qty: 1,
+            unitPrice: (nextProd['price'] as num?)?.toDouble() ?? 0.0,
+          ),
+        );
+      } else {
+        _lines.add(
+          _SaleLineItem(
+            itemName: 'Item ${_lines.length + 1}',
+            qty: 1,
+            unitPrice: 0.0,
+          ),
+        );
+      }
+    });
+  }
+
+  void _removeLine(int index) {
+    if (_lines.length <= 1) return;
+    setState(() {
+      final removed = _lines.removeAt(index);
+      removed.dispose();
+    });
+  }
 
   Future<void> _submitSale() async {
+    final validLines = _lines.where((l) => l.qty > 0).toList();
+    if (validLines.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Add at least 1 product line with quantity greater than 0.'),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      return;
+    }
+
+    if (_totalAmount <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Enter a Unit Price (₹) greater than 0 before issuing bill.'),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      return;
+    }
+
     setState(() => _isSubmitting = true);
 
     final client = ref.read(apiClientProvider);
     final db = ref.read(localDatabaseProvider);
     final syncWorker = ref.read(syncWorkerProvider);
 
+    final totalQty = validLines.fold<double>(0.0, (s, l) => s + l.qty);
+    final grandTotal = _totalAmount;
+    final avgUnitPrice = totalQty > 0 ? double.parse((grandTotal / totalQty).toStringAsFixed(2)) : 0.0;
+
     final payload = {
       'customer_name': _customerController.text.trim(),
-      'item_name': _selectedProductName,
-      'product_id': _selectedProductId,
-      'qty': _qty,
-      'unit_price': _unitPrice,
-      'grand_total': _totalAmount,
-      'paid_amount': _paymentMode == 'Credit' ? 0 : _totalAmount,
+      'item_name': validLines.length == 1
+          ? validLines.first.itemName
+          : '${validLines.first.itemName} +${validLines.length - 1} more',
+      'product_id': validLines.first.productId,
+      'qty': totalQty,
+      'unit_price': avgUnitPrice,
+      'grand_total': grandTotal,
+      'paid_amount': _paymentMode == 'Credit' ? 0 : grandTotal,
       'payment_mode': _paymentMode,
+      'items': validLines
+          .map((l) => {
+                if (l.productId != null) 'product_id': l.productId,
+                'item_name': l.itemName,
+                'qty': l.qty,
+                'unit_price': l.unitPrice,
+                'net_unit_price': l.unitPrice,
+                'total': l.lineTotal,
+              })
+          .toList(),
       'client_timestamp': DateTime.now().toIso8601String(),
     };
 
     final idempotencyKey = const Uuid().v4();
 
-    // Attempt online post
     final result = await client.post(
       ApiEndpoints.sales,
       data: payload,
@@ -94,6 +235,7 @@ class _NewSaleBillScreenState extends ConsumerState<NewSaleBillScreen> {
     );
 
     if (!mounted) return;
+    setState(() => _isSubmitting = false);
 
     if (result.isSuccess) {
       ref.read(dashboardRefreshSignalProvider.notifier).state++;
@@ -104,8 +246,14 @@ class _NewSaleBillScreenState extends ConsumerState<NewSaleBillScreen> {
         ),
       );
       Navigator.of(context).pop();
+    } else if (result.failureOrNull?.statusCode == 422 || result.failureOrNull?.statusCode == 403) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(result.failureOrNull?.message ?? 'Validation blocked this bill.'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
     } else {
-      // Offline fallback: queue in SQLite outbox
       await db.queueMutation(
         id: const Uuid().v4(),
         endpoint: ApiEndpoints.sales,
@@ -129,7 +277,9 @@ class _NewSaleBillScreenState extends ConsumerState<NewSaleBillScreen> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final textCol = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
+    final mutedCol = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
     final borderCol = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final accentCol = isDark ? AppColors.primaryDark : AppColors.primary;
 
     return Scaffold(
       appBar: AppBar(
@@ -163,7 +313,7 @@ class _NewSaleBillScreenState extends ConsumerState<NewSaleBillScreen> {
           ),
           const SizedBox(height: 16),
 
-          // Line Item Entry Card
+          // Multi-Product Line Items Card with Live Price Override
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -173,99 +323,237 @@ class _NewSaleBillScreenState extends ConsumerState<NewSaleBillScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        'Item Details',
-                        style: AppTypography.section.copyWith(fontSize: 16, color: textCol),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Bill Items (${_lines.length})',
+                              style: AppTypography.section.copyWith(fontSize: 16, color: textCol),
+                            ),
+                            Text(
+                              'Add multiple products & edit Unit Price anytime',
+                              style: AppTypography.caption.copyWith(color: mutedCol),
+                            ),
+                          ],
+                        ),
                       ),
+                      const SizedBox(width: 8),
                       if (_isLoadingProducts)
                         const SizedBox(
-                          width: 16,
-                          height: 16,
+                          width: 18,
+                          height: 18,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      else if (_products.length > 1)
-                        DropdownButton<int>(
-                          value: _selectedProductId,
-                          underline: const SizedBox.shrink(),
-                          items: _products.map((p) {
-                            return DropdownMenuItem<int>(
-                              value: p['id'] as int?,
-                              child: Text(
-                                p['name']?.toString() ?? '',
-                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                              ),
-                            );
-                          }).toList(),
-                          onChanged: (id) {
-                            if (id != null) {
-                              final p = _products.firstWhere((item) => item['id'] == id);
-                              setState(() {
-                                _selectedProductId = id;
-                                _selectedProductName = p['name']?.toString() ?? '';
-                                _unitPrice = (p['price'] as num?)?.toDouble() ?? _unitPrice;
-                              });
-                            }
-                          },
-                        )
                       else
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: AppColors.primary.withOpacity(0.12),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            _selectedProductName,
-                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.primary),
-                          ),
+                        FilledButton.tonalIcon(
+                          onPressed: () => _addProductLine(),
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: const Text('Add Product'),
                         ),
                     ],
                   ),
-                  const Divider(height: 24),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text('Quantity (Cans)', style: AppTypography.body.copyWith(color: textCol)),
-                      Row(
-                        children: [
-                          IconButton.filledTonal(
-                            onPressed: _qty > 1 ? () => setState(() => _qty--) : null,
-                            icon: const Icon(Icons.remove_rounded, size: 18),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 14),
-                            child: Text(
-                              '$_qty',
-                              style: AppTypography.title.copyWith(fontSize: 20),
+                  if (_products.length > 1) ...[
+                    const SizedBox(height: 10),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: _products.take(8).map((p) {
+                          final price = (p['price'] as num?)?.toDouble() ?? 0.0;
+                          final added = _lines.any((l) => l.productId == p['id']);
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ActionChip(
+                              avatar: Icon(
+                                added ? Icons.add_circle_rounded : Icons.add_rounded,
+                                size: 15,
+                                color: accentCol,
+                              ),
+                              label: Text(
+                                price > 0
+                                    ? '${p['name']} (₹${price.toStringAsFixed(0)})'
+                                    : '${p['name']}',
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                              ),
+                              onPressed: () => _addProductLine(p),
                             ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                  ],
+                  const Divider(height: 22),
+
+                  ...List.generate(_lines.length, (idx) {
+                    final line = _lines[idx];
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: borderCol),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _products.isNotEmpty
+                                    ? DropdownButtonFormField<int>(
+                                        value: _products.any((p) => p['id'] == line.productId)
+                                            ? line.productId
+                                            : null,
+                                        isExpanded: true,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Product',
+                                          isDense: true,
+                                        ),
+                                        items: _products.map((p) {
+                                          final pPrice = (p['price'] as num?)?.toDouble() ?? 0.0;
+                                          return DropdownMenuItem<int>(
+                                            value: p['id'] as int?,
+                                            child: Text(
+                                              pPrice > 0
+                                                  ? '${p['name']} · ₹${pPrice.toStringAsFixed(0)}'
+                                                  : '${p['name']}',
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                                            ),
+                                          );
+                                        }).toList(),
+                                        onChanged: (id) {
+                                          if (id == null) return;
+                                          final p = _products.firstWhere((item) => item['id'] == id);
+                                          final pPrice = (p['price'] as num?)?.toDouble() ?? 0.0;
+                                          setState(() {
+                                            line.productId = id;
+                                            line.itemName = p['name']?.toString() ?? 'Product';
+                                            if (pPrice > 0) {
+                                              line.setPrice(pPrice);
+                                            }
+                                          });
+                                        },
+                                      )
+                                    : TextFormField(
+                                        initialValue: line.itemName,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Item Name',
+                                          isDense: true,
+                                        ),
+                                        onChanged: (v) => line.itemName = v.trim().isEmpty ? 'Item' : v.trim(),
+                                      ),
+                              ),
+                              if (_lines.length > 1) ...[
+                                const SizedBox(width: 6),
+                                IconButton(
+                                  onPressed: () => _removeLine(idx),
+                                  tooltip: 'Remove item',
+                                  icon: const Icon(Icons.delete_outline_rounded, color: AppColors.danger, size: 20),
+                                ),
+                              ],
+                            ],
                           ),
-                          IconButton.filledTonal(
-                            onPressed: () => setState(() => _qty++),
-                            icon: const Icon(Icons.add_rounded, size: 18),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              // Quantity Stepper + Editable Box
+                              Expanded(
+                                flex: 5,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('Quantity', style: AppTypography.caption.copyWith(color: mutedCol)),
+                                    const SizedBox(height: 4),
+                                    Row(
+                                      children: [
+                                        IconButton.filledTonal(
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: line.qty > 1
+                                              ? () => setState(() => line.setQty(line.qty - 1))
+                                              : null,
+                                          icon: const Icon(Icons.remove_rounded, size: 17),
+                                        ),
+                                        Expanded(
+                                          child: TextFormField(
+                                            controller: line.qtyController,
+                                            textAlign: TextAlign.center,
+                                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                            decoration: const InputDecoration(
+                                              isDense: true,
+                                              contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                                            ),
+                                            onChanged: (_) => setState(() {}),
+                                          ),
+                                        ),
+                                        IconButton.filledTonal(
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: () => setState(() => line.setQty(line.qty + 1)),
+                                          icon: const Icon(Icons.add_rounded, size: 17),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              // Editable Unit Price Override
+                              Expanded(
+                                flex: 4,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('Unit Price (Override)', style: AppTypography.caption.copyWith(color: mutedCol)),
+                                    const SizedBox(height: 4),
+                                    TextFormField(
+                                      controller: line.priceController,
+                                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                      decoration: const InputDecoration(
+                                        prefixText: '₹ ',
+                                        hintText: '0.00',
+                                        isDense: true,
+                                        contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                                      ),
+                                      onChanged: (_) => setState(() {}),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                '${line.qty % 1 == 0 ? line.qty.round() : line.qty} × ₹${line.unitPrice.toStringAsFixed(2)}',
+                                style: AppTypography.caption.copyWith(color: mutedCol),
+                              ),
+                              AmountText(
+                                amount: line.lineTotal,
+                                style: AppTypography.label.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  color: accentCol,
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text('Unit Price', style: AppTypography.body.copyWith(color: textCol)),
-                      AmountText(amount: _unitPrice),
-                    ],
-                  ),
-                  const Divider(height: 24),
+                    );
+                  }),
+
+                  const Divider(height: 18),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        'Subtotal',
+                        'Subtotal (${_totalQty % 1 == 0 ? _totalQty.round() : _totalQty} units)',
                         style: AppTypography.section.copyWith(fontSize: 16, color: textCol),
                       ),
                       AmountText(
                         amount: _totalAmount,
-                        style: AppTypography.title.copyWith(color: isDark ? AppColors.primaryDark : AppColors.primary),
+                        style: AppTypography.title.copyWith(color: accentCol),
                       ),
                     ],
                   ),
@@ -317,12 +605,10 @@ class _NewSaleBillScreenState extends ConsumerState<NewSaleBillScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Total Payable', style: AppTypography.caption),
+                    Text('Total Payable (${_lines.length} items)', style: AppTypography.caption),
                     AmountText(
                       amount: _totalAmount,
-                      style: AppTypography.title.copyWith(
-                        color: isDark ? AppColors.primaryDark : AppColors.primary,
-                      ),
+                      style: AppTypography.title.copyWith(color: accentCol),
                     ),
                   ],
                 ),
@@ -388,4 +674,3 @@ class _NewSaleBillScreenState extends ConsumerState<NewSaleBillScreen> {
     );
   }
 }
-

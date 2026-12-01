@@ -467,8 +467,10 @@ class CafeApiController extends BaseApiController
     private function resolveCompanyWarehouseId(int $companyId, int $branchId, ?int $requestedId = null): int
     {
         if ($requestedId) {
-            $owned = DB::table('warehouses')->where('company_id', $companyId)->where('branch_id', $branchId)->where('id', $requestedId)->value('id')
-                ?? DB::table('warehouses')->where('company_id', $companyId)->where('id', $requestedId)->value('id');
+            $owned = \App\Models\Warehouse::query()
+                ->accessibleInBranch($companyId, $branchId)
+                ->where('warehouses.id', $requestedId)
+                ->value('id');
             if ($owned) {
                 return (int) $owned;
             }
@@ -480,21 +482,16 @@ class CafeApiController extends BaseApiController
                 throw \Illuminate\Validation\ValidationException::withMessages(['warehouse_id' => 'Select a company-owned warehouse.']);
             }
         }
-        $existing = DB::table('warehouses')->where('company_id', $companyId)->where('branch_id', $branchId)->where('is_active', 1)->orderBy('id')->value('id')
-            ?? DB::table('warehouses')->where('company_id', $companyId)->where('branch_id', $branchId)->orderBy('id')->value('id')
-            ?? DB::table('warehouses')->where('company_id', $companyId)->where('is_active', 1)->orderBy('id')->value('id');
+        $existing = \App\Models\Warehouse::query()
+            ->accessibleInBranch($companyId, $branchId)
+            ->orderByRaw('CASE WHEN branch_id = ? THEN 0 ELSE 1 END', [$branchId])
+            ->where('is_active', 1)
+            ->orderBy('id')
+            ->value('id');
         if ($existing) {
             return (int) $existing;
         }
-        return (int) DB::table('warehouses')->insertGetId([
-            'name' => "Branch {$branchId} Warehouse",
-            'phone' => '0000000000',
-            'address' => 'Main Branch',
-            'is_active' => 1,
-            'company_id' => $companyId,
-            'branch_id' => $branchId,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+
+        return (int) \App\Models\Warehouse::createBranchDefault($companyId, $branchId)->id;
     }
 }

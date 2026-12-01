@@ -21,7 +21,7 @@ class Purchase extends Model
     public function scopeVisibleIn(Builder $query, CompanyContext $context): Builder
     {
         return $query->forCompany($context)
-            ->whereHas('warehouse', fn ($q) => $q->forCompany($context)->where('branch_id', $context->branchId))
+            ->whereHas('warehouse', fn ($q) => $q->accessibleInBranch($context->companyId, $context->branchId))
             ->where(fn ($q) => $q->whereNull('supplier_id')->orWhere('supplier_id', 0)
                 ->orWhereHas('supplier', fn ($q) => $q->forCompany($context)));
     }

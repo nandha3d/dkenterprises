@@ -39,6 +39,7 @@ class WaterCanDelivery extends Model
         'payment_verified_at',
         'payment_verified_by',
         'item_category',
+        'items_json',
         'bakery_items_json',
         'bakery_pieces_delivered',
         'balance_cans_held',

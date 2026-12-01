@@ -36,7 +36,7 @@ class Product_Warehouse extends Model
     /** Stock visibility requires every ownership-bearing parent and the selected branch. */
     public function scopeVisibleIn(Builder $query, CompanyContext $context): Builder
     {
-        $warehouse = fn ($q) => $q->forCompany($context)->where('branch_id', $context->branchId);
+        $warehouse = fn ($q) => $q->accessibleInBranch($context->companyId, $context->branchId);
         $product = fn ($q) => $q->forCompany($context);
 
         return $query->forCompany($context)->whereHas('product', $product)->whereHas('warehouse', $warehouse);

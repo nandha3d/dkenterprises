@@ -19,6 +19,6 @@ class SalesOrder extends Model
     {
         return $query->forCompany($context)->where('branch_id', $context->branchId)
             ->whereHas('customer', fn ($q) => $q->forCompany($context))
-            ->whereHas('warehouse', fn ($q) => $q->forCompany($context)->where('branch_id', $context->branchId));
+            ->whereHas('warehouse', fn ($q) => $q->accessibleInBranch($context->companyId, $context->branchId));
     }
 }

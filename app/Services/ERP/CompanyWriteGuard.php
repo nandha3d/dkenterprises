@@ -56,10 +56,12 @@ class CompanyWriteGuard
         if (!$warehouse) {
             throw ValidationException::withMessages(['warehouse_id' => 'Select a company-owned record.']);
         }
-        if ($selectedBranch && (int) $warehouse->branch_id !== $context->branchId) {
+        $accessibleInSelectedBranch = $warehouse->isAccessibleInBranch($context->branchId);
+        if ($selectedBranch && !$accessibleInSelectedBranch) {
             throw ValidationException::withMessages(['warehouse_id' => 'Warehouse is outside the selected branch.']);
         }
-        app(CompanyContextResolver::class)->resolve($actor, $context->companyId, $warehouse->branch_id, $context->financialYearId);
+        $branchToAuthorize = ($selectedBranch || $accessibleInSelectedBranch) ? $context->branchId : (int) $warehouse->branch_id;
+        app(CompanyContextResolver::class)->resolve($actor, $context->companyId, $branchToAuthorize, $context->financialYearId);
         return $warehouse;
     }
 

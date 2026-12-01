@@ -128,11 +128,91 @@
             </script>
         </section>
 
-        <section class="zw-panel"><h2>Warehouses</h2>
-            <ul class="zw-list">@forelse($warehouses as $warehouse)<li>{{ $warehouse->name }}</li>@empty<li>Add a warehouse before receiving stock.</li>@endforelse</ul>
+        <section class="zw-panel" id="warehouses-panel"><h2>Warehouses</h2>
+            <ul class="zw-list">
+                @forelse($warehouses as $warehouse)
+                    @php
+                        $homeBranch = $branches->firstWhere('id', $warehouse->branch_id);
+                        $sharedIds = $warehouse->shared_branch_ids ?? [];
+                    @endphp
+                    <li style="flex-direction:column;align-items:stretch;gap:6px;">
+                        <div class="d-flex flex-wrap align-items-center justify-content-between" style="gap:6px;">
+                            <div>
+                                <strong>{{ $warehouse->name }}</strong>
+                                @if($homeBranch)
+                                    <span class="zw-pill">{{ $homeBranch->name }}</span>
+                                @endif
+                                @if($warehouse->is_shared)
+                                    <span class="zw-pill" style="background:#e0f2fe;color:#0369a1;">
+                                        {{ empty($sharedIds) ? 'Common · All Branches' : 'Shared · ' . count($sharedIds) . ' Branches' }}
+                                    </span>
+                                @endif
+                            </div>
+                        </div>
+                        <details>
+                            <summary class="zw-link" style="cursor:pointer;font-size:12.5px;">Edit warehouse / branch sharing</summary>
+                            <form method="post" action="{{ route('workspace.setup.warehouse.update', $warehouse->id) }}?company_id={{ $company['id'] }}" class="mt-2">
+                                @csrf
+                                <div class="zw-fields">
+                                    <label>Primary Branch
+                                        <select name="branch_id" required>
+                                            @foreach($branches as $branch)
+                                                <option value="{{ $branch->id }}" @selected((int) $warehouse->branch_id === (int) $branch->id)>{{ $branch->name }}</option>
+                                            @endforeach
+                                        </select>
+                                    </label>
+                                    <label>Name<input name="name" value="{{ $warehouse->name }}" required maxlength="255"></label>
+                                    <label>Phone<input name="phone" value="{{ $warehouse->phone }}" maxlength="50"></label>
+                                    <label>Email<input name="email" type="email" value="{{ $warehouse->email }}" maxlength="255"></label>
+                                    <label class="zw-wide">Address<textarea name="address" required maxlength="1000">{{ $warehouse->address }}</textarea></label>
+                                    <label class="zw-wide">
+                                        <input type="hidden" name="is_shared" value="0">
+                                        <input type="checkbox" name="is_shared" value="1" @checked($warehouse->is_shared)>
+                                        Common warehouse across multiple branches (leave branch boxes unchecked below for ALL branches)
+                                    </label>
+                                    @if($branches->count() > 1)
+                                        <div class="zw-wide d-flex flex-wrap gap-3" style="font-size:12.5px;">
+                                            @foreach($branches as $b)
+                                                <label style="display:inline-flex;align-items:center;gap:4px;font-weight:500;">
+                                                    <input type="checkbox" name="branch_ids[]" value="{{ $b->id }}" @checked(in_array((int) $b->id, $sharedIds, true))>
+                                                    {{ $b->name }}
+                                                </label>
+                                            @endforeach
+                                        </div>
+                                    @endif
+                                </div>
+                                <button class="zw-btn">Save warehouse changes</button>
+                            </form>
+                        </details>
+                    </li>
+                @empty
+                    <li>Add a warehouse before receiving stock.</li>
+                @endforelse
+            </ul>
             <details><summary>Add warehouse</summary>
                 <form method="post" action="/workspace/setup/warehouse?company_id={{ $company['id'] }}">@csrf
-                    <div class="zw-fields"><label>Branch<select name="branch_id" required>@foreach($branches as $branch)<option value="{{ $branch->id }}">{{ $branch->name }}</option>@endforeach</select></label><label>Name<input name="name" required maxlength="255"></label><label>Phone<input name="phone" maxlength="50"></label><label>Email<input name="email" type="email" maxlength="255"></label><label class="zw-wide">Address<textarea name="address" required maxlength="1000"></textarea></label></div>
+                    <div class="zw-fields">
+                        <label>Primary Branch<select name="branch_id" required>@foreach($branches as $branch)<option value="{{ $branch->id }}">{{ $branch->name }}</option>@endforeach</select></label>
+                        <label>Name<input name="name" required maxlength="255"></label>
+                        <label>Phone<input name="phone" maxlength="50"></label>
+                        <label>Email<input name="email" type="email" maxlength="255"></label>
+                        <label class="zw-wide">Address<textarea name="address" required maxlength="1000"></textarea></label>
+                        <label class="zw-wide">
+                            <input type="hidden" name="is_shared" value="0">
+                            <input type="checkbox" name="is_shared" value="1">
+                            Common warehouse across multiple branches (leave checkboxes empty for ALL branches)
+                        </label>
+                        @if($branches->count() > 1)
+                            <div class="zw-wide d-flex flex-wrap gap-3" style="font-size:12.5px;">
+                                @foreach($branches as $b)
+                                    <label style="display:inline-flex;align-items:center;gap:4px;font-weight:500;">
+                                        <input type="checkbox" name="branch_ids[]" value="{{ $b->id }}">
+                                        {{ $b->name }}
+                                    </label>
+                                @endforeach
+                            </div>
+                        @endif
+                    </div>
                     <button class="zw-btn">Add warehouse</button>
                 </form>
             </details>

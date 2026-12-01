@@ -18,6 +18,7 @@
                 <tr>
                     <th class="not-exported"></th>
                     <th>{{__('db.Warehouse')}}</th>
+                    <th>Branch & Sharing</th>
                     <th>{{__('db.Phone Number')}}</th>
                     <th>{{__('db.Email')}}</th>
                     <th>{{__('db.Address')}}</th>
@@ -29,6 +30,8 @@
             <tbody>
                 @foreach($lims_warehouse_all as $key=>$warehouse)
                 <?php
+                    $homeBranch = isset($branches) ? $branches->firstWhere('id', $warehouse->branch_id) : null;
+                    $sharedBranchIds = method_exists($warehouse, 'sharedBranchIds') ? $warehouse->sharedBranchIds() : [];
                     $number_of_product = App\Models\Product_Warehouse::
                     join('products', 'product_warehouse.product_id', '=', 'products.id')
                     ->where([ ['product_warehouse.warehouse_id', $warehouse->id],
@@ -44,6 +47,12 @@
                 <tr data-id="{{$warehouse->id}}">
                     <td>{{$key}}</td>
                     <td>{{ $warehouse->name }}</td>
+                    <td>
+                        <span class="badge badge-light">{{ $homeBranch->name ?? 'Branch #' . ($warehouse->branch_id ?? '-') }}</span>
+                        @if(!empty($warehouse->is_shared))
+                            <span class="badge badge-info">{{ empty($sharedBranchIds) ? 'Common (All Branches)' : 'Shared (' . count($sharedBranchIds) . ' Branches)' }}</span>
+                        @endif
+                    </td>
                     <td>{{ $warehouse->phone}}</td>
                     <td>{{ $warehouse->email}}</td>
                     <td>{{ $warehouse->address}}</td>
@@ -103,6 +112,32 @@
             <label>{{__('db.Address')}} *</label>
             <textarea required class="form-control" rows="3" name="address"></textarea>
           </div>
+          @if(isset($branches) && $branches->isNotEmpty())
+          <div class="form-group">
+            <label>Primary Branch *</label>
+            <select name="branch_id" class="form-control" required>
+              @foreach($branches as $b)
+                <option value="{{ $b->id }}" @selected(isset($context) && (int) $context->branchId === (int) $b->id)>{{ $b->name }}</option>
+              @endforeach
+            </select>
+          </div>
+          <div class="form-group">
+            <div class="form-check">
+              <input type="hidden" name="is_shared" value="0">
+              <input type="checkbox" class="form-check-input" id="create_is_shared" name="is_shared" value="1">
+              <label class="form-check-label" for="create_is_shared">Common / Shared across multiple branches (leave branch boxes blank for ALL branches)</label>
+            </div>
+            @if($branches->count() > 1)
+            <div class="mt-2 d-flex flex-wrap" style="gap:10px;">
+              @foreach($branches as $b)
+                <label class="mb-0" style="font-weight:500;">
+                  <input type="checkbox" name="branch_ids[]" value="{{ $b->id }}"> {{ $b->name }}
+                </label>
+              @endforeach
+            </div>
+            @endif
+          </div>
+          @endif
           <div class="form-group">
             <input type="submit" value="{{__('db.submit')}}" class="btn btn-primary">
           </div>
@@ -139,6 +174,32 @@
             <label>{{__('db.Address')}} *</label>
             <textarea class="form-control" rows="3" name="address" required></textarea>
           </div>
+          @if(isset($branches) && $branches->isNotEmpty())
+          <div class="form-group">
+            <label>Primary Branch *</label>
+            <select name="branch_id" class="form-control" required>
+              @foreach($branches as $b)
+                <option value="{{ $b->id }}">{{ $b->name }}</option>
+              @endforeach
+            </select>
+          </div>
+          <div class="form-group">
+            <div class="form-check">
+              <input type="hidden" name="is_shared" value="0">
+              <input type="checkbox" class="form-check-input" id="edit_is_shared" name="is_shared" value="1">
+              <label class="form-check-label" for="edit_is_shared">Common / Shared across multiple branches (leave branch boxes blank for ALL branches)</label>
+            </div>
+            @if($branches->count() > 1)
+            <div class="mt-2 d-flex flex-wrap edit-branch-checks" style="gap:10px;">
+              @foreach($branches as $b)
+                <label class="mb-0" style="font-weight:500;">
+                  <input type="checkbox" name="branch_ids[]" value="{{ $b->id }}"> {{ $b->name }}
+                </label>
+              @endforeach
+            </div>
+            @endif
+          </div>
+          @endif
           <div class="form-group">
             <input type="submit" value="{{__('db.submit')}}" class="btn btn-primary">
           </div>
@@ -232,7 +293,12 @@
                 $("#editModal input[name='email']").val(data['email']);
                 $("#editModal textarea[name='address']").val(data['address']);
                 $("#editModal input[name='warehouse_id']").val(data['id']);
-
+                $("#editModal select[name='branch_id']").val(data['branch_id']);
+                $("#editModal input#edit_is_shared").prop('checked', !!data['is_shared']);
+                var sharedIds = Array.isArray(data['shared_branch_ids']) ? data['shared_branch_ids'].map(Number) : [];
+                $("#editModal .edit-branch-checks input[type='checkbox']").each(function() {
+                    $(this).prop('checked', sharedIds.indexOf(Number($(this).val())) !== -1);
+                });
             });
         });
   });
@@ -251,7 +317,7 @@
         'columnDefs': [
             {
                 "orderable": false,
-                'targets': [0, 5, 6, 7]
+                'targets': [0, 6, 7, 8]
             },
             {
                 'render': function(data, type, row, meta){

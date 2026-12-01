@@ -68,10 +68,20 @@ class CompanySetupService
     public function location(int $actor, ?int $id, array $input): Warehouse
     {
         $company = $this->company($actor, $id);
-        $data = Validator::make($input, ['branch_id' => 'required|integer|min:1',
-            'name' => 'required|string|max:255', 'address' => 'required|string|max:1000',
-            'phone' => 'nullable|string|max:50', 'email' => 'nullable|email|max:255'])->validate();
-        return DB::transaction(function () use ($company, $actor, $data) {
+        $data = Validator::make($input, [
+            'branch_id' => 'required|integer|min:1',
+            'name' => 'required|string|max:255',
+            'address' => 'required|string|max:1000',
+            'phone' => 'nullable|string|max:50',
+            'email' => 'nullable|email|max:255',
+            'is_shared' => 'nullable|boolean',
+            'branch_ids' => 'nullable|array',
+            'branch_ids.*' => 'integer|min:1',
+        ])->validate();
+        $isShared = filter_var($data['is_shared'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $sharedBranchIds = array_values(array_unique(array_map('intval', $data['branch_ids'] ?? [])));
+
+        return DB::transaction(function () use ($company, $actor, $data, $isShared, $sharedBranchIds) {
             Company::whereKey($company->id)->lockForUpdate()->firstOrFail();
             $branch = $company->branches()->where('is_active', true)->whereKey($data['branch_id'])
                 ->whereIn('id', DB::table('company_user_branches')->where('company_id', $company->id)->where('user_id', $actor)->select('branch_id'))->firstOrFail();
@@ -82,12 +92,121 @@ class CompanySetupService
                         throw ValidationException::withMessages(['name' => 'This warehouse name already has different details.']);
                     }
                 }
+                if (Schema::hasColumn('warehouses', 'is_shared')) {
+                    $existing->is_shared = $isShared;
+                    $existing->save();
+                }
+                $this->syncWarehouseBranches($existing, $company->id, $isShared ? $sharedBranchIds : []);
                 return $existing;
             }
-            $warehouse = Warehouse::forceCreate($data + ['company_id' => $company->id, 'is_active' => true]);
-            $this->audit($company->id, $actor, 'warehouse_setup', [], ['warehouse_id' => $warehouse->id, 'branch_id' => $branch->id, 'name' => $warehouse->name]);
+            $attributes = [
+                'branch_id' => $data['branch_id'],
+                'name' => $data['name'],
+                'address' => $data['address'],
+                'phone' => $data['phone'] ?? null,
+                'email' => $data['email'] ?? null,
+                'company_id' => $company->id,
+                'is_active' => true,
+            ];
+            if (Schema::hasColumn('warehouses', 'is_shared')) {
+                $attributes['is_shared'] = $isShared;
+            }
+            $warehouse = Warehouse::forceCreate($attributes);
+            $this->syncWarehouseBranches($warehouse, $company->id, $isShared ? $sharedBranchIds : []);
+            $this->audit($company->id, $actor, 'warehouse_setup', [], [
+                'warehouse_id' => $warehouse->id,
+                'branch_id' => $branch->id,
+                'name' => $warehouse->name,
+                'is_shared' => $isShared,
+                'branch_ids' => $sharedBranchIds,
+            ]);
             return $warehouse;
         });
+    }
+
+    public function updateWarehouse(int $actor, ?int $id, int $warehouseId, array $input): Warehouse
+    {
+        $company = $this->company($actor, $id);
+        $data = Validator::make($input, [
+            'branch_id' => 'sometimes|required|integer|min:1',
+            'name' => 'sometimes|required|string|max:255',
+            'address' => 'sometimes|required|string|max:1000',
+            'phone' => 'sometimes|nullable|string|max:50',
+            'email' => 'sometimes|nullable|email|max:255',
+            'is_shared' => 'sometimes|boolean',
+            'branch_ids' => 'nullable|array',
+            'branch_ids.*' => 'integer|min:1',
+        ])->validate();
+
+        return DB::transaction(function () use ($company, $actor, $warehouseId, $data) {
+            Company::whereKey($company->id)->lockForUpdate()->firstOrFail();
+            $warehouse = Warehouse::withoutGlobalScope('request_company')
+                ->where('company_id', $company->id)
+                ->whereKey($warehouseId)
+                ->firstOrFail();
+
+            if (!empty($data['branch_id'])) {
+                $company->branches()->where('is_active', true)->whereKey($data['branch_id'])->firstOrFail();
+            }
+
+            $before = $warehouse->only(['branch_id', 'name', 'phone', 'email', 'address', 'is_shared']);
+            $fillable = array_intersect_key($data, array_flip(['branch_id', 'name', 'phone', 'email', 'address']));
+            $warehouse->fill($fillable);
+
+            $isShared = array_key_exists('is_shared', $data)
+                ? filter_var($data['is_shared'], FILTER_VALIDATE_BOOLEAN)
+                : (bool) ($warehouse->is_shared ?? false);
+
+            if (Schema::hasColumn('warehouses', 'is_shared')) {
+                $warehouse->is_shared = $isShared;
+            }
+            $warehouse->save();
+
+            $sharedBranchIds = $isShared
+                ? array_values(array_unique(array_map('intval', $data['branch_ids'] ?? [])))
+                : [];
+            $this->syncWarehouseBranches($warehouse, $company->id, $sharedBranchIds);
+            $this->audit($company->id, $actor, 'warehouse_update', $before, [
+                'warehouse_id' => $warehouse->id,
+                'branch_id' => $warehouse->branch_id,
+                'name' => $warehouse->name,
+                'is_shared' => $isShared,
+                'branch_ids' => $sharedBranchIds,
+            ]);
+
+            return $warehouse;
+        });
+    }
+
+    public function syncWarehouseBranches(Warehouse $warehouse, int $companyId, array $branchIds): void
+    {
+        if (!Schema::hasTable('branch_warehouse')) {
+            return;
+        }
+        DB::table('branch_warehouse')->where('warehouse_id', $warehouse->id)->delete();
+        if (empty($branchIds)) {
+            return;
+        }
+        $validIds = DB::table('company_branches')
+            ->where('company_id', $companyId)
+            ->whereIn('id', $branchIds)
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        $rows = [];
+        foreach (array_unique($validIds) as $branchId) {
+            $rows[] = [
+                'company_id' => $companyId,
+                'branch_id' => $branchId,
+                'warehouse_id' => $warehouse->id,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ];
+        }
+        if (!empty($rows)) {
+            DB::table('branch_warehouse')->insert($rows);
+        }
     }
 
     public function branch(int $actor, ?int $id, array $input): \App\Models\CompanyBranch
@@ -166,15 +285,17 @@ class CompanySetupService
                 }
             }
 
-            if (!empty($data['create_warehouse']) && !Warehouse::where('company_id', $company->id)->where('branch_id', $branch->id)->exists()) {
-                $warehouse = Warehouse::forceCreate([
-                    'company_id' => $company->id,
-                    'branch_id' => $branch->id,
-                    'name' => trim((string) ($data['warehouse_name'] ?? '')) ?: ($branch->name . ' Warehouse'),
-                    'address' => trim((string) ($data['warehouse_address'] ?? '')) ?: ($data['address'] ?: ($company->address ?: $branch->name)),
-                    'phone' => trim((string) ($data['warehouse_phone'] ?? '')) ?: ($data['phone'] ?? $company->phone),
-                    'email' => trim((string) ($data['warehouse_email'] ?? '')) ?: ($data['email'] ?? $company->email),
-                    'is_active' => true,
+            $shouldCreateWarehouse = array_key_exists('create_warehouse', $data)
+                ? filter_var($data['create_warehouse'], FILTER_VALIDATE_BOOLEAN)
+                : true;
+
+            if ($shouldCreateWarehouse && !Warehouse::where('company_id', $company->id)->where('branch_id', $branch->id)->exists()) {
+                $warehouse = Warehouse::createBranchDefault($company->id, $branch->id, [
+                    'name' => trim((string) ($data['warehouse_name'] ?? '')),
+                    'address' => trim((string) ($data['warehouse_address'] ?? '')) ?: ($data['address'] ?? ''),
+                    'phone' => trim((string) ($data['warehouse_phone'] ?? '')) ?: ($data['phone'] ?? ''),
+                    'email' => trim((string) ($data['warehouse_email'] ?? '')) ?: ($data['email'] ?? ''),
+                    'is_shared' => $data['warehouse_is_shared'] ?? false,
                 ]);
                 $this->audit($company->id, $actor, 'warehouse_setup', [], ['warehouse_id' => $warehouse->id, 'branch_id' => $branch->id, 'name' => $warehouse->name]);
             }

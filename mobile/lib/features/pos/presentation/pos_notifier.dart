@@ -176,18 +176,24 @@ class PosNotifier extends StateNotifier<PosTerminalState> {
 
   PosNotifier(this._repo, this._ref) : super(const PosTerminalState());
 
-  Future<void> loadBootstrap({int? warehouseId}) async {
+  Future<void> loadBootstrap({int? warehouseId, bool resetSelection = false}) async {
     state = state.copyWith(isLoading: true, clearError: true);
-    final res = await _repo.fetchBootstrap(warehouseId: warehouseId ?? state.selectedWarehouseId);
+    final requestedWhId = resetSelection ? warehouseId : (warehouseId ?? state.selectedWarehouseId);
+    final res = await _repo.fetchBootstrap(warehouseId: requestedWhId);
     switch (res) {
       case ApiSuccess<PosBootstrapData>(data: final data, isFromCache: final cached):
+        final validWarehouses = data.warehouses;
+        final currentWhId = resetSelection ? data.activeWarehouseId : (state.selectedWarehouseId ?? data.activeWarehouseId);
+        final resolvedWhId = validWarehouses.any((w) => w.id == currentWhId)
+            ? currentWhId
+            : (data.activeWarehouseId ?? (validWarehouses.isNotEmpty ? validWarehouses.first.id : null));
         state = state.copyWith(
           isLoading: false,
           isFromCache: cached,
           bootstrap: data,
           activeShift: data.shift,
           clearShift: data.shift == null,
-          selectedWarehouseId: state.selectedWarehouseId ?? data.activeWarehouseId,
+          selectedWarehouseId: resolvedWhId,
           selectedCustomerId: state.selectedCustomerId ?? data.defaultCustomerId,
         );
       case ApiFailure<PosBootstrapData>(failure: final f):
@@ -196,6 +202,11 @@ class PosNotifier extends StateNotifier<PosTerminalState> {
           errorMessage: f.message,
         );
     }
+  }
+
+  Future<void> selectWarehouse(int warehouseId) async {
+    state = state.copyWith(selectedWarehouseId: warehouseId, clearError: true);
+    await loadBootstrap(warehouseId: warehouseId);
   }
 
   void setCategory(int? categoryId) {

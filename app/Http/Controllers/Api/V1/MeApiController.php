@@ -553,7 +553,18 @@ class MeApiController extends BaseApiController
             $warehouse = $setupService->location($user->id, $company, $input);
             return $this->sendResponse([
                 'company_id' => (int) $warehouse->company_id,
-                'warehouse' => $warehouse->only(['id', 'company_id', 'branch_id', 'name', 'address', 'phone', 'email', 'is_active']),
+                'warehouse' => [
+                    'id' => (int) $warehouse->id,
+                    'company_id' => (int) $warehouse->company_id,
+                    'branch_id' => (int) $warehouse->branch_id,
+                    'is_shared' => (bool) ($warehouse->is_shared ?? false),
+                    'shared_branch_ids' => $warehouse->sharedBranchIds(),
+                    'name' => $warehouse->name,
+                    'address' => $warehouse->address,
+                    'phone' => $warehouse->phone,
+                    'email' => $warehouse->email,
+                    'is_active' => (bool) $warehouse->is_active,
+                ],
             ], 'Warehouse created successfully.', 201);
         } catch (\Illuminate\Validation\ValidationException $e) {
             return $this->sendError('Validation failed', $e->errors(), 422);
@@ -561,6 +572,42 @@ class MeApiController extends BaseApiController
             return $this->sendError($e->getMessage(), [], 403);
         } catch (\Throwable $e) {
             return $this->sendError('Failed to create warehouse: ' . $e->getMessage(), [], 500);
+        }
+    }
+
+    /**
+     * Update warehouse settings or share/common multi-branch access.
+     */
+    public function updateWarehouse(Request $request, CompanySetupService $setupService, int $company, int $warehouse): JsonResponse
+    {
+        $user = $request->user();
+        if (!$user) {
+            return $this->sendError('Unauthenticated', [], 401);
+        }
+
+        try {
+            $updated = $setupService->updateWarehouse($user->id, $company, $warehouse, $request->all());
+            return $this->sendResponse([
+                'company_id' => (int) $updated->company_id,
+                'warehouse' => [
+                    'id' => (int) $updated->id,
+                    'company_id' => (int) $updated->company_id,
+                    'branch_id' => (int) $updated->branch_id,
+                    'is_shared' => (bool) ($updated->is_shared ?? false),
+                    'shared_branch_ids' => $updated->sharedBranchIds(),
+                    'name' => $updated->name,
+                    'address' => $updated->address,
+                    'phone' => $updated->phone,
+                    'email' => $updated->email,
+                    'is_active' => (bool) $updated->is_active,
+                ],
+            ], 'Warehouse updated successfully.');
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return $this->sendError('Validation failed', $e->errors(), 422);
+        } catch (\Illuminate\Auth\Access\AuthorizationException $e) {
+            return $this->sendError($e->getMessage(), [], 403);
+        } catch (\Throwable $e) {
+            return $this->sendError('Failed to update warehouse: ' . $e->getMessage(), [], 500);
         }
     }
 
@@ -573,16 +620,28 @@ class MeApiController extends BaseApiController
             ->orderBy('id')
             ->get(['id', 'company_id', 'code', 'name', 'branch_type', 'address', 'phone', 'email', 'is_active']);
 
-        $warehousesByBranch = DB::table('warehouses')
+        $warehouses = \App\Models\Warehouse::withoutGlobalScope('request_company')
             ->where('company_id', $companyId)
             ->where('is_active', true)
             ->orderBy('id')
-            ->get(['id', 'branch_id', 'name', 'address', 'phone', 'email'])
-            ->groupBy('branch_id');
+            ->get();
 
         $out = [];
         foreach ($branches as $idx => $b) {
-            $bWarehouses = $warehousesByBranch->get($b->id, collect())->values()->all();
+            $bWarehouses = $warehouses
+                ->filter(fn ($w) => $w->isAccessibleInBranch((int) $b->id))
+                ->map(fn ($w) => [
+                    'id' => (int) $w->id,
+                    'branch_id' => (int) $w->branch_id,
+                    'is_shared' => (bool) ($w->is_shared ?? false),
+                    'shared_branch_ids' => $w->sharedBranchIds(),
+                    'name' => $w->name,
+                    'address' => $w->address,
+                    'phone' => $w->phone,
+                    'email' => $w->email,
+                ])
+                ->values()
+                ->all();
             $out[] = [
                 'id' => (int) $b->id,
                 'company_id' => (int) $b->company_id,

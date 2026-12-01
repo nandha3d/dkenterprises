@@ -94,13 +94,35 @@ class WorkspaceController extends Controller
             ->map(fn ($grp) => $grp->first())
             ->values();
 
+        $warehouseCols = ['id', 'branch_id', 'name', 'phone', 'email', 'address'];
+        if (\Illuminate\Support\Facades\Schema::hasColumn('warehouses', 'is_shared')) {
+            $warehouseCols[] = 'is_shared';
+        }
+        $warehouses = Warehouse::withoutGlobalScope('request_company')
+            ->where('company_id', $company->id)
+            ->where('is_active', true)
+            ->orderBy('id')
+            ->get($warehouseCols);
+        $pivotByWarehouse = \Illuminate\Support\Facades\Schema::hasTable('branch_warehouse')
+            ? DB::table('branch_warehouse')
+                ->where('company_id', $company->id)
+                ->get(['warehouse_id', 'branch_id'])
+                ->groupBy('warehouse_id')
+                ->map(fn ($rows) => $rows->pluck('branch_id')->map(fn ($id) => (int) $id)->all())
+                ->all()
+            : [];
+        foreach ($warehouses as $wh) {
+            $wh->setAttribute('is_shared', (bool) ($wh->is_shared ?? false));
+            $wh->setAttribute('shared_branch_ids', $pivotByWarehouse[$wh->id] ?? []);
+        }
+
         $data = ['company' => $company->only(['id', 'code', 'legal_name', 'trade_name', 'state_code', 'base_currency_id']),
             'print_format' => $company->settings_json['print_format'] ?? 'a4',
             'branches' => $branches,
             'userCompanies' => $userCompanies,
             'mainBranches' => $mainBranches,
             'years' => $company->fiscalYears()->get(['id', 'name', 'start_date', 'end_date', 'status']),
-            'warehouses' => Warehouse::where('company_id', $company->id)->whereIn('branch_id', $branches->pluck('id'))->get(['id', 'branch_id', 'name']),
+            'warehouses' => $warehouses,
             'currencies' => DB::table('currencies')->get(['id', 'code', 'name']),
             'capabilities' => app(CapabilityService::class)->snapshot($company->id),
             'activation_ready' => CapabilityCatalog::OPTIONAL_ACTIVATION_READY];
@@ -149,6 +171,18 @@ class WorkspaceController extends Controller
         return $request->is('api/*')
             ? response()->json(['data' => ['id' => $updated->id, 'branch' => $updated]], 200)
             : back()->with('status', "Branch '{$updated->name}' updated.");
+    }
+
+    public function updateWarehouse(Request $request, int $warehouse)
+    {
+        $service = app(CompanySetupService::class);
+        $targetCompanyId = $request->filled('target_company_id')
+            ? (int) $request->input('target_company_id')
+            : $this->companyId($request);
+        $updated = $service->updateWarehouse($request->user()->id, $targetCompanyId, $warehouse, $request->all());
+        return $request->is('api/*')
+            ? response()->json(['data' => ['id' => $updated->id, 'warehouse' => $updated]], 200)
+            : back()->with('status', "Warehouse '{$updated->name}' updated.");
     }
 
     private function companyId(Request $request): ?int

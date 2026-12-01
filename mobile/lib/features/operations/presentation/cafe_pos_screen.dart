@@ -677,7 +677,7 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
                           branch: branch,
                           fy: authState.activeFinancialYear,
                         );
-                    await ref.read(posNotifierProvider.notifier).loadBootstrap();
+                    await ref.read(posNotifierProvider.notifier).loadBootstrap(resetSelection: true);
                   },
                 ),
                 const SizedBox(width: 6),
@@ -711,6 +711,36 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
                 ),
               ),
             ],
+            Builder(
+              builder: (ctx) {
+                final posSt = ref.watch(posNotifierProvider);
+                final whList = posSt.bootstrap?.warehouses ?? const <PosPartyOption>[];
+                if (whList.length <= 1) return const SizedBox.shrink();
+                final activeWhId = posSt.selectedWarehouseId ?? posSt.bootstrap?.activeWarehouseId;
+                return Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: DropdownButton<int>(
+                    value: whList.any((w) => w.id == activeWhId) ? activeWhId : null,
+                    underline: const SizedBox.shrink(),
+                    isDense: true,
+                    items: whList
+                        .map((w) => DropdownMenuItem<int>(
+                              value: w.id,
+                              child: Text(
+                                w.name,
+                                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: skin.ink),
+                              ),
+                            ))
+                        .toList(),
+                    onChanged: (id) {
+                      if (id != null && id != activeWhId) {
+                        ref.read(posNotifierProvider.notifier).selectWarehouse(id);
+                      }
+                    },
+                  ),
+                );
+              },
+            ),
           ],
         ),
       ),
@@ -1370,14 +1400,39 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                         ),
-                                        Text(
-                                          '${_currencyExact.format(line.unitPrice)} each${line.note != null && line.note!.isNotEmpty ? ' · ${line.note}' : ' · Tap to add note'}',
-                                          style: AppTypography.caption.copyWith(
-                                            color: line.note != null && line.note!.isNotEmpty ? skin.primary : skin.muted,
-                                            fontSize: 11,
-                                          ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
+                                        Row(
+                                          children: [
+                                            Flexible(
+                                              child: Text(
+                                                '${_currencyExact.format(line.unitPrice)} each',
+                                                style: AppTypography.caption.copyWith(
+                                                  color: (line.unitPriceOverride != null &&
+                                                          (line.unitPriceOverride! - line.product.price).abs() > 0.01)
+                                                      ? AppColors.warning
+                                                      : skin.primary,
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 4),
+                                            Icon(Icons.edit_rounded, size: 11, color: skin.muted),
+                                            Flexible(
+                                              child: Text(
+                                                line.note != null && line.note!.isNotEmpty
+                                                    ? ' · ${line.note}'
+                                                    : ' · Tap to edit price / note',
+                                                style: AppTypography.caption.copyWith(
+                                                  color: line.note != null && line.note!.isNotEmpty ? skin.primary : skin.muted,
+                                                  fontSize: 11,
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ],
                                     ),

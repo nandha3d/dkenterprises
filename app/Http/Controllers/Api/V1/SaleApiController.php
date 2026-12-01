@@ -99,8 +99,11 @@ class SaleApiController extends BaseApiController
      */
     public function store(Request $request): JsonResponse
     {
-        // Support simplified mobile offline quick-sale bill submission
-        if (!$request->has('items') && ($request->filled('client_timestamp') || $request->filled('item_name')) && $request->filled('grand_total')) {
+        // Support simplified & multi-product mobile quick-sale bill submission
+        if ($request->filled('grand_total') && (
+            (!$request->has('items') && ($request->filled('client_timestamp') || $request->filled('item_name')))
+            || ($request->has('items') && !$request->filled('warehouse_id') && ($request->filled('client_timestamp') || $request->filled('customer_name') || $request->filled('payment_mode')))
+        )) {
             return $this->storeMobileQuickSale($request);
         }
 
@@ -203,10 +206,45 @@ class SaleApiController extends BaseApiController
             $branchId = $context->branchId;
         }
 
-        $grandTotal = (float) ($request->input('grand_total') ?? $request->input('total_amount') ?? 0);
+        $rawItems = is_array($request->input('items')) ? array_values($request->input('items')) : [];
+        $fallbackProductId = (int) (
+            DB::table('products')->where('company_id', $companyId)->where('is_active', 1)->orderBy('id')->value('id')
+            ?? DB::table('products')->where('is_active', 1)->orderBy('id')->value('id')
+            ?? DB::table('products')->orderBy('id')->value('id')
+            ?? 1
+        );
+        $defaultUnitId = (int) (DB::table('units')->orderBy('id')->value('id') ?: 1);
+
+        $lineItems = [];
+        $computedTotal = 0.0;
+        $computedQty = 0.0;
+        if (!empty($rawItems)) {
+            foreach ($rawItems as $raw) {
+                $lineQty = max(0.01, (float) ($raw['qty'] ?? 1));
+                $linePrice = max(0.0, (float) ($raw['unit_price'] ?? $raw['net_unit_price'] ?? $raw['price'] ?? 0));
+                $lineTotal = round($lineQty * $linePrice, 2);
+                $candProdId = (int) ($raw['product_id'] ?? 0);
+                $lineProdId = ($candProdId > 0 && DB::table('products')->where('id', $candProdId)->exists())
+                    ? $candProdId
+                    : $fallbackProductId;
+                $lineItems[] = [
+                    'product_id' => $lineProdId,
+                    'qty' => $lineQty,
+                    'net_unit_price' => $linePrice,
+                    'total' => $lineTotal,
+                ];
+                $computedTotal += $lineTotal;
+                $computedQty += $lineQty;
+            }
+        }
+
+        $grandTotal = (float) ($request->input('grand_total') ?? $request->input('total_amount') ?? $computedTotal);
+        if ($grandTotal <= 0 && $computedTotal > 0) {
+            $grandTotal = $computedTotal;
+        }
         $paidAmount = (float) ($request->input('paid_amount') ?? $grandTotal);
-        $qty = max(1, (float) ($request->input('qty') ?? 1));
-        $unitPrice = (float) ($request->input('unit_price') ?? ($grandTotal / $qty));
+        $qty = !empty($lineItems) ? $computedQty : max(1, (float) ($request->input('qty') ?? 1));
+        $unitPrice = (float) ($request->input('unit_price') ?? ($grandTotal / max(1, $qty)));
         $paymentMode = $request->input('payment_mode') ?? 'Cash';
 
         if ($grandTotal <= 0) {
@@ -227,18 +265,22 @@ class SaleApiController extends BaseApiController
         $rawProdId = (int) ($request->input('product_id') ?: 0);
         $productId = (int) (
             ($rawProdId > 0 && DB::table('products')->where('id', $rawProdId)->exists() ? $rawProdId : null)
-            ?? DB::table('products')->where('company_id', $companyId)->where('is_active', 1)->orderBy('id')->value('id')
-            ?? DB::table('products')->where('is_active', 1)->orderBy('id')->value('id')
-            ?? DB::table('products')->orderBy('id')->value('id')
-            ?? 1
+            ?? $fallbackProductId
         );
-        $defaultUnitId = (int) (DB::table('units')->orderBy('id')->value('id') ?: 1);
+        if (empty($lineItems)) {
+            $lineItems[] = [
+                'product_id' => $productId,
+                'qty' => $qty,
+                'net_unit_price' => $unitPrice,
+                'total' => $grandTotal,
+            ];
+        }
         $refNo = 'INV-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(3)));
 
         $saleId = null;
         DB::transaction(function () use (
-            $companyId, $branchId, $customerId, $billerId, $warehouseId, $productId, $defaultUnitId,
-            $refNo, $qty, $unitPrice, $grandTotal, $paidAmount, $paymentMode, $context, &$saleId
+            $companyId, $branchId, $customerId, $billerId, $warehouseId, $lineItems, $defaultUnitId,
+            $refNo, $qty, $grandTotal, $paidAmount, $paymentMode, $context, &$saleId
         ) {
             $saleData = [
                 'reference_no' => $refNo,
@@ -246,7 +288,7 @@ class SaleApiController extends BaseApiController
                 'customer_id' => $customerId,
                 'warehouse_id' => $warehouseId,
                 'biller_id' => $billerId,
-                'item' => 1,
+                'item' => count($lineItems),
                 'total_qty' => $qty,
                 'total_discount' => 0.0,
                 'total_tax' => 0.0,
@@ -270,20 +312,22 @@ class SaleApiController extends BaseApiController
             }
             $saleId = DB::table('sales')->insertGetId($saleData);
 
-            DB::table('product_sales')->insert([
-                'sale_id' => $saleId,
-                'product_id' => $productId,
-                'qty' => $qty,
-                'sale_unit_id' => $defaultUnitId,
-                'net_unit_price' => $unitPrice,
-                'discount' => 0.0,
-                'tax_rate' => 0.0,
-                'tax' => 0.0,
-                'total' => $grandTotal,
-                'company_id' => $companyId,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
+            foreach ($lineItems as $li) {
+                DB::table('product_sales')->insert([
+                    'sale_id' => $saleId,
+                    'product_id' => $li['product_id'],
+                    'qty' => $li['qty'],
+                    'sale_unit_id' => $defaultUnitId,
+                    'net_unit_price' => $li['net_unit_price'],
+                    'discount' => 0.0,
+                    'tax_rate' => 0.0,
+                    'tax' => 0.0,
+                    'total' => $li['total'],
+                    'company_id' => $companyId,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
 
             if ($paidAmount > 0) {
                 $isBank = stripos($paymentMode, 'upi') !== false || stripos($paymentMode, 'bank') !== false || stripos($paymentMode, 'card') !== false;
@@ -720,8 +764,10 @@ class SaleApiController extends BaseApiController
     private function resolveCompanyWarehouseId(int $companyId, int $branchId, ?int $requestedId = null): int
     {
         if ($requestedId) {
-            $owned = DB::table('warehouses')->where('company_id', $companyId)->where('branch_id', $branchId)->where('id', $requestedId)->value('id')
-                ?? DB::table('warehouses')->where('company_id', $companyId)->where('id', $requestedId)->value('id');
+            $owned = \App\Models\Warehouse::query()
+                ->accessibleInBranch($companyId, $branchId)
+                ->where('warehouses.id', $requestedId)
+                ->value('id');
             if ($owned) {
                 return (int) $owned;
             }
@@ -733,21 +779,15 @@ class SaleApiController extends BaseApiController
                 throw \Illuminate\Validation\ValidationException::withMessages(['warehouse_id' => 'Select a company-owned warehouse.']);
             }
         }
-        $existing = DB::table('warehouses')->where('company_id', $companyId)->where('branch_id', $branchId)->where('is_active', 1)->orderBy('id')->value('id')
-            ?? DB::table('warehouses')->where('company_id', $companyId)->where('branch_id', $branchId)->orderBy('id')->value('id')
-            ?? DB::table('warehouses')->where('company_id', $companyId)->where('is_active', 1)->orderBy('id')->value('id');
+        $existing = \App\Models\Warehouse::query()
+            ->accessibleInBranch($companyId, $branchId)
+            ->orderByRaw('CASE WHEN branch_id = ? THEN 0 ELSE 1 END', [$branchId])
+            ->where('is_active', 1)
+            ->orderBy('id')
+            ->value('id');
         if ($existing) {
             return (int) $existing;
         }
-        return (int) DB::table('warehouses')->insertGetId([
-            'name' => "Branch {$branchId} Warehouse",
-            'phone' => '0000000000',
-            'address' => 'Main Branch',
-            'is_active' => 1,
-            'company_id' => $companyId,
-            'branch_id' => $branchId,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+        return (int) \App\Models\Warehouse::createBranchDefault($companyId, $branchId)->id;
     }
 }

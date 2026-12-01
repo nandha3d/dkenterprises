@@ -84,6 +84,7 @@ Route::prefix('v1')->group(function () {
         Route::post('companies/{company}/branches', [MeApiController::class, 'createBranch'])->whereNumber('company')->name('api.v1.companies.branches.store');
         Route::match(['put', 'patch'], 'companies/{company}/branches/{branch}', [MeApiController::class, 'updateBranch'])->whereNumber('company')->whereNumber('branch')->name('api.v1.companies.branches.update');
         Route::post('companies/{company}/warehouses', [MeApiController::class, 'createWarehouse'])->whereNumber('company')->name('api.v1.companies.warehouses.store');
+        Route::match(['put', 'patch'], 'companies/{company}/warehouses/{warehouse}', [MeApiController::class, 'updateWarehouse'])->whereNumber('company')->whereNumber('warehouse')->name('api.v1.companies.warehouses.update');
         Route::post('me/branches', [MeApiController::class, 'createBranch'])->name('api.v1.me.branches.store');
 
         // Beginner Setup Guided Tour (available anytime)

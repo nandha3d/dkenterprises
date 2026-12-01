@@ -72,7 +72,36 @@ class BranchAccess
         $connection = $query->getConnection();
         $has = fn (string $table, string $column) => $cache->hasColumn($connection, $table, $column);
         if ($table === 'warehouses' && $has($table, 'branch_id')) {
-            $query->whereIntegerInRaw($alias.'.branch_id', $this->authorizedBranchIds($context));
+            $branchIds = $this->authorizedBranchIds($context);
+            $hasSharedCol = $has($table, 'is_shared');
+            $hasPivot = $cache->hasTable($connection, 'branch_warehouse');
+            if (!$hasSharedCol && !$hasPivot) {
+                $query->whereIntegerInRaw($alias.'.branch_id', $branchIds);
+            } else {
+                $query->where(function ($nested) use ($alias, $branchIds, $hasSharedCol, $hasPivot) {
+                    $nested->whereIntegerInRaw($alias.'.branch_id', $branchIds);
+                    if ($hasPivot && !empty($branchIds)) {
+                        $nested->orWhereExists(function ($sub) use ($alias, $branchIds) {
+                            $sub->selectRaw('1')
+                                ->from('branch_warehouse')
+                                ->whereColumn('branch_warehouse.warehouse_id', $alias.'.id')
+                                ->whereIntegerInRaw('branch_warehouse.branch_id', $branchIds);
+                        });
+                    }
+                    if ($hasSharedCol) {
+                        $nested->orWhere(function ($common) use ($alias, $hasPivot) {
+                            $common->whereRaw($common->getGrammar()->wrap($alias.'.is_shared').' = 1');
+                            if ($hasPivot) {
+                                $common->whereNotExists(function ($sub) use ($alias) {
+                                    $sub->selectRaw('1')
+                                        ->from('branch_warehouse')
+                                        ->whereColumn('branch_warehouse.warehouse_id', $alias.'.id');
+                                });
+                            }
+                        });
+                    }
+                });
+            }
         }
         foreach (self::WAREHOUSE_COLUMNS[$table] ?? [] as $column) {
             if (!$has($table, $column)) {
@@ -147,9 +176,42 @@ class BranchAccess
 
     private function warehouses(Builder $query, CompanyContext $context): Builder
     {
-        return $this->plain($query)->from('warehouses')->select('warehouses.id')
-            ->whereRaw($query->getGrammar()->wrap('warehouses.company_id').' = '.(int) $context->companyId)
-            ->whereIntegerInRaw('warehouses.branch_id', $this->authorizedBranchIds($context));
+        $cache = app(SchemaCache::class);
+        $connection = $query->getConnection();
+        $branchIds = $this->authorizedBranchIds($context);
+        $hasSharedCol = $cache->hasColumn($connection, 'warehouses', 'is_shared');
+        $hasPivot = $cache->hasTable($connection, 'branch_warehouse');
+
+        $subQuery = $this->plain($query)->from('warehouses')->select('warehouses.id')
+            ->whereRaw($query->getGrammar()->wrap('warehouses.company_id').' = '.(int) $context->companyId);
+
+        if (!$hasSharedCol && !$hasPivot) {
+            return $subQuery->whereIntegerInRaw('warehouses.branch_id', $branchIds);
+        }
+
+        return $subQuery->where(function ($nested) use ($branchIds, $hasSharedCol, $hasPivot) {
+            $nested->whereIntegerInRaw('warehouses.branch_id', $branchIds);
+            if ($hasPivot && !empty($branchIds)) {
+                $nested->orWhereExists(function ($sub) use ($branchIds) {
+                    $sub->selectRaw('1')
+                        ->from('branch_warehouse')
+                        ->whereColumn('branch_warehouse.warehouse_id', 'warehouses.id')
+                        ->whereIntegerInRaw('branch_warehouse.branch_id', $branchIds);
+                });
+            }
+            if ($hasSharedCol) {
+                $nested->orWhere(function ($common) use ($hasPivot) {
+                    $common->whereRaw($common->getGrammar()->wrap('warehouses.is_shared').' = 1');
+                    if ($hasPivot) {
+                        $common->whereNotExists(function ($sub) {
+                            $sub->selectRaw('1')
+                                ->from('branch_warehouse')
+                                ->whereColumn('branch_warehouse.warehouse_id', 'warehouses.id');
+                        });
+                    }
+                });
+            }
+        });
     }
 
     private function plain(Builder $query): Builder
