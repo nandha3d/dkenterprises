@@ -35,6 +35,10 @@ class ThermalPrinterService {
   static const String prefBtNameKey = 'thermal_bt_name';
   static const String prefLanIpKey = 'thermal_lan_ip';
   static const String prefLanPortKey = 'thermal_lan_port';
+  static const String prefDefaultTransportKey = 'thermal_default_transport';
+  static const String prefDefaultFormatKey = 'thermal_default_format';
+  static const String prefAutoPrintOnPayKey = 'thermal_auto_print_on_pay';
+  static const String prefCopiesKey = 'thermal_default_copies';
 
   final MethodChannel _channel;
 
@@ -49,6 +53,114 @@ class ThermalPrinterService {
       lanIp: prefs.getString(prefLanIpKey) ?? '192.168.1.100',
       lanPort: prefs.getInt(prefLanPortKey) ?? 9100,
     );
+  }
+
+  Future<({String transport, String format, bool autoPrintOnPay, int copies, String? btAddress, String? btName, String lanIp, int lanPort})> loadInstantPrintConfig() async {
+    final prefs = await SharedPreferences.getInstance();
+    return (
+      transport: prefs.getString(prefDefaultTransportKey) ?? 'auto',
+      format: prefs.getString(prefDefaultFormatKey) ?? '80mm',
+      autoPrintOnPay: prefs.getBool(prefAutoPrintOnPayKey) ?? false,
+      copies: (prefs.getInt(prefCopiesKey) ?? 1).clamp(1, 5),
+      btAddress: prefs.getString(prefBtAddressKey),
+      btName: prefs.getString(prefBtNameKey),
+      lanIp: prefs.getString(prefLanIpKey) ?? '192.168.1.100',
+      lanPort: prefs.getInt(prefLanPortKey) ?? 9100,
+    );
+  }
+
+  Future<void> saveInstantPrintConfig({
+    String? transport,
+    String? format,
+    bool? autoPrintOnPay,
+    int? copies,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (transport != null) await prefs.setString(prefDefaultTransportKey, transport);
+    if (format != null) await prefs.setString(prefDefaultFormatKey, format);
+    if (autoPrintOnPay != null) await prefs.setBool(prefAutoPrintOnPayKey, autoPrintOnPay);
+    if (copies != null) await prefs.setInt(prefCopiesKey, copies.clamp(1, 5));
+  }
+
+  /// Dispatches receipt print immediately to the configured default printer with zero modal prompts.
+  Future<ThermalPrintResult> instantPrintReceipt({
+    required String companyName,
+    required String branchName,
+    String? gstin,
+    required String referenceNo,
+    required String tokenNumber,
+    required String customerName,
+    required String orderType,
+    required String paymentMethod,
+    required List<({String name, double qty, double unitPrice, String? note})> items,
+    double discount = 0,
+    double packingCharge = 0,
+    double taxAmount = 0,
+    required double grandTotal,
+  }) async {
+    final cfg = await loadInstantPrintConfig();
+    final is58 = cfg.format == '58mm';
+    final bytes = buildEscPosReceiptBytes(
+      companyName: companyName,
+      branchName: branchName,
+      gstin: gstin,
+      referenceNo: referenceNo,
+      tokenNumber: tokenNumber,
+      customerName: customerName,
+      orderType: orderType,
+      paymentMethod: paymentMethod,
+      items: items,
+      discount: discount,
+      packingCharge: packingCharge,
+      taxAmount: taxAmount,
+      grandTotal: grandTotal,
+      is58mm: is58,
+      copies: cfg.copies,
+    );
+
+    if (cfg.transport == 'bluetooth') {
+      if (cfg.btAddress == null || cfg.btAddress!.trim().isEmpty) {
+        return const ThermalPrintResult(
+          success: false,
+          message: 'No Bluetooth printer selected. Set one in Print Settings.',
+        );
+      }
+      return printViaBluetooth(address: cfg.btAddress!, bytes: bytes);
+    }
+
+    if (cfg.transport == 'usb') {
+      return printViaUsb(bytes: bytes);
+    }
+
+    if (cfg.transport == 'lan') {
+      return printViaLan(ip: cfg.lanIp, port: cfg.lanPort, bytes: bytes);
+    }
+
+    if (cfg.transport == 'auto') {
+      if (cfg.btAddress != null && cfg.btAddress!.trim().isNotEmpty) {
+        return printViaBluetooth(address: cfg.btAddress!, bytes: bytes);
+      }
+      final usbRes = await printViaUsb(bytes: bytes);
+      if (usbRes.success) return usbRes;
+    }
+
+    final html = buildReceiptHtml(
+      companyName: companyName,
+      branchName: branchName,
+      gstin: gstin,
+      referenceNo: referenceNo,
+      tokenNumber: tokenNumber,
+      customerName: customerName,
+      orderType: orderType,
+      paymentMethod: paymentMethod,
+      items: items,
+      discount: discount,
+      packingCharge: packingCharge,
+      taxAmount: taxAmount,
+      grandTotal: grandTotal,
+      is58mm: is58,
+    );
+    return printViaSystem(jobName: referenceNo, html: html);
   }
 
   Future<void> saveBluetoothTarget(ThermalPrinterDevice device) async {

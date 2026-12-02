@@ -158,4 +158,32 @@ class ProductionReadinessAuditTest extends TestCase
         ]);
         $ok->assertStatus(200)->assertJsonPath('success', true);
     }
+
+    public function test_web_pos_contains_all_ten_adaptive_layouts_onpage_switcher_and_instant_print(): void
+    {
+        $blade = file_get_contents(resource_path('views/backend/cafe/quick_pos.blade.php'));
+        $this->assertNotFalse($blade);
+
+        $expectedPresets = [
+            'smart_auto',
+            'left_ticket_right_menu',
+            'right_ticket_left_menu',
+            'widescreen_three_col',
+            'top_tabs_spacious',
+            'ultra_dense_keypad',
+            'fast_list_rows',
+            'bottom_dock_kiosk',
+            'barcode_express',
+            'large_touch_handheld',
+        ];
+        foreach ($expectedPresets as $preset) {
+            $this->assertStringContainsString($preset, $blade, "Missing POS layout preset: {$preset}");
+        }
+
+        $this->assertStringContainsString('detectDisplayProfile', $blade);
+        $this->assertStringContainsString('pos-onpage-layout-bar', $blade);
+        $this->assertStringContainsString('posLayoutsModal', $blade);
+        $this->assertStringContainsString('instantPrintPosReceipt', $blade);
+        $this->assertStringContainsString('dk_pos_print_prefs_v1', $blade);
+    }
 }

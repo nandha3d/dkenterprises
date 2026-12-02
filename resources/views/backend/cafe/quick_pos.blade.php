@@ -421,9 +421,212 @@
         opacity: 0.55;
         cursor: not-allowed;
     }
+
+    /* On-Page 10-Layout Switcher Strip */
+    .stitch-layout-bar {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        overflow-x: auto;
+        scrollbar-width: none;
+        padding: 6px 10px;
+        margin-bottom: 10px;
+    }
+    .stitch-layout-bar::-webkit-scrollbar { display: none; }
+
+    .stitch-layout-chip {
+        border: 1px solid var(--cafe-hairline);
+        background: var(--cafe-surface);
+        color: var(--cafe-ink);
+        border-radius: 999px;
+        padding: 4px 10px;
+        font-size: 11.5px;
+        font-weight: 700;
+        white-space: nowrap;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        transition: all 0.14s ease;
+    }
+    .stitch-layout-chip:hover {
+        background: var(--cafe-surface-tonal);
+        border-color: var(--cafe-primary);
+    }
+    .stitch-layout-chip.active {
+        background: var(--cafe-primary);
+        color: #FFFFFF;
+        border-color: var(--cafe-primary);
+        box-shadow: 0 2px 8px rgba(194, 84, 45, 0.25);
+    }
+
+    /* Adaptive 10-Layout Structural Variants */
+    #stitch-pos-shell.pos-ticket-left .stitch-pos-grid {
+        grid-template-columns: 376px minmax(0, 1fr);
+    }
+    #stitch-pos-shell.pos-ticket-left .stitch-cart-panel {
+        order: -1;
+    }
+    #stitch-pos-shell.pos-layout-barcode_express.pos-ticket-left .stitch-pos-grid {
+        grid-template-columns: 44% minmax(0, 1fr);
+    }
+    #stitch-pos-shell.pos-layout-barcode_express #pos-search-input {
+        border-color: var(--cafe-primary) !important;
+        border-width: 2px;
+        box-shadow: 0 0 0 3px rgba(194, 84, 45, 0.12);
+    }
+    #stitch-pos-shell.pos-layout-widescreen_three_col .stitch-cat-rail {
+        width: 164px;
+    }
+    #stitch-pos-shell.pos-layout-ultra_dense_keypad .stitch-pos-grid {
+        grid-template-columns: minmax(0, 1fr) 332px;
+    }
+    #stitch-pos-shell.pos-cat-right_rail .stitch-catalog-split {
+        flex-direction: row-reverse;
+    }
+    #stitch-pos-shell.pos-cat-top_bar .stitch-catalog-split {
+        flex-direction: column;
+    }
+    #stitch-pos-shell.pos-cat-top_bar .stitch-cat-rail {
+        width: 100%;
+        flex-direction: row;
+        overflow-x: auto;
+        overflow-y: hidden;
+        padding: 5px 8px;
+    }
+    #stitch-pos-shell.pos-cat-top_bar .stitch-cat-tab {
+        width: auto;
+        white-space: nowrap;
+        flex-shrink: 0;
+        border-radius: 999px;
+        padding: 5px 11px;
+    }
+    #stitch-pos-shell.pos-cat-hidden .stitch-cat-rail {
+        display: none !important;
+    }
+    #stitch-pos-shell.pos-minimal-chrome #price-tier-row {
+        display: none !important;
+    }
+
+    /* Density Modifiers */
+    #stitch-pos-shell.pos-density-micro .stitch-menu-grid {
+        grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+        gap: 5px;
+    }
+    #stitch-pos-shell.pos-density-micro .stitch-product-card {
+        min-height: 62px;
+        padding: 5px 7px;
+        border-radius: 10px;
+    }
+    #stitch-pos-shell.pos-density-large .stitch-menu-grid {
+        grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+        gap: 10px;
+    }
+    #stitch-pos-shell.pos-density-large .stitch-product-card {
+        min-height: 112px;
+        padding: 12px 13px;
+        border-radius: 15px;
+    }
+    #stitch-pos-shell.pos-density-list_rows .stitch-menu-grid {
+        grid-template-columns: 1fr;
+        gap: 6px;
+    }
+    .stitch-product-row {
+        background: var(--cafe-surface);
+        border: 1.5px solid var(--cafe-hairline);
+        border-radius: 12px;
+        padding: 8px 12px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        cursor: pointer;
+        transition: all 0.14s ease;
+    }
+    .stitch-product-row:hover { border-color: var(--cafe-primary); }
+    .stitch-product-row.in-cart { border-color: var(--cafe-primary); border-width: 2px; background: #FFFDFB; }
+    .stitch-product-row.sold-out { opacity: 0.58; background: #F5EFE8; }
+
+    /* Bottom Dock Kiosk Mode (9:16 Portrait / Top Menu + Bottom Live Bill) */
+    #stitch-pos-shell.pos-ticket-bottom .stitch-pos-grid {
+        grid-template-columns: 1fr;
+        grid-template-rows: minmax(260px, 1fr) minmax(210px, 38vh);
+        height: calc(100vh - 178px);
+    }
+    #stitch-pos-shell.pos-ticket-bottom .stitch-cart-panel {
+        position: static;
+        display: grid;
+        grid-template-columns: 1.15fr 1fr;
+        grid-template-rows: auto minmax(0, 1fr);
+        overflow: hidden;
+    }
+    #stitch-pos-shell.pos-ticket-bottom .stitch-cart-header {
+        grid-column: 1 / -1;
+        padding: 10px 14px !important;
+    }
+    #stitch-pos-shell.pos-ticket-bottom .stitch-cart-items {
+        min-height: 0;
+        overflow-y: auto;
+        border-right: 1px solid var(--cafe-hairline);
+    }
+    #stitch-pos-shell.pos-ticket-bottom .stitch-cart-footer {
+        overflow-y: auto;
+        padding: 10px 12px !important;
+        border-radius: 0 0 16px 0 !important;
+    }
+    @media (max-width: 767px) {
+        #stitch-pos-shell.pos-ticket-left .stitch-pos-grid {
+            grid-template-columns: 1fr;
+        }
+        #stitch-pos-shell.pos-ticket-bottom .stitch-cart-panel {
+            grid-template-columns: 1fr;
+            grid-template-rows: auto auto auto;
+        }
+    }
+
+    /* Layout Studio Cards & CSS Mini-Wireframes */
+    .stitch-layout-studio-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+        gap: 10px;
+    }
+    .stitch-studio-card {
+        border: 1.5px solid var(--cafe-hairline);
+        background: var(--cafe-surface);
+        border-radius: 14px;
+        padding: 10px 12px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        cursor: pointer;
+        transition: all 0.14s ease;
+    }
+    .stitch-studio-card:hover {
+        border-color: var(--cafe-primary);
+        background: #FFFDFB;
+    }
+    .stitch-studio-card.active {
+        border-color: var(--cafe-primary);
+        border-width: 2px;
+        background: rgba(194, 84, 45, 0.06);
+    }
+    .wf-box {
+        width: 56px;
+        height: 44px;
+        flex-shrink: 0;
+        border: 1px solid var(--cafe-hairline);
+        border-radius: 8px;
+        padding: 4px;
+        display: flex;
+        gap: 3px;
+        background: #fff;
+    }
+    .wf-bill { background: var(--cafe-primary); border-radius: 3px; opacity: 0.85; }
+    .wf-menu { background: rgba(194, 84, 45, 0.22); border-radius: 3px; flex: 1; }
+    .wf-rail { background: var(--cafe-hairline); border-radius: 3px; width: 7px; }
 </style>
 
-<div class="stitch-pos-shell">
+<div class="stitch-pos-shell" id="stitch-pos-shell">
     <!-- Top Header Strip (Stitch C-02 Chai & Crema) -->
     <div class="stitch-card stitch-header-bar">
         <div class="d-flex align-items-center" style="gap: 12px;">
@@ -452,6 +655,9 @@
         </div>
 
         <div class="d-flex align-items-center flex-wrap" style="gap: 8px;">
+            <button type="button" id="btn-pos-layouts" class="btn btn-sm" style="background:var(--cafe-primary);color:#fff;border-radius:999px;font-weight:700;padding:6px 12px;" onclick="openPosLayoutsModal()">
+                <i class="fa fa-th-large"></i> Layouts (10)
+            </button>
             <button type="button" id="btn-customize-pos" class="btn btn-sm" style="background:var(--cafe-surface-tonal);color:var(--cafe-ink);border-radius:999px;font-weight:700;padding:6px 12px;" onclick="openPosCustomizeModal()">
                 <i class="fa fa-sliders"></i> Customize POS
             </button>
@@ -469,6 +675,17 @@
                 <i class="fa fa-columns"></i> Kitchen &amp; Ops Hub
             </a>
         </div>
+    </div>
+
+    <!-- On-Page Quick 10-Layout Switcher Strip -->
+    <div class="stitch-card stitch-layout-bar" id="pos-onpage-layout-bar">
+        <button type="button" class="stitch-layout-chip" style="background:rgba(194,84,45,0.1);color:var(--cafe-primary);border-color:rgba(194,84,45,0.28);" onclick="openPosLayoutsModal()" id="pos-display-badge">
+            <i class="fa fa-desktop"></i> Auto Display Fit
+        </button>
+        <div class="d-flex align-items-center" style="gap:6px;" id="pos-onpage-layout-pills"></div>
+        <button type="button" class="stitch-layout-chip ml-auto" id="btn-flip-ticket-side" onclick="flipTicketSideQuick()">
+            <i class="fa fa-exchange"></i> Flip Bill L/R
+        </button>
     </div>
 
     <!-- Tablet / Desktop 2-Pane Split Layout -->
@@ -589,7 +806,7 @@
         <!-- RIGHT PANE: Persistent Live Order Ticket & Multi-Tender Checkout -->
         <div class="stitch-card stitch-cart-panel">
             <!-- Cart Header -->
-            <div style="padding: 16px; border-bottom: 1px solid var(--cafe-hairline);" class="d-flex align-items-center justify-content-between">
+            <div style="padding: 16px; border-bottom: 1px solid var(--cafe-hairline);" class="stitch-cart-header d-flex align-items-center justify-content-between">
                 <div>
                     <div class="d-flex align-items-center" style="gap: 8px;">
                         <h5 style="margin:0;font-weight:800;font-size:17px;color:var(--cafe-ink);">Current Order Ticket</h5>
@@ -612,7 +829,7 @@
             </div>
 
             <!-- Totals, Discount & Payment Controls -->
-            <div style="padding: 16px; background: var(--cafe-surface-tonal); border-radius: 0 0 20px 20px;">
+            <div class="stitch-cart-footer" style="padding: 16px; background: var(--cafe-surface-tonal); border-radius: 0 0 20px 20px;">
                 <div id="cart-credit-banner" style="display:none;padding:6px 10px;border-radius:10px;font-size:11px;font-weight:800;margin-bottom:8px;border:1px solid var(--cafe-hairline);"></div>
                 <div class="d-flex justify-content-between mb-1" style="font-size:13px;font-weight:600;color:var(--cafe-muted);">
                     <span>Subtotal (<span id="cart-tier-label">Retail MRP</span>)</span>
@@ -657,13 +874,16 @@
                     </div>
                 </div>
 
-                <!-- Hold / Send KOT / Print Capsule -->
-                <div class="d-flex mb-2" style="gap: 8px;">
+                <!-- Hold / Send KOT / 1-Tap Instant Print Capsule -->
+                <div class="d-flex mb-2" style="gap: 6px;">
                     <button type="button" id="btn-hold-order" class="btn btn-sm flex-fill" style="background:#fff;border:1px solid var(--cafe-hairline);border-radius:999px;font-weight:700;padding:8px 10px;color:var(--cafe-ink);" onclick="submitPosOrder(true)">
                         <i class="fa fa-pause"></i> <span id="btn-hold-label">Hold / Send KOT</span>
                     </button>
-                    <button type="button" id="btn-print-last" class="btn btn-sm flex-fill" style="background:#fff;border:1px solid var(--cafe-hairline);border-radius:999px;font-weight:700;padding:8px 10px;color:var(--cafe-ink);" onclick="openPrintStudioModal('80mm')">
-                        <i class="fa fa-print"></i> Print / Labels
+                    <button type="button" id="btn-print-last" class="btn btn-sm flex-fill" style="background:#fff;border:1px solid var(--cafe-primary);border-radius:999px;font-weight:800;padding:8px 10px;color:var(--cafe-primary);" onclick="instantPrintPosReceipt()">
+                        <i class="fa fa-print"></i> Instant Print
+                    </button>
+                    <button type="button" id="btn-print-settings" class="btn btn-sm" title="Print Settings & Labels" style="background:#fff;border:1px solid var(--cafe-hairline);border-radius:999px;font-weight:700;padding:8px 10px;color:var(--cafe-muted);" onclick="openPrintStudioModal('80mm')">
+                        <i class="fa fa-cog"></i>
                     </button>
                 </div>
 
@@ -738,6 +958,26 @@
                 <button type="button" class="close" data-dismiss="modal"><span>&times;</span></button>
             </div>
             <div class="modal-body">
+                <div class="d-flex flex-wrap align-items-center justify-content-between mb-3 p-2" style="background:var(--cafe-surface-tonal);border-radius:12px;gap:8px;border:1px solid var(--cafe-hairline);">
+                    <div style="font-size:11.5px;font-weight:800;color:var(--cafe-ink);">
+                        <i class="fa fa-bolt" style="color:var(--cafe-primary);"></i> Instant Print Defaults (1-Tap Print):
+                    </div>
+                    <div class="d-flex flex-wrap align-items-center" style="gap:8px;">
+                        <select id="print-pref-format" class="form-control form-control-sm" style="width:auto;height:30px;font-size:11.5px;font-weight:700;" onchange="savePosPrintPrefs()">
+                            <option value="80mm">80mm Receipt</option>
+                            <option value="58mm">58mm Compact</option>
+                        </select>
+                        <select id="print-pref-transport" class="form-control form-control-sm" style="width:auto;height:30px;font-size:11.5px;font-weight:700;" onchange="savePosPrintPrefs()">
+                            <option value="browser">Thermal Dialog</option>
+                            <option value="serial">Direct USB / Serial</option>
+                        </select>
+                        <label class="mb-0 d-flex align-items-center" style="gap:5px;font-size:11.5px;font-weight:700;cursor:pointer;">
+                            <input type="checkbox" id="print-pref-auto-pay" onchange="savePosPrintPrefs()">
+                            Auto-Print on Pay
+                        </label>
+                    </div>
+                </div>
+
                 <div class="d-flex flex-wrap mb-3" style="gap:6px;" id="print-format-pills">
                     <button type="button" class="stitch-cat-pill active" data-fmt="80mm" onclick="selectPrintFormat('80mm', this)">80mm Bill + Token</button>
                     <button type="button" class="stitch-cat-pill" data-fmt="58mm" onclick="selectPrintFormat('58mm', this)">58mm Compact</button>
@@ -802,13 +1042,91 @@
                     </span>
                     <input type="checkbox" id="pref-show-rate-slabs" onchange="savePosUiPrefsFromModal()">
                 </label>
-                <label class="d-flex align-items-center justify-content-between p-2 mb-0" style="background:var(--cafe-surface-tonal);border-radius:12px;cursor:pointer;">
+                <label class="d-flex align-items-center justify-content-between p-2 mb-2" style="background:var(--cafe-surface-tonal);border-radius:12px;cursor:pointer;">
                     <span>
                         <strong style="display:block;font-size:13px;">Super-Compact Product Boxes</strong>
                         <small style="color:var(--cafe-muted);">Fit more product boxes per row with tighter cards</small>
                     </span>
                     <input type="checkbox" id="pref-super-compact" onchange="savePosUiPrefsFromModal()">
                 </label>
+                <label class="d-flex align-items-center justify-content-between p-2 mb-2" style="background:var(--cafe-surface-tonal);border-radius:12px;cursor:pointer;">
+                    <span>
+                        <strong style="display:block;font-size:13px;">On-Page 10-Layout Switcher Bar</strong>
+                        <small style="color:var(--cafe-muted);">Keep instant Left Bill / Right Menu &amp; 10 presets pinned on page</small>
+                    </span>
+                    <input type="checkbox" id="pref-show-layout-bar" onchange="savePosUiPrefsFromModal()">
+                </label>
+                <div class="d-flex" style="gap:8px;">
+                    <button type="button" class="btn btn-sm flex-fill" style="background:var(--cafe-primary);color:#fff;font-weight:700;border-radius:10px;" onclick="$('#posCustomizeModal').modal('hide'); openPosLayoutsModal();">
+                        <i class="fa fa-th-large"></i> Open 10-Layout Studio
+                    </button>
+                    <button type="button" class="btn btn-sm flex-fill btn-outline-dark" style="font-weight:700;border-radius:10px;" onclick="$('#posCustomizeModal').modal('hide'); openPrintStudioModal('80mm');">
+                        <i class="fa fa-print"></i> Instant Print Settings
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 10-Layout Adaptive POS Studio Modal -->
+<div class="modal fade" id="posLayoutsModal" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content" style="border-radius:20px;">
+            <div class="modal-header">
+                <div>
+                    <h5 class="modal-title mb-0" style="font-weight:800;">POS Adaptive Layout Studio (10 Business Layouts)</h5>
+                    <small class="text-muted" id="studio-display-summary">Detecting display resolution...</small>
+                </div>
+                <button type="button" class="close" data-dismiss="modal"><span>&times;</span></button>
+            </div>
+            <div class="modal-body">
+                <div class="p-2 mb-3 d-flex align-items-center justify-content-between flex-wrap" style="background:rgba(194,84,45,0.08);border:1px solid rgba(194,84,45,0.22);border-radius:12px;gap:8px;">
+                    <span style="font-size:12px;font-weight:700;color:var(--cafe-ink);" id="studio-recommended-banner">
+                        Smart Auto-Adapt selects the ideal workspace for any display.
+                    </span>
+                    <button type="button" class="btn btn-xs" style="background:var(--cafe-primary);color:#fff;border-radius:999px;font-weight:700;padding:3px 10px;" onclick="selectPosLayout('smart_auto')">
+                        Reset to Smart Auto
+                    </button>
+                </div>
+
+                <div class="stitch-layout-studio-grid mb-3" id="pos-studio-cards-grid"></div>
+
+                <div class="p-2" style="background:var(--cafe-surface-tonal);border-radius:12px;">
+                    <div style="font-size:11px;font-weight:800;color:var(--cafe-muted);margin-bottom:6px;">FINE-TUNE STRUCTURE OVERRIDES</div>
+                    <div class="row" style="row-gap:6px;">
+                        <div class="col-md-4">
+                            <label style="font-size:11px;font-weight:700;">Ordered List (Bill) Side</label>
+                            <select id="override-ticket-side" class="form-control form-control-sm" onchange="setPosLayoutOverride('ticketSide', this.value)">
+                                <option value="auto">Auto (Preset Default)</option>
+                                <option value="left">Left Side (Ordered Items Left)</option>
+                                <option value="right">Right Side (Ordered Items Right)</option>
+                                <option value="bottom">Bottom Dock (Full-Width Menu Top)</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label style="font-size:11px;font-weight:700;">Category Tabs Position</label>
+                            <select id="override-category-pos" class="form-control form-control-sm" onchange="setPosLayoutOverride('categoryPos', this.value)">
+                                <option value="auto">Auto (Preset Default)</option>
+                                <option value="left_rail">Left Side Tabs</option>
+                                <option value="right_rail">Right Side Tabs</option>
+                                <option value="top_bar">Horizontal Top Strip</option>
+                                <option value="hidden">Hide Categories</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label style="font-size:11px;font-weight:700;">Menu Item Style</label>
+                            <select id="override-density" class="form-control form-control-sm" onchange="setPosLayoutOverride('density', this.value)">
+                                <option value="auto">Auto (Preset Default)</option>
+                                <option value="micro">Micro Quick Keys (Max Items)</option>
+                                <option value="compact">Compact Boxes</option>
+                                <option value="standard">Classic Readable Cards</option>
+                                <option value="large">Large Touch Tiles</option>
+                                <option value="list_rows">Fast List Rows</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
             </div>
         </div>
     </div>
@@ -951,12 +1269,200 @@
     }
 
     const POS_UI_PREFS_KEY = 'dk_pos_ui_prefs_v1';
+    const POS_PRINT_PREFS_KEY = 'dk_pos_print_prefs_v1';
     let posUiPrefs = {
         showKitchen: false,
         showRushHour: false,
         showRateSlabs: true,
-        superCompact: false
+        superCompact: false,
+        showLayoutBar: true,
+        layoutPreset: 'smart_auto',
+        ticketSide: 'auto',
+        categoryPos: 'auto',
+        density: 'auto'
     };
+    let posPrintPrefs = {
+        format: '80mm',
+        transport: 'browser',
+        autoPrintOnPay: false
+    };
+
+    const POS_LAYOUT_PRESETS = [
+        { id: 'smart_auto', name: 'Smart Auto', tag: 'Auto Display Fit', desc: 'Auto-adapts menu, categories & bill dock to any screen size', wf: 'smart_auto' },
+        { id: 'left_ticket_right_menu', name: 'Left Bill · Right Menu', tag: 'Cashier Favorite', desc: 'Ordered items list on left, menu items & category tabs on right', wf: 'left_bill' },
+        { id: 'right_ticket_left_menu', name: 'Left Menu · Right Bill', tag: 'Cafe & Bakery', desc: 'Left category rail & compact menu boxes, live bill on right', wf: 'right_bill' },
+        { id: 'widescreen_three_col', name: '3-Col Pro Counter', tag: 'Widescreen POS', desc: 'Wide Left Category column, Center Menu, Right Order Ticket', wf: 'three_col' },
+        { id: 'top_tabs_spacious', name: 'Top Tabs Classic', tag: 'Restaurant / Retail', desc: 'Horizontal top category strip with classic readable cards', wf: 'top_tabs' },
+        { id: 'ultra_dense_keypad', name: 'Ultra-Dense Keys', tag: '60+ SKU Mart', desc: 'Micro quick-key tiles fitting maximum SKUs without scrolling', wf: 'micro' },
+        { id: 'fast_list_rows', name: 'Fast List Rows', tag: 'Wholesale / Depot', desc: 'Full-width crisp rows with SKU, stock, rate & quick stepper', wf: 'list_rows' },
+        { id: 'bottom_dock_kiosk', name: 'Top Menu · Bottom Bill', tag: 'Portrait Kiosk', desc: 'Full-width catalog on top with live docked bill at the bottom', wf: 'bottom_dock' },
+        { id: 'barcode_express', name: 'Barcode & Wide Bill', tag: 'Supermarket Scan', desc: 'Wide 44% left bill table + highlighted barcode/SKU scanner', wf: 'barcode_wide' },
+        { id: 'large_touch_handheld', name: 'Big Touch Tiles', tag: 'Sunmi / Handheld', desc: 'Oversized thumb-friendly tiles with clutter-free counter header', wf: 'big_touch' }
+    ];
+
+    function detectDisplayProfile() {
+        const w = window.innerWidth || document.documentElement.clientWidth || 1280;
+        const h = window.innerHeight || document.documentElement.clientHeight || 800;
+        const isPortrait = h > w;
+        if (w < 640) {
+            return { cls: 'handheld', label: 'Compact Phone', w, h, isPortrait, rec: ['large_touch_handheld', 'right_ticket_left_menu'] };
+        }
+        if (isPortrait) {
+            return { cls: 'portrait_kiosk', label: 'Portrait Kiosk', w, h, isPortrait: true, rec: ['bottom_dock_kiosk', 'left_ticket_right_menu'] };
+        }
+        if (w >= 1440) {
+            return { cls: 'widescreen', label: 'Widescreen Monitor', w, h, isPortrait: false, rec: ['widescreen_three_col', 'left_ticket_right_menu'] };
+        }
+        if (w >= 992) {
+            return { cls: 'desktop', label: 'Counter Display', w, h, isPortrait: false, rec: ['left_ticket_right_menu', 'right_ticket_left_menu'] };
+        }
+        return { cls: 'tablet', label: 'Compact Tablet', w, h, isPortrait: false, rec: ['left_ticket_right_menu', 'ultra_dense_keypad'] };
+    }
+
+    function resolveEffectiveLayout() {
+        const profile = detectDisplayProfile();
+        const req = posUiPrefs.layoutPreset || 'smart_auto';
+        let resolved = req;
+        if (req === 'smart_auto') {
+            if (profile.cls === 'handheld') resolved = 'large_touch_handheld';
+            else if (profile.cls === 'portrait_kiosk') resolved = 'bottom_dock_kiosk';
+            else if (profile.cls === 'widescreen') resolved = 'widescreen_three_col';
+            else resolved = 'right_ticket_left_menu';
+        }
+        const baseTicket = (resolved === 'left_ticket_right_menu' || resolved === 'barcode_express')
+            ? 'left'
+            : (resolved === 'bottom_dock_kiosk' ? 'bottom' : 'right');
+        const ticketSide = (posUiPrefs.ticketSide && posUiPrefs.ticketSide !== 'auto') ? posUiPrefs.ticketSide : baseTicket;
+
+        const baseCat = resolved === 'left_ticket_right_menu'
+            ? 'right_rail'
+            : ((resolved === 'top_tabs_spacious' || resolved === 'bottom_dock_kiosk' || resolved === 'barcode_express') ? 'top_bar' : 'left_rail');
+        const categoryPos = (posUiPrefs.categoryPos && posUiPrefs.categoryPos !== 'auto') ? posUiPrefs.categoryPos : baseCat;
+
+        const baseDensity = resolved === 'ultra_dense_keypad'
+            ? 'micro'
+            : (resolved === 'top_tabs_spacious'
+                ? 'standard'
+                : (resolved === 'fast_list_rows'
+                    ? 'list_rows'
+                    : (resolved === 'large_touch_handheld' ? 'large' : (posUiPrefs.superCompact ? 'micro' : 'compact'))));
+        const density = (posUiPrefs.density && posUiPrefs.density !== 'auto') ? posUiPrefs.density : baseDensity;
+
+        return { req, resolved, profile, ticketSide, categoryPos, density, minimalChrome: resolved === 'large_touch_handheld' };
+    }
+
+    function renderOnPageLayoutBar(eff) {
+        const bar = document.getElementById('pos-onpage-layout-bar');
+        const pillsWrap = document.getElementById('pos-onpage-layout-pills');
+        const badge = document.getElementById('pos-display-badge');
+        const flipBtn = document.getElementById('btn-flip-ticket-side');
+        if (!bar || !pillsWrap) return;
+
+        bar.style.display = posUiPrefs.showLayoutBar === false ? 'none' : 'flex';
+        if (badge) {
+            badge.innerHTML = `<i class="fa fa-desktop"></i> ${eff.profile.label} (${eff.profile.w}×${eff.profile.h})`;
+        }
+        if (flipBtn) {
+            flipBtn.innerHTML = `<i class="fa fa-exchange"></i> ${eff.ticketSide === 'left' ? 'Bill: Left' : (eff.ticketSide === 'bottom' ? 'Bill: Bottom' : 'Bill: Right')}`;
+        }
+        pillsWrap.innerHTML = POS_LAYOUT_PRESETS.map(p => `
+            <button type="button"
+                class="stitch-layout-chip ${(posUiPrefs.layoutPreset || 'smart_auto') === p.id ? 'active' : ''}"
+                data-layout-id="${p.id}"
+                onclick="selectPosLayout('${p.id}')">
+                ${p.name}
+            </button>
+        `).join('');
+    }
+
+    function renderWireframeMarkup(wf) {
+        if (wf === 'left_bill' || wf === 'barcode_wide') {
+            return `<div class="wf-box"><div class="wf-bill" style="width:${wf === 'barcode_wide' ? 20 : 15}px;"></div><div class="wf-menu"></div>${wf === 'left_bill' ? '<div class="wf-rail"></div>' : ''}</div>`;
+        }
+        if (wf === 'three_col') {
+            return `<div class="wf-box"><div class="wf-rail" style="width:9px;"></div><div class="wf-menu"></div><div class="wf-bill" style="width:14px;"></div></div>`;
+        }
+        if (wf === 'top_tabs') {
+            return `<div class="wf-box" style="flex-direction:column;"><div class="wf-rail" style="width:100%;height:6px;"></div><div style="display:flex;gap:3px;flex:1;"><div class="wf-menu"></div><div class="wf-bill" style="width:14px;"></div></div></div>`;
+        }
+        if (wf === 'bottom_dock') {
+            return `<div class="wf-box" style="flex-direction:column;"><div class="wf-menu" style="flex:6;"></div><div class="wf-bill" style="flex:4;width:100%;"></div></div>`;
+        }
+        if (wf === 'list_rows') {
+            return `<div class="wf-box"><div style="flex:1;display:flex;flex-direction:column;justify-content:space-between;"><div class="wf-menu" style="flex:none;height:6px;"></div><div class="wf-menu" style="flex:none;height:6px;"></div><div class="wf-menu" style="flex:none;height:6px;"></div></div><div class="wf-bill" style="width:14px;"></div></div>`;
+        }
+        return `<div class="wf-box"><div class="wf-rail"></div><div class="wf-menu"></div><div class="wf-bill" style="width:14px;"></div></div>`;
+    }
+
+    function openPosLayoutsModal() {
+        const eff = resolveEffectiveLayout();
+        const summary = document.getElementById('studio-display-summary');
+        const banner = document.getElementById('studio-recommended-banner');
+        const cards = document.getElementById('pos-studio-cards-grid');
+        if (summary) {
+            summary.textContent = `Detected: ${eff.profile.label} (${eff.profile.w}×${eff.profile.h}px, ${eff.profile.isPortrait ? 'Portrait' : 'Landscape'}) • ${catalogProducts.length} Menu Items`;
+        }
+        if (banner) {
+            const recNames = eff.profile.rec.map(id => POS_LAYOUT_PRESETS.find(p => p.id === id)?.name || id).join(' or ');
+            banner.innerHTML = `<i class="fa fa-magic" style="color:var(--cafe-primary);"></i> Recommended for your ${eff.profile.label}: <strong>${recNames}</strong>`;
+        }
+        if (cards) {
+            cards.innerHTML = POS_LAYOUT_PRESETS.map(p => {
+                const isActive = (posUiPrefs.layoutPreset || 'smart_auto') === p.id;
+                const isRec = eff.profile.rec.includes(p.id);
+                return `
+                    <div class="stitch-studio-card ${isActive ? 'active' : ''}" onclick="selectPosLayout('${p.id}')">
+                        ${renderWireframeMarkup(p.wf)}
+                        <div style="min-width:0;flex:1;">
+                            <div class="d-flex align-items-center justify-content-between" style="gap:4px;">
+                                <strong style="font-size:13px;color:var(--cafe-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${p.name}</strong>
+                                ${isRec ? '<span class="badge badge-pill" style="background:rgba(31,169,113,0.14);color:#1FA971;font-size:10px;">Recommended</span>' : ''}
+                            </div>
+                            <div style="font-size:10.5px;font-weight:800;color:var(--cafe-primary);">${p.tag}</div>
+                            <div style="font-size:11px;color:var(--cafe-muted);line-height:1.25;">${p.desc}</div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+        document.getElementById('override-ticket-side').value = posUiPrefs.ticketSide || 'auto';
+        document.getElementById('override-category-pos').value = posUiPrefs.categoryPos || 'auto';
+        document.getElementById('override-density').value = posUiPrefs.density || 'auto';
+        $('#posLayoutsModal').modal('show');
+    }
+
+    function persistPosUiPrefs() {
+        try {
+            localStorage.setItem(POS_UI_PREFS_KEY, JSON.stringify(posUiPrefs));
+        } catch (_) {}
+    }
+
+    function selectPosLayout(presetId) {
+        posUiPrefs.layoutPreset = presetId;
+        posUiPrefs.ticketSide = 'auto';
+        posUiPrefs.categoryPos = 'auto';
+        posUiPrefs.density = 'auto';
+        persistPosUiPrefs();
+        applyPosUiPrefs();
+        renderCatalog();
+        if ($('#posLayoutsModal').hasClass('show')) {
+            openPosLayoutsModal();
+        }
+    }
+
+    function flipTicketSideQuick() {
+        const eff = resolveEffectiveLayout();
+        posUiPrefs.ticketSide = eff.ticketSide === 'left' ? 'right' : 'left';
+        persistPosUiPrefs();
+        applyPosUiPrefs();
+    }
+
+    function setPosLayoutOverride(key, val) {
+        posUiPrefs[key] = val;
+        persistPosUiPrefs();
+        applyPosUiPrefs();
+        renderCatalog();
+    }
 
     function loadPosUiPrefs() {
         try {
@@ -964,10 +1470,37 @@
             if (raw) {
                 posUiPrefs = { ...posUiPrefs, ...JSON.parse(raw) };
             }
+            const printRaw = localStorage.getItem(POS_PRINT_PREFS_KEY);
+            if (printRaw) {
+                posPrintPrefs = { ...posPrintPrefs, ...JSON.parse(printRaw) };
+            }
+        } catch (_) {}
+    }
+
+    function savePosPrintPrefs() {
+        posPrintPrefs = {
+            format: document.getElementById('print-pref-format')?.value || '80mm',
+            transport: document.getElementById('print-pref-transport')?.value || 'browser',
+            autoPrintOnPay: Boolean(document.getElementById('print-pref-auto-pay')?.checked)
+        };
+        try {
+            localStorage.setItem(POS_PRINT_PREFS_KEY, JSON.stringify(posPrintPrefs));
         } catch (_) {}
     }
 
     function applyPosUiPrefs() {
+        const eff = resolveEffectiveLayout();
+        const shell = document.getElementById('stitch-pos-shell');
+        if (shell) {
+            shell.className = 'stitch-pos-shell ' +
+                `pos-layout-${eff.resolved} ` +
+                `pos-ticket-${eff.ticketSide} ` +
+                `pos-cat-${eff.categoryPos} ` +
+                `pos-density-${eff.density}` +
+                (eff.minimalChrome ? ' pos-minimal-chrome' : '');
+        }
+        renderOnPageLayoutBar(eff);
+
         const showKitchen = Boolean(posUiPrefs.showKitchen);
         const showRushHour = Boolean(posUiPrefs.showRushHour);
         const showRateSlabs = Boolean(posUiPrefs.showRateSlabs);
@@ -1006,7 +1539,7 @@
             if (tierGroup) tierGroup.style.display = showRateSlabs ? 'flex' : 'none';
         }
         if (grid) {
-            grid.classList.toggle('super-compact', superCompact);
+            grid.classList.toggle('super-compact', superCompact || eff.density === 'micro');
         }
         if (rushSection) {
             rushSection.style.display = showRushHour ? 'block' : 'none';
@@ -1020,20 +1553,23 @@
         document.getElementById('pref-show-rush-hour').checked = Boolean(posUiPrefs.showRushHour);
         document.getElementById('pref-show-rate-slabs').checked = Boolean(posUiPrefs.showRateSlabs);
         document.getElementById('pref-super-compact').checked = Boolean(posUiPrefs.superCompact);
+        const layoutBarCheck = document.getElementById('pref-show-layout-bar');
+        if (layoutBarCheck) layoutBarCheck.checked = posUiPrefs.showLayoutBar !== false;
         $('#posCustomizeModal').modal('show');
     }
 
     function savePosUiPrefsFromModal() {
         posUiPrefs = {
+            ...posUiPrefs,
             showKitchen: Boolean(document.getElementById('pref-show-kitchen')?.checked),
             showRushHour: Boolean(document.getElementById('pref-show-rush-hour')?.checked),
             showRateSlabs: Boolean(document.getElementById('pref-show-rate-slabs')?.checked),
-            superCompact: Boolean(document.getElementById('pref-super-compact')?.checked)
+            superCompact: Boolean(document.getElementById('pref-super-compact')?.checked),
+            showLayoutBar: Boolean(document.getElementById('pref-show-layout-bar')?.checked)
         };
-        try {
-            localStorage.setItem(POS_UI_PREFS_KEY, JSON.stringify(posUiPrefs));
-        } catch (_) {}
+        persistPosUiPrefs();
         applyPosUiPrefs();
+        renderCatalog();
     }
 
     function selectCategory(catId, btn) {
@@ -1190,25 +1726,57 @@
             return;
         }
 
+        const density = resolveEffectiveLayout().density;
+
         grid.innerHTML = filtered.map(item => {
             const qty = getCartQty(item.id);
             const stock = Number(item.stock_qty ?? 0);
             const isSoldOut = item.in_stock === false;
             const price = tierPrice(item);
+
+            if (density === 'list_rows') {
+                return `
+                    <div class="stitch-product-row ${qty > 0 ? 'in-cart' : ''} ${isSoldOut ? 'sold-out' : ''}"
+                         onclick="${isSoldOut ? '' : `addToCart(${item.id}, 1)`}">
+                        <div class="d-flex align-items-center" style="gap:8px;min-width:0;flex:1;">
+                            ${item.code ? `<span style="font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:6px;background:var(--cafe-surface-tonal);color:var(--cafe-muted);white-space:nowrap;">${item.code}</span>` : ''}
+                            <span style="font-weight:800;font-size:13.5px;color:var(--cafe-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${item.name}</span>
+                            <span style="font-size:10.5px;font-weight:700;color:var(--cafe-muted);white-space:nowrap;">
+                                ${isSoldOut ? 'Sold Out' : (item.type === 'service' ? 'Prep' : `${stock.toFixed(0)} left`)}
+                            </span>
+                        </div>
+                        <div class="d-flex align-items-center" style="gap:10px;flex-shrink:0;">
+                            <span style="font-weight:800;font-size:14.5px;color:var(--cafe-primary);">₹${price.toFixed(0)}</span>
+                            ${qty > 0 ? `
+                                <div class="stitch-stepper" onclick="event.stopPropagation();">
+                                    <button type="button" class="stitch-step-btn" onclick="addToCart(${item.id}, -1)">-</button>
+                                    <span style="font-weight:800;font-size:12px;min-width:16px;text-align:center;">${formatQty(qty)}</span>
+                                    <button type="button" class="stitch-step-btn plus" onclick="addToCart(${item.id}, 1)">+</button>
+                                </div>
+                            ` : `
+                                <button type="button" class="stitch-step-btn plus" onclick="event.stopPropagation(); addToCart(${item.id}, 1)">+</button>
+                            `}
+                        </div>
+                    </div>
+                `;
+            }
+
+            const isMicro = density === 'micro';
+            const isLarge = density === 'large';
             return `
                 <div class="stitch-product-card ${qty > 0 ? 'in-cart' : ''} ${isSoldOut ? 'sold-out' : ''}"
                      onclick="${isSoldOut ? '' : `addToCart(${item.id}, 1)`}">
                     <div class="d-flex justify-content-between align-items-center" style="gap:4px;">
-                        <span style="font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;background:var(--cafe-surface-tonal);color:var(--cafe-muted);white-space:nowrap;">
-                            ${isSoldOut ? 'Sold Out' : (item.type === 'service' ? 'Prep' : `${stock.toFixed(0)} left`)}
+                        <span style="font-size:${isMicro ? '9.5px' : '10px'};font-weight:700;padding:1px 6px;border-radius:999px;background:var(--cafe-surface-tonal);color:var(--cafe-muted);white-space:nowrap;">
+                            ${isSoldOut ? 'Sold Out' : (isMicro && item.code ? item.code : (item.type === 'service' ? 'Prep' : `${stock.toFixed(0)} left`))}
                         </span>
-                        <span style="font-size:10px;font-weight:700;color:var(--cafe-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${item.code || ''}</span>
+                        ${!isMicro ? `<span style="font-size:10px;font-weight:700;color:var(--cafe-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${item.code || ''}</span>` : ''}
                     </div>
-                    <div style="margin: 5px 0 6px;">
-                        <div style="font-weight:800;font-size:12.5px;color:var(--cafe-ink);line-height:1.2;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${item.name}</div>
+                    <div style="margin: ${isMicro ? '3px 0' : '5px 0 6px'};">
+                        <div style="font-weight:800;font-size:${isLarge ? '14.5px' : (isMicro ? '11.5px' : '12.5px')};color:var(--cafe-ink);line-height:1.2;display:-webkit-box;-webkit-line-clamp:${isMicro ? 1 : 2};-webkit-box-orient:vertical;overflow:hidden;">${item.name}</div>
                     </div>
                     <div class="d-flex justify-content-between align-items-center" style="gap:4px;">
-                        <span style="font-weight:800;font-size:14px;color:var(--cafe-primary);">₹${price.toFixed(0)}</span>
+                        <span style="font-weight:800;font-size:${isLarge ? '17px' : (isMicro ? '12.5px' : '14px')};color:var(--cafe-primary);">₹${price.toFixed(0)}</span>
                         ${qty > 0 ? `
                             <div class="stitch-stepper" onclick="event.stopPropagation();">
                                 <button type="button" class="stitch-step-btn" onclick="addToCart(${item.id}, -1)">-</button>
@@ -1400,7 +1968,11 @@
 
             lastCompletedOrder = json.data;
             clearPosCart();
-            alert(`${hold ? 'Order Held / Sent to KOT' : 'POS Bill Posted to ERP Ledger'}!\nReference: ${lastCompletedOrder.reference_no}\nTotal: ₹${Number(lastCompletedOrder.grand_total).toFixed(2)}`);
+            if (!hold && posPrintPrefs.autoPrintOnPay) {
+                await instantPrintPosReceipt();
+            } else {
+                alert(`${hold ? 'Order Held / Sent to KOT' : 'POS Bill Posted to ERP Ledger'}!\nReference: ${lastCompletedOrder.reference_no}\nTotal: ₹${Number(lastCompletedOrder.grand_total).toFixed(2)}`);
+            }
         } catch (err) {
             alert('POS Error: ' + err.message);
         } finally {
@@ -1486,11 +2058,32 @@
 
     function openPrintStudioModal(format = '80mm') {
         selectedPrintFormat = format;
+        const fmtSel = document.getElementById('print-pref-format');
+        const trSel = document.getElementById('print-pref-transport');
+        const autoChk = document.getElementById('print-pref-auto-pay');
+        if (fmtSel) fmtSel.value = posPrintPrefs.format || '80mm';
+        if (trSel) trSel.value = posPrintPrefs.transport || 'browser';
+        if (autoChk) autoChk.checked = Boolean(posPrintPrefs.autoPrintOnPay);
         document.querySelectorAll('#print-format-pills .stitch-cat-pill').forEach(b => {
             b.classList.toggle('active', b.dataset.fmt === format);
         });
         renderPrintStudio();
         $('#printStudioModal').modal('show');
+    }
+
+    async function instantPrintPosReceipt() {
+        const ctx = buildPrintItemsContext();
+        if (!ctx.items.length) {
+            alert('Add items to cart or complete a bill before instant print.');
+            return;
+        }
+        selectedPrintFormat = posPrintPrefs.format || '80mm';
+        renderPrintStudio();
+        if (posPrintPrefs.transport === 'serial' && ('serial' in navigator)) {
+            await executeDirectSerialPrint();
+        } else {
+            await executeThermalPrint();
+        }
     }
 
     function selectPrintFormat(format, btn) {
@@ -1782,8 +2375,17 @@
     }
 
     function printLastOrderReceipt() {
-        openPrintStudioModal('80mm');
+        instantPrintPosReceipt();
     }
+
+    let posResizeTimer = null;
+    window.addEventListener('resize', function () {
+        clearTimeout(posResizeTimer);
+        posResizeTimer = setTimeout(function () {
+            applyPosUiPrefs();
+            renderCatalog();
+        }, 120);
+    });
 
     document.addEventListener('DOMContentLoaded', function () {
         loadPosUiPrefs();
