@@ -25,6 +25,10 @@ class ProductionReadinessAuditTest extends TestCase
         $res->assertDontSee('driver123', false);
         $res->assertDontSee('cashier123', false);
         $res->assertDontSee('agent123', false);
+
+        // Protected web routes redirect cleanly to /login instead of throwing install-step-1 500
+        $guestWater = $this->get('/water-logistics');
+        $guestWater->assertRedirect(route('login'));
     }
 
     public function test_optech_master_seeder_uses_dynamic_company_code_not_hardcoded_mj_prefix(): void

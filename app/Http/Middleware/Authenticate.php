@@ -14,10 +14,13 @@ class Authenticate extends Middleware
      */
     protected function redirectTo($request)
     {
-        if(!config('database.connections.zoloerp_landlord') && empty(env('DB_DATABASE'))) {
+        $configuredDb = config('database.connections.' . config('database.default', 'mysql') . '.database');
+        if (!config('database.connections.zoloerp_landlord')
+            && empty($configuredDb)
+            && \Illuminate\Support\Facades\Route::has('install-step-1')) {
             return route('install-step-1');
         }
-        if (! $request->expectsJson()) {
+        if (!$request->expectsJson()) {
             return route('login');
         }
     }
