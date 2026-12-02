@@ -447,7 +447,8 @@ class CustomerController extends Controller
         if($role->hasPermissionTo('customers-add')){
             $lims_customer_group_all = CustomerGroup::where('is_active',true)->get();
             $custom_fields = CustomField::where('belongs_to', 'customer')->get();
-            return view('backend.customer.create', compact('lims_customer_group_all', 'custom_fields'));
+            $areas = \App\Models\Area::where('is_active', true)->orderBy('name')->get();
+            return view('backend.customer.create', compact('lims_customer_group_all', 'custom_fields', 'areas'));
         }
         else
             return redirect()->back()->with('not_permitted', __('db.Sorry! You are not allowed to access this module'));
@@ -455,7 +456,14 @@ class CustomerController extends Controller
 
     public function store(Request $request)
     {
-        $request->validate(['credit_days' => 'nullable|integer|min:0|max:3650', 'search_alias' => 'nullable|string|max:100']);
+        $request->validate([
+            'credit_days' => 'nullable|integer|min:0|max:3650',
+            'search_alias' => 'nullable|string|max:100',
+            'area_id' => 'nullable|integer',
+            'latitude' => 'nullable|numeric|between:-90,90',
+            'longitude' => 'nullable|numeric|between:-180,180',
+            'geofence_radius' => 'nullable|numeric|min:10|max:5000',
+        ]);
         $this->validate($request, [
             'phone_number' => \App\Support\CompanyUnique::rules('customers'),
             'tax_no' => \App\Services\Tax\Gstin::rule(),
@@ -574,7 +582,7 @@ class CustomerController extends Controller
             ]);
         }
 
-        if($customer_data['pos'])
+        if ($request->boolean('pos'))
             return $customerInfo;
         else
             return redirect('customer')->with('create_message', $message);
@@ -642,7 +650,8 @@ class CustomerController extends Controller
             $lims_customer_data = Customer::findOrFail($id);
             $lims_customer_group_all = CustomerGroup::where('is_active',true)->get();
             $custom_fields = CustomField::where('belongs_to', 'customer')->get();
-            return view('backend.customer.edit', compact('lims_customer_data','lims_customer_group_all', 'custom_fields'));
+            $areas = \App\Models\Area::where('is_active', true)->orderBy('name')->get();
+            return view('backend.customer.edit', compact('lims_customer_data','lims_customer_group_all', 'custom_fields', 'areas'));
         }
         else
             return redirect()->back()->with('not_permitted', __('db.Sorry! You are not allowed to access this module'));
@@ -650,7 +659,14 @@ class CustomerController extends Controller
 
     public function update(Request $request, $id)
     {
-        $request->validate(['credit_days' => 'nullable|integer|min:0|max:3650', 'search_alias' => 'nullable|string|max:100']);
+        $request->validate([
+            'credit_days' => 'nullable|integer|min:0|max:3650',
+            'search_alias' => 'nullable|string|max:100',
+            'area_id' => 'nullable|integer',
+            'latitude' => 'nullable|numeric|between:-90,90',
+            'longitude' => 'nullable|numeric|between:-180,180',
+            'geofence_radius' => 'nullable|numeric|min:10|max:5000',
+        ]);
         $this->validate($request, [
             'phone_number' => \App\Support\CompanyUnique::rules('customers', (int) $id),
             'tax_no' => \App\Services\Tax\Gstin::rule(),

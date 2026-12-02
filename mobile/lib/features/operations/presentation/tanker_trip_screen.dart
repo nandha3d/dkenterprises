@@ -304,6 +304,12 @@ class _TankerTripScreenState extends ConsumerState<TankerTripScreen> {
           }
         }
 
+        if (mData['customers'] is List && _customers.isEmpty) {
+          _customers = (mData['customers'] as List)
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        }
         if (mData['pending_trips'] is List) {
           _pendingTrips = (mData['pending_trips'] as List)
               .whereType<Map>()
@@ -2123,37 +2129,70 @@ class _TankerTripScreenState extends ConsumerState<TankerTripScreen> {
             ],
           ),
           const SizedBox(height: 12),
-          if (_customers.isNotEmpty) ...[
-            SizedBox(
-              height: 36,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: _customers.take(10).length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (context, idx) {
-                  final c = _customers[idx];
-                  final cid = int.tryParse((c['id'] ?? '').toString());
-                  final name = (c['name'] ?? '').toString();
-                  final isSelected = cid != null && cid == _selectedCustomerId;
-                  return ChoiceChip(
-                    selected: isSelected,
-                    label: Text(name, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
-                    onSelected: (_) {
-                      setState(() {
-                        _selectedCustomerId = cid;
-                        _customerController.text = name;
-                        final addr = (c['address'] ?? c['city'] ?? '').toString();
-                        if (addr.isNotEmpty) {
-                          _destinationController.text = addr;
-                        }
-                      });
-                    },
-                  );
-                },
+          Row(
+            children: [
+              Expanded(
+                child: _customers.isNotEmpty
+                    ? DropdownButtonFormField<int>(
+                        value: _customers.any((c) => int.tryParse((c['id'] ?? '').toString()) == _selectedCustomerId)
+                            ? _selectedCustomerId
+                            : null,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Select Customer',
+                          prefixIcon: Icon(Icons.people_alt_rounded, size: 18),
+                          isDense: true,
+                        ),
+                        items: _customers
+                            .map((c) {
+                              final cid = int.tryParse((c['id'] ?? '').toString());
+                              if (cid == null) return null;
+                              final name = (c['name'] ?? 'Customer').toString();
+                              final phone = (c['phone'] ?? c['phone_number'] ?? '').toString();
+                              return DropdownMenuItem<int>(
+                                value: cid,
+                                child: Text(
+                                  phone.isNotEmpty ? '$name ($phone)' : name,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              );
+                            })
+                            .whereType<DropdownMenuItem<int>>()
+                            .toList(),
+                        onChanged: (cid) {
+                          if (cid == null) return;
+                          for (final c in _customers) {
+                            if (int.tryParse((c['id'] ?? '').toString()) == cid) {
+                              setState(() {
+                                _selectedCustomerId = cid;
+                                _customerController.text = (c['name'] ?? '').toString();
+                                final addr = (c['address'] ?? c['city'] ?? '').toString();
+                                if (addr.isNotEmpty) {
+                                  _destinationController.text = addr;
+                                }
+                              });
+                              break;
+                            }
+                          }
+                        },
+                      )
+                    : Text(
+                        'No saved customers yet for this company.',
+                        style: TextStyle(fontSize: 12, color: skin.muted),
+                      ),
               ),
-            ),
-            const SizedBox(height: 8),
-          ],
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  await context.push('/customers/new');
+                  if (mounted) _fetchCustomers();
+                },
+                icon: const Icon(Icons.add_location_alt_rounded, size: 16),
+                label: const Text('+ Add'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
           TextFormField(
             controller: _customerController,
             decoration: const InputDecoration(

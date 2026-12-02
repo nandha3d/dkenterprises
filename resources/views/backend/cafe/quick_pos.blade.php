@@ -54,27 +54,30 @@
         background: var(--cafe-canvas);
         color: var(--cafe-ink);
         min-height: calc(100vh - 64px);
-        padding: 16px;
+        padding: 10px 12px;
     }
 
     .stitch-pos-grid {
         display: grid;
-        grid-template-columns: minmax(0, 1.7fr) minmax(340px, 1fr);
-        gap: 16px;
-        align-items: start;
+        grid-template-columns: minmax(0, 1fr) 356px;
+        gap: 12px;
+        align-items: stretch;
+        height: calc(100vh - 134px);
+        min-height: 540px;
     }
 
     @media (max-width: 991px) {
         .stitch-pos-grid {
             grid-template-columns: 1fr;
+            height: auto;
         }
     }
 
     .stitch-card {
         background: var(--cafe-surface);
-        border-radius: 20px;
+        border-radius: 16px;
         border: 1px solid var(--cafe-hairline);
-        box-shadow: 0 4px 16px rgba(43, 27, 20, 0.04);
+        box-shadow: 0 3px 12px rgba(43, 27, 20, 0.04);
     }
 
     .stitch-header-bar {
@@ -82,9 +85,107 @@
         flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
-        gap: 12px;
-        padding: 14px 18px;
-        margin-bottom: 14px;
+        gap: 10px;
+        padding: 8px 14px;
+        margin-bottom: 10px;
+    }
+
+    .stitch-left-pane {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        height: 100%;
+        min-height: 0;
+    }
+
+    .stitch-catalog-split {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        gap: 10px;
+        align-items: stretch;
+    }
+
+    .stitch-cat-rail {
+        width: 142px;
+        flex-shrink: 0;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        padding: 6px;
+        background: var(--cafe-surface);
+        border: 1px solid var(--cafe-hairline);
+        border-radius: 16px;
+    }
+
+    .stitch-cat-tab {
+        width: 100%;
+        text-align: left;
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--cafe-ink);
+        padding: 8px 9px;
+        border-radius: 11px;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        transition: all 0.14s ease;
+    }
+
+    .stitch-cat-tab:hover {
+        background: var(--cafe-surface-tonal);
+    }
+
+    .stitch-cat-tab.active {
+        background: var(--cafe-primary);
+        color: #FFFFFF;
+        box-shadow: 0 2px 8px rgba(194, 84, 45, 0.25);
+    }
+
+    .stitch-cat-count {
+        font-size: 10px;
+        font-weight: 800;
+        padding: 1px 6px;
+        border-radius: 999px;
+        background: rgba(43, 27, 20, 0.08);
+        color: var(--cafe-muted);
+        flex-shrink: 0;
+    }
+
+    .stitch-cat-tab.active .stitch-cat-count {
+        background: rgba(255, 255, 255, 0.22);
+        color: #FFFFFF;
+    }
+
+    .stitch-products-pane {
+        flex: 1;
+        min-width: 0;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        overflow: hidden;
+    }
+
+    @media (max-width: 767px) {
+        .stitch-catalog-split {
+            flex-direction: column;
+        }
+        .stitch-cat-rail {
+            width: 100%;
+            flex-direction: row;
+            overflow-x: auto;
+            overflow-y: hidden;
+        }
+        .stitch-cat-tab {
+            width: auto;
+            white-space: nowrap;
+        }
     }
 
     .stitch-badge-mint {
@@ -190,31 +291,44 @@
     }
 
     .stitch-menu-grid {
+        flex: 1;
+        min-height: 0;
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
-        gap: 12px;
-        max-height: calc(100vh - 330px);
+        grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+        gap: 8px;
+        align-content: start;
         overflow-y: auto;
         padding-right: 4px;
+    }
+
+    .stitch-menu-grid.super-compact {
+        grid-template-columns: repeat(auto-fill, minmax(106px, 1fr));
+        gap: 6px;
     }
 
     .stitch-product-card {
         background: var(--cafe-surface);
         border: 1.5px solid var(--cafe-hairline);
-        border-radius: 18px;
-        padding: 14px;
+        border-radius: 13px;
+        padding: 8px 10px;
         display: flex;
         flex-direction: column;
         justify-content: space-between;
-        min-height: 142px;
+        min-height: 84px;
         cursor: pointer;
         transition: all 0.14s ease;
         position: relative;
     }
 
+    .stitch-menu-grid.super-compact .stitch-product-card {
+        min-height: 70px;
+        padding: 6px 8px;
+        border-radius: 11px;
+    }
+
     .stitch-product-card:hover {
         border-color: var(--cafe-primary);
-        box-shadow: 0 6px 16px rgba(194, 84, 45, 0.08);
+        box-shadow: 0 4px 12px rgba(194, 84, 45, 0.08);
     }
 
     .stitch-product-card.in-cart {
@@ -231,21 +345,21 @@
     .stitch-stepper {
         display: inline-flex;
         align-items: center;
-        gap: 8px;
+        gap: 5px;
         background: var(--cafe-surface-tonal);
         border-radius: 999px;
-        padding: 3px 6px;
+        padding: 2px 5px;
     }
 
     .stitch-step-btn {
-        width: 26px;
-        height: 26px;
+        width: 22px;
+        height: 22px;
         border-radius: 50%;
         border: none;
         background: var(--cafe-surface);
         color: var(--cafe-primary);
         font-weight: 800;
-        font-size: 15px;
+        font-size: 13px;
         line-height: 1;
         cursor: pointer;
         display: inline-flex;
@@ -260,17 +374,18 @@
 
     .stitch-cart-panel {
         position: sticky;
-        top: 16px;
+        top: 10px;
         display: flex;
         flex-direction: column;
-        max-height: calc(100vh - 96px);
+        height: 100%;
+        min-height: 0;
     }
 
     .stitch-cart-items {
         flex: 1;
+        min-height: 120px;
         overflow-y: auto;
-        max-height: 340px;
-        padding: 12px 16px;
+        padding: 10px 14px;
     }
 
     .stitch-cart-row {
@@ -337,17 +452,20 @@
         </div>
 
         <div class="d-flex align-items-center flex-wrap" style="gap: 8px;">
-            <button type="button" class="btn btn-sm" style="background:var(--cafe-surface-tonal);color:var(--cafe-ink);border-radius:999px;font-weight:700;padding:7px 14px;" onclick="openPrintStudioModal('80mm')">
+            <button type="button" id="btn-customize-pos" class="btn btn-sm" style="background:var(--cafe-surface-tonal);color:var(--cafe-ink);border-radius:999px;font-weight:700;padding:6px 12px;" onclick="openPosCustomizeModal()">
+                <i class="fa fa-sliders"></i> Customize POS
+            </button>
+            <button type="button" class="btn btn-sm" style="background:var(--cafe-surface-tonal);color:var(--cafe-ink);border-radius:999px;font-weight:700;padding:6px 12px;" onclick="openPrintStudioModal('80mm')">
                 <i class="fa fa-qrcode"></i> Print &amp; Label Studio
             </button>
-            <button type="button" class="btn btn-sm" style="background:var(--cafe-surface-tonal);color:var(--cafe-ink);border-radius:999px;font-weight:700;padding:7px 14px;" onclick="openShiftModal()">
+            <button type="button" class="btn btn-sm" style="background:var(--cafe-surface-tonal);color:var(--cafe-ink);border-radius:999px;font-weight:700;padding:6px 12px;" onclick="openShiftModal()">
                 <i class="fa fa-calculator"></i>
                 <span id="btn-shift-label">{{ $activeShift ? 'Shift / X-Z Drawer' : 'Open Drawer Shift' }}</span>
             </button>
-            <button type="button" class="btn btn-sm" style="background:var(--cafe-surface-tonal);color:var(--cafe-ink);border-radius:999px;font-weight:700;padding:7px 14px;" onclick="loadHeldOrdersModal()">
+            <button type="button" class="btn btn-sm" style="background:var(--cafe-surface-tonal);color:var(--cafe-ink);border-radius:999px;font-weight:700;padding:6px 12px;" onclick="loadHeldOrdersModal()">
                 <i class="fa fa-pause-circle"></i> Held &amp; Recent Bills
             </button>
-            <a href="{{ route('cafe.index') }}" class="btn btn-sm" style="background:var(--cafe-ink);color:#fff;border-radius:999px;font-weight:700;padding:7px 14px;">
+            <a href="{{ route('cafe.index') }}" id="btn-kitchen-hub" class="btn btn-sm" style="background:var(--cafe-ink);color:#fff;border-radius:999px;font-weight:700;padding:6px 12px;display:none;">
                 <i class="fa fa-columns"></i> Kitchen &amp; Ops Hub
             </a>
         </div>
@@ -355,20 +473,20 @@
 
     <!-- Tablet / Desktop 2-Pane Split Layout -->
     <div class="stitch-pos-grid">
-        <!-- LEFT PANE: Order Controls, Rush Hour Strip & Menu Catalog -->
-        <div class="d-flex flex-column" style="gap: 12px;">
-            <!-- Order Type + Customer + Table + Search Bar -->
-            <div class="stitch-card" style="padding: 14px;">
-                <div class="row align-items-center" style="row-gap: 10px;">
-                    <div class="col-lg-5 col-md-12">
-                        <div class="stitch-segmented" id="order-type-group">
-                            <button type="button" class="stitch-seg-btn active" data-type="dine_in" onclick="setOrderType('dine_in', this)">Dine-In</button>
-                            <button type="button" class="stitch-seg-btn" data-type="takeaway" onclick="setOrderType('takeaway', this)">Takeaway</button>
-                            <button type="button" class="stitch-seg-btn" data-type="delivery" onclick="setOrderType('delivery', this)">Delivery</button>
+        <!-- LEFT PANE: Compact Order Controls + Side Category Rail + Top-to-Bottom Product Boxes -->
+        <div class="stitch-left-pane">
+            <!-- Order Type + Customer + Table + Warehouse + Search Bar -->
+            <div class="stitch-card" style="padding: 8px 12px;">
+                <div class="row align-items-center" style="row-gap: 6px;">
+                    <div class="col-xl-3 col-lg-5 col-md-12">
+                        <div class="stitch-segmented" id="order-type-group" style="padding:3px;">
+                            <button type="button" class="stitch-seg-btn active" style="padding:5px 8px;font-size:12px;" data-type="dine_in" onclick="setOrderType('dine_in', this)">Dine-In</button>
+                            <button type="button" class="stitch-seg-btn" style="padding:5px 8px;font-size:12px;" data-type="takeaway" onclick="setOrderType('takeaway', this)">Takeaway</button>
+                            <button type="button" class="stitch-seg-btn" style="padding:5px 8px;font-size:12px;" data-type="delivery" onclick="setOrderType('delivery', this)">Delivery</button>
                         </div>
                     </div>
-                    <div class="col-lg-3 col-md-6">
-                        <select id="pos-customer-select" class="form-control" style="border-radius:12px;border-color:var(--cafe-hairline);font-weight:600;font-size:13px;height:40px;" onchange="recalculateTotals()">
+                    <div class="col-xl-3 col-lg-4 col-md-6">
+                        <select id="pos-customer-select" class="form-control" style="border-radius:10px;border-color:var(--cafe-hairline);font-weight:600;font-size:12px;height:36px;" onchange="recalculateTotals()">
                             @forelse($posCustomers as $cust)
                                 <option value="{{ $cust['id'] }}"
                                     data-credit-limit="{{ (float)($cust['credit_limit'] ?? 0) }}"
@@ -381,8 +499,8 @@
                             @endforelse
                         </select>
                     </div>
-                    <div class="col-lg-4 col-md-6">
-                        <select id="pos-table-select" class="form-control" style="border-radius:12px;border-color:var(--cafe-hairline);font-weight:600;font-size:13px;height:40px;">
+                    <div class="col-xl-2 col-lg-3 col-md-6" id="pos-table-wrap" style="display:none;">
+                        <select id="pos-table-select" class="form-control" style="border-radius:10px;border-color:var(--cafe-hairline);font-weight:600;font-size:12px;height:36px;">
                             <option value="">&#127869; Counter / No Table</option>
                             @foreach($posTables as $tbl)
                                 <option value="{{ $tbl['id'] }}">
@@ -391,41 +509,8 @@
                             @endforeach
                         </select>
                     </div>
-                </div>
-
-                <!-- Rate Slab Selector + Fast Bill vs KOT First (SensiblePOS Parity) -->
-                <div class="d-flex align-items-center justify-content-between flex-wrap mt-2 pt-2" style="gap: 8px; border-top: 1px dashed var(--cafe-hairline);">
-                    <div class="d-flex align-items-center flex-wrap" id="price-tier-group" style="gap: 6px;">
-                        <span style="font-size:11px;font-weight:800;color:var(--cafe-muted);letter-spacing:0.04em;">RATE SLAB:</span>
-                        @foreach($posPriceTiers as $tierName => $tierMult)
-                            <button type="button"
-                                class="stitch-cat-pill {{ $tierName === 'Retail MRP' ? 'active' : '' }}"
-                                style="padding:4px 12px;font-size:12px;"
-                                data-tier="{{ $tierName }}"
-                                onclick="setPriceTier('{{ $tierName }}', this)">
-                                {{ $tierName }}
-                            </button>
-                        @endforeach
-                    </div>
-                    <button type="button" id="btn-billing-mode" class="btn btn-sm" style="background:var(--cafe-surface-tonal);border:1px solid var(--cafe-hairline);border-radius:999px;font-weight:800;font-size:12px;padding:4px 12px;color:var(--cafe-ink);" onclick="toggleKotFirstMode()">
-                        <i class="fa fa-bolt" id="billing-mode-icon"></i> <span id="billing-mode-label">Mode: Fast Bill</span>
-                    </button>
-                </div>
-
-                <!-- Search + Barcode + Warehouse -->
-                <div class="row mt-2" style="row-gap: 8px;">
-                    <div class="col-md-8">
-                        <div class="input-group">
-                            <div class="input-group-prepend">
-                                <span class="input-group-text" style="background:var(--cafe-surface-tonal);border-color:var(--cafe-hairline);border-radius:12px 0 0 12px;">
-                                    <i class="fa fa-search" style="color:var(--cafe-primary);"></i>
-                                </span>
-                            </div>
-                            <input type="text" id="pos-search-input" class="form-control" placeholder="Search menu items, SKU code, or scan barcode + Enter..." style="border-color:var(--cafe-hairline);border-radius:0 12px 12px 0;font-weight:600;height:40px;" oninput="renderCatalog()" onkeydown="handleSearchEnter(event)">
-                        </div>
-                    </div>
-                    <div class="col-md-4">
-                        <select id="pos-warehouse-select" class="form-control" style="border-radius:12px;border-color:var(--cafe-hairline);font-weight:600;font-size:13px;height:40px;">
+                    <div class="col-xl-2 col-lg-6 col-md-6">
+                        <select id="pos-warehouse-select" class="form-control" style="border-radius:10px;border-color:var(--cafe-hairline);font-weight:600;font-size:12px;height:36px;">
                             @foreach($warehouses as $wh)
                                 <option value="{{ $wh->id }}" {{ $wh->id == $activeWarehouseId ? 'selected' : '' }}>
                                     &#127970; {{ $wh->name }}
@@ -433,35 +518,72 @@
                             @endforeach
                         </select>
                     </div>
-                </div>
-            </div>
-
-            <!-- Category Filter Pills -->
-            <div class="stitch-cat-strip" id="pos-category-strip">
-                <button type="button" class="stitch-cat-pill active" data-cat="all" onclick="selectCategory('all', this)">
-                    All Menu ({{ count($posProducts) }})
-                </button>
-                @foreach($posCategories as $cat)
-                    <button type="button" class="stitch-cat-pill" data-cat="{{ $cat['id'] }}" onclick="selectCategory('{{ $cat['id'] }}', this)">
-                        {{ $cat['name'] }}
-                    </button>
-                @endforeach
-            </div>
-
-            <!-- Rush Hour Super-Fast Strip (Stitch C-02) -->
-            <div class="stitch-card" style="padding: 12px 14px;" id="rush-hour-section">
-                <div class="d-flex align-items-center justify-content-between mb-2">
-                    <div class="d-flex align-items-center" style="gap: 6px;">
-                        <span style="color:var(--cafe-primary);font-size:16px;">&#9889;</span>
-                        <span style="font-weight:800;font-size:14px;color:var(--cafe-ink);">Rush Hour Super-Fast</span>
+                    <div class="col-xl-4 col-lg-6 col-md-6" id="pos-search-wrap">
+                        <div class="input-group input-group-sm">
+                            <div class="input-group-prepend">
+                                <span class="input-group-text" style="background:var(--cafe-surface-tonal);border-color:var(--cafe-hairline);border-radius:10px 0 0 10px;">
+                                    <i class="fa fa-search" style="color:var(--cafe-primary);"></i>
+                                </span>
+                            </div>
+                            <input type="text" id="pos-search-input" class="form-control" placeholder="Search item, SKU or barcode..." style="border-color:var(--cafe-hairline);border-radius:0 10px 10px 0;font-weight:600;height:36px;font-size:12px;" oninput="renderCatalog()" onkeydown="handleSearchEnter(event)">
+                        </div>
                     </div>
-                    <span class="stitch-badge-honey">Top Sellers &bull; 1-Tap Add</span>
                 </div>
-                <div class="stitch-rush-grid" id="rush-hour-grid"></div>
+
+                <!-- Rate Slab Selector + Fast Bill vs KOT First (Customizable) -->
+                <div class="d-flex align-items-center justify-content-between flex-wrap mt-2 pt-2" id="price-tier-row" style="gap: 6px; border-top: 1px dashed var(--cafe-hairline);">
+                    <div class="d-flex align-items-center flex-wrap" id="price-tier-group" style="gap: 5px;">
+                        <span style="font-size:10px;font-weight:800;color:var(--cafe-muted);letter-spacing:0.04em;">RATE SLAB:</span>
+                        @foreach($posPriceTiers as $tierName => $tierMult)
+                            <button type="button"
+                                class="stitch-cat-pill {{ $tierName === 'Retail MRP' ? 'active' : '' }}"
+                                style="padding:3px 10px;font-size:11px;"
+                                data-tier="{{ $tierName }}"
+                                onclick="setPriceTier('{{ $tierName }}', this)">
+                                {{ $tierName }}
+                            </button>
+                        @endforeach
+                    </div>
+                    <button type="button" id="btn-billing-mode" class="btn btn-sm" style="background:var(--cafe-surface-tonal);border:1px solid var(--cafe-hairline);border-radius:999px;font-weight:800;font-size:11px;padding:3px 10px;color:var(--cafe-ink);display:none;" onclick="toggleKotFirstMode()">
+                        <i class="fa fa-bolt" id="billing-mode-icon"></i> <span id="billing-mode-label">Mode: Fast Bill</span>
+                    </button>
+                </div>
             </div>
 
-            <!-- Responsive Menu Grid -->
-            <div class="stitch-menu-grid" id="pos-menu-grid"></div>
+            <!-- Main Catalog Split: Left Vertical Category Tabs + Full-Height Compact Product Boxes -->
+            <div class="stitch-catalog-split">
+                <!-- Category Side Tab Rail -->
+                <div class="stitch-cat-rail" id="pos-category-strip" role="tablist" aria-label="Product Categories">
+                    <button type="button" class="stitch-cat-tab active" data-cat="all" onclick="selectCategory('all', this)">
+                        <span style="overflow:hidden;text-overflow:ellipsis;">All Menu</span>
+                        <span class="stitch-cat-count">{{ count($posProducts) }}</span>
+                    </button>
+                    @foreach($posCategories as $cat)
+                        <button type="button" class="stitch-cat-tab" data-cat="{{ $cat['id'] }}" onclick="selectCategory('{{ $cat['id'] }}', this)">
+                            <span style="overflow:hidden;text-overflow:ellipsis;">{{ $cat['name'] }}</span>
+                            <span class="stitch-cat-count">{{ collect($posProducts)->where('category_id', $cat['id'])->count() }}</span>
+                        </button>
+                    @endforeach
+                </div>
+
+                <!-- Product Boxes Main Column (Top to Bottom) -->
+                <div class="stitch-products-pane">
+                    <!-- Rush Hour Super-Fast Strip (Hidden by default via Customize POS) -->
+                    <div class="stitch-card" style="padding: 8px 10px; display:none;" id="rush-hour-section">
+                        <div class="d-flex align-items-center justify-content-between mb-1">
+                            <div class="d-flex align-items-center" style="gap: 5px;">
+                                <span style="color:var(--cafe-primary);font-size:14px;">&#9889;</span>
+                                <span style="font-weight:800;font-size:12px;color:var(--cafe-ink);">Rush Hour Super-Fast</span>
+                            </div>
+                            <span class="stitch-badge-honey" style="font-size:10px;padding:2px 8px;">Top Sellers &bull; 1-Tap</span>
+                        </div>
+                        <div class="stitch-rush-grid" id="rush-hour-grid"></div>
+                    </div>
+
+                    <!-- Responsive Compact Menu Grid -->
+                    <div class="stitch-menu-grid" id="pos-menu-grid"></div>
+                </div>
+            </div>
         </div>
 
         <!-- RIGHT PANE: Persistent Live Order Ticket & Multi-Tender Checkout -->
@@ -619,7 +741,7 @@
                 <div class="d-flex flex-wrap mb-3" style="gap:6px;" id="print-format-pills">
                     <button type="button" class="stitch-cat-pill active" data-fmt="80mm" onclick="selectPrintFormat('80mm', this)">80mm Bill + Token</button>
                     <button type="button" class="stitch-cat-pill" data-fmt="58mm" onclick="selectPrintFormat('58mm', this)">58mm Compact</button>
-                    <button type="button" class="stitch-cat-pill" data-fmt="kot" onclick="selectPrintFormat('kot', this)">Kitchen KOT</button>
+                    <button type="button" id="btn-print-kot-pill" class="stitch-cat-pill" data-fmt="kot" onclick="selectPrintFormat('kot', this)" style="display:none;">Kitchen KOT</button>
                     <button type="button" class="stitch-cat-pill" data-fmt="sticker_50x25" onclick="selectPrintFormat('sticker_50x25', this)">50x25mm Barcode Sticker</button>
                     <button type="button" class="stitch-cat-pill" data-fmt="neck_tag_50x38" onclick="selectPrintFormat('neck_tag_50x38', this)">20L Can Neck Tag</button>
                 </div>
@@ -634,11 +756,59 @@
                             <div id="tspl-stream-box" style="font-family:monospace;font-size:11px;background:#1F1A17;color:#D8F3DC;padding:10px;border-radius:10px;min-height:180px;max-height:260px;overflow:auto;white-space:pre-wrap;"></div>
                             <div class="d-flex mt-2" style="gap:6px;">
                                 <button type="button" class="btn btn-sm btn-outline-dark flex-fill" onclick="copyPrintStream()">Copy TSPL2 / ESC</button>
-                                <button type="button" class="btn btn-sm btn-primary flex-fill" style="background:var(--cafe-action);border-color:var(--cafe-action);color:#2B1B14;font-weight:800;" onclick="executeThermalPrint()">Print Now</button>
+                                <button type="button" class="btn btn-sm btn-primary flex-fill" style="background:var(--cafe-action);border-color:var(--cafe-action);color:#2B1B14;font-weight:800;" onclick="executeThermalPrint()">Print Thermal</button>
                             </div>
+                            <button type="button" class="btn btn-sm btn-dark btn-block mt-2" style="font-weight:700;border-radius:10px;" onclick="executeDirectSerialPrint()">
+                                <i class="fa fa-usb"></i> Direct USB / Serial (ESC/POS)
+                            </button>
                         </div>
                     </div>
                 </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Customize POS Layout Modal -->
+<div class="modal fade" id="posCustomizeModal" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog modal-md" role="document">
+        <div class="modal-content" style="border-radius:20px;">
+            <div class="modal-header">
+                <div>
+                    <h5 class="modal-title mb-0" style="font-weight:800;">Customize POS Workspace</h5>
+                    <small class="text-muted">Show or hide counter sections for maximum billing space</small>
+                </div>
+                <button type="button" class="close" data-dismiss="modal"><span>&times;</span></button>
+            </div>
+            <div class="modal-body">
+                <label class="d-flex align-items-center justify-content-between p-2 mb-2" style="background:var(--cafe-surface-tonal);border-radius:12px;cursor:pointer;">
+                    <span>
+                        <strong style="display:block;font-size:13px;">Kitchen, Tables &amp; KOT Mode</strong>
+                        <small style="color:var(--cafe-muted);">Enable Kitchen Ops Hub, Dining Table picker &amp; KOT ticket options</small>
+                    </span>
+                    <input type="checkbox" id="pref-show-kitchen" onchange="savePosUiPrefsFromModal()">
+                </label>
+                <label class="d-flex align-items-center justify-content-between p-2 mb-2" style="background:var(--cafe-surface-tonal);border-radius:12px;cursor:pointer;">
+                    <span>
+                        <strong style="display:block;font-size:13px;">Rush Hour Top Sellers Strip</strong>
+                        <small style="color:var(--cafe-muted);">Keep hidden for full top-to-bottom product grid height</small>
+                    </span>
+                    <input type="checkbox" id="pref-show-rush-hour" onchange="savePosUiPrefsFromModal()">
+                </label>
+                <label class="d-flex align-items-center justify-content-between p-2 mb-2" style="background:var(--cafe-surface-tonal);border-radius:12px;cursor:pointer;">
+                    <span>
+                        <strong style="display:block;font-size:13px;">Rate Slabs Bar</strong>
+                        <small style="color:var(--cafe-muted);">Retail MRP, Wholesale, Staff Rate &amp; Online Aggregator quick switch</small>
+                    </span>
+                    <input type="checkbox" id="pref-show-rate-slabs" onchange="savePosUiPrefsFromModal()">
+                </label>
+                <label class="d-flex align-items-center justify-content-between p-2 mb-0" style="background:var(--cafe-surface-tonal);border-radius:12px;cursor:pointer;">
+                    <span>
+                        <strong style="display:block;font-size:13px;">Super-Compact Product Boxes</strong>
+                        <small style="color:var(--cafe-muted);">Fit more product boxes per row with tighter cards</small>
+                    </span>
+                    <input type="checkbox" id="pref-super-compact" onchange="savePosUiPrefsFromModal()">
+                </label>
             </div>
         </div>
     </div>
@@ -780,9 +950,95 @@
         }
     }
 
+    const POS_UI_PREFS_KEY = 'dk_pos_ui_prefs_v1';
+    let posUiPrefs = {
+        showKitchen: false,
+        showRushHour: false,
+        showRateSlabs: true,
+        superCompact: false
+    };
+
+    function loadPosUiPrefs() {
+        try {
+            const raw = localStorage.getItem(POS_UI_PREFS_KEY);
+            if (raw) {
+                posUiPrefs = { ...posUiPrefs, ...JSON.parse(raw) };
+            }
+        } catch (_) {}
+    }
+
+    function applyPosUiPrefs() {
+        const showKitchen = Boolean(posUiPrefs.showKitchen);
+        const showRushHour = Boolean(posUiPrefs.showRushHour);
+        const showRateSlabs = Boolean(posUiPrefs.showRateSlabs);
+        const superCompact = Boolean(posUiPrefs.superCompact);
+
+        const kitchenHub = document.getElementById('btn-kitchen-hub');
+        const tableWrap = document.getElementById('pos-table-wrap');
+        const billingModeBtn = document.getElementById('btn-billing-mode');
+        const printKotPill = document.getElementById('btn-print-kot-pill');
+        const holdLabel = document.getElementById('btn-hold-label');
+        const rateRow = document.getElementById('price-tier-row');
+        const grid = document.getElementById('pos-menu-grid');
+        const rushSection = document.getElementById('rush-hour-section');
+        const searchWrap = document.getElementById('pos-search-wrap');
+
+        if (kitchenHub) kitchenHub.style.display = showKitchen ? 'inline-flex' : 'none';
+        if (tableWrap) tableWrap.style.display = showKitchen ? 'block' : 'none';
+        if (billingModeBtn) billingModeBtn.style.display = showKitchen ? 'inline-flex' : 'none';
+        if (printKotPill) printKotPill.style.display = showKitchen ? 'inline-block' : 'none';
+
+        if (!showKitchen) {
+            kotFirstMode = false;
+            const tableSelect = document.getElementById('pos-table-select');
+            if (tableSelect) tableSelect.value = '';
+            if (holdLabel) holdLabel.textContent = 'Hold Bill';
+        } else if (holdLabel) {
+            holdLabel.textContent = kotFirstMode ? 'Fire KOT First' : 'Hold / Send KOT';
+        }
+
+        if (searchWrap) {
+            searchWrap.className = showKitchen ? 'col-xl-2 col-lg-6 col-md-6' : 'col-xl-4 col-lg-6 col-md-6';
+        }
+        if (rateRow) {
+            rateRow.style.display = (showRateSlabs || showKitchen) ? 'flex' : 'none';
+            const tierGroup = document.getElementById('price-tier-group');
+            if (tierGroup) tierGroup.style.display = showRateSlabs ? 'flex' : 'none';
+        }
+        if (grid) {
+            grid.classList.toggle('super-compact', superCompact);
+        }
+        if (rushSection) {
+            rushSection.style.display = showRushHour ? 'block' : 'none';
+        }
+        updateCartSubtitle();
+        renderRushHour();
+    }
+
+    function openPosCustomizeModal() {
+        document.getElementById('pref-show-kitchen').checked = Boolean(posUiPrefs.showKitchen);
+        document.getElementById('pref-show-rush-hour').checked = Boolean(posUiPrefs.showRushHour);
+        document.getElementById('pref-show-rate-slabs').checked = Boolean(posUiPrefs.showRateSlabs);
+        document.getElementById('pref-super-compact').checked = Boolean(posUiPrefs.superCompact);
+        $('#posCustomizeModal').modal('show');
+    }
+
+    function savePosUiPrefsFromModal() {
+        posUiPrefs = {
+            showKitchen: Boolean(document.getElementById('pref-show-kitchen')?.checked),
+            showRushHour: Boolean(document.getElementById('pref-show-rush-hour')?.checked),
+            showRateSlabs: Boolean(document.getElementById('pref-show-rate-slabs')?.checked),
+            superCompact: Boolean(document.getElementById('pref-super-compact')?.checked)
+        };
+        try {
+            localStorage.setItem(POS_UI_PREFS_KEY, JSON.stringify(posUiPrefs));
+        } catch (_) {}
+        applyPosUiPrefs();
+    }
+
     function selectCategory(catId, btn) {
         selectedCategory = String(catId);
-        document.querySelectorAll('#pos-category-strip .stitch-cat-pill').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('#pos-category-strip .stitch-cat-tab, #pos-category-strip .stitch-cat-pill').forEach(b => b.classList.remove('active'));
         if (btn) btn.classList.add('active');
         renderCatalog();
     }
@@ -876,26 +1132,31 @@
     }
 
     function renderRushHour() {
+        const rushSection = document.getElementById('rush-hour-section');
         const rushContainer = document.getElementById('rush-hour-grid');
-        if (!rushContainer) return;
+        if (!rushContainer || !rushSection) return;
+        if (!posUiPrefs.showRushHour) {
+            rushSection.style.display = 'none';
+            return;
+        }
         const featured = catalogProducts.filter(p => p.featured).slice(0, 4);
         const topList = featured.length > 0 ? featured : catalogProducts.slice(0, 4);
 
         if (topList.length === 0) {
-            document.getElementById('rush-hour-section').style.display = 'none';
+            rushSection.style.display = 'none';
             return;
         }
-        document.getElementById('rush-hour-section').style.display = 'block';
+        rushSection.style.display = 'block';
         rushContainer.innerHTML = topList.map(item => {
             const qty = getCartQty(item.id);
             const price = tierPrice(item);
             return `
-                <div class="stitch-rush-card" onclick="addToCart(${item.id}, 1)">
+                <div class="stitch-rush-card" style="padding:8px 10px;" onclick="addToCart(${item.id}, 1)">
                     <div style="min-width:0;">
-                        <div style="font-weight:800;font-size:14px;color:var(--cafe-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                        <div style="font-weight:800;font-size:12.5px;color:var(--cafe-ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
                             ${item.name}
                         </div>
-                        <div style="font-weight:800;font-size:13px;color:var(--cafe-primary);">
+                        <div style="font-weight:800;font-size:12px;color:var(--cafe-primary);">
                             ₹${price.toFixed(0)}
                             ${qty > 0 ? `<span class="badge badge-pill" style="background:var(--cafe-primary);color:#fff;margin-left:4px;">${formatQty(qty)}x</span>` : ''}
                         </div>
@@ -937,21 +1198,21 @@
             return `
                 <div class="stitch-product-card ${qty > 0 ? 'in-cart' : ''} ${isSoldOut ? 'sold-out' : ''}"
                      onclick="${isSoldOut ? '' : `addToCart(${item.id}, 1)`}">
-                    <div class="d-flex justify-content-between align-items-center">
-                        <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--cafe-surface-tonal);color:var(--cafe-muted);">
-                            ${isSoldOut ? '86 Sold Out' : (item.type === 'service' ? 'Fresh Prep' : `${stock.toFixed(0)} left`)}
+                    <div class="d-flex justify-content-between align-items-center" style="gap:4px;">
+                        <span style="font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;background:var(--cafe-surface-tonal);color:var(--cafe-muted);white-space:nowrap;">
+                            ${isSoldOut ? 'Sold Out' : (item.type === 'service' ? 'Prep' : `${stock.toFixed(0)} left`)}
                         </span>
-                        <span style="font-size:11px;font-weight:700;color:var(--cafe-muted);">${item.code || ''}</span>
+                        <span style="font-size:10px;font-weight:700;color:var(--cafe-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${item.code || ''}</span>
                     </div>
-                    <div style="margin: 10px 0;">
-                        <div style="font-weight:800;font-size:15px;color:var(--cafe-ink);line-height:1.25;">${item.name}</div>
+                    <div style="margin: 5px 0 6px;">
+                        <div style="font-weight:800;font-size:12.5px;color:var(--cafe-ink);line-height:1.2;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${item.name}</div>
                     </div>
-                    <div class="d-flex justify-content-between align-items-center">
-                        <span style="font-weight:800;font-size:17px;color:var(--cafe-primary);">₹${price.toFixed(0)}</span>
+                    <div class="d-flex justify-content-between align-items-center" style="gap:4px;">
+                        <span style="font-weight:800;font-size:14px;color:var(--cafe-primary);">₹${price.toFixed(0)}</span>
                         ${qty > 0 ? `
                             <div class="stitch-stepper" onclick="event.stopPropagation();">
                                 <button type="button" class="stitch-step-btn" onclick="addToCart(${item.id}, -1)">-</button>
-                                <span style="font-weight:800;font-size:13px;min-width:16px;text-align:center;">${formatQty(qty)}</span>
+                                <span style="font-weight:800;font-size:12px;min-width:14px;text-align:center;">${formatQty(qty)}</span>
                                 <button type="button" class="stitch-step-btn plus" onclick="addToCart(${item.id}, 1)">+</button>
                             </div>
                         ` : `
@@ -1402,6 +1663,11 @@
     }
 
     async function executeThermalPrint() {
+        const paper = document.getElementById('print-preview-paper');
+        if (!paper || !paper.innerHTML.trim()) {
+            alert('Nothing to print. Add items to the cart first.');
+            return;
+        }
         if (lastCompletedOrder && lastCompletedOrder.id) {
             try {
                 const url = POS_PRINT_JOB_URL_TEMPLATE.replace('__ID__', String(lastCompletedOrder.id));
@@ -1415,10 +1681,104 @@
                     body: JSON.stringify({ format: selectedPrintFormat })
                 });
             } catch (_) {
-                // Local browser print still succeeds
+                // Local browser thermal print still proceeds
             }
         }
-        window.print();
+
+        const pageSize = selectedPrintFormat === '58mm'
+            ? '58mm auto'
+            : (selectedPrintFormat === 'sticker_50x25'
+                ? '50mm 25mm'
+                : (selectedPrintFormat === 'neck_tag_50x38' ? '50mm 38mm' : '80mm auto'));
+
+        const iframe = document.createElement('iframe');
+        iframe.style.position = 'fixed';
+        iframe.style.right = '0';
+        iframe.style.bottom = '0';
+        iframe.style.width = '0';
+        iframe.style.height = '0';
+        iframe.style.border = '0';
+        document.body.appendChild(iframe);
+
+        const doc = iframe.contentWindow.document;
+        doc.open();
+        doc.write(`<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Thermal Receipt</title>
+<style>
+    @page { size: ${pageSize}; margin: 1.5mm; }
+    * { box-sizing: border-box; color: #000 !important; }
+    body { margin: 0; padding: 2mm; font-family: 'Courier New', monospace; font-size: 12px; background: #fff; }
+    .d-flex { display: flex; }
+    .justify-content-between { justify-content: space-between; }
+    hr { border: none; border-top: 1px dashed #000; margin: 4px 0; }
+</style>
+</head>
+<body>${paper.innerHTML}</body>
+</html>`);
+        doc.close();
+
+        setTimeout(() => {
+            try {
+                iframe.contentWindow.focus();
+                iframe.contentWindow.print();
+            } finally {
+                setTimeout(() => iframe.remove(), 1500);
+            }
+        }, 120);
+    }
+
+    function buildWebEscPosPayload() {
+        const ctx = buildPrintItemsContext();
+        const isLabel = selectedPrintFormat === 'sticker_50x25' || selectedPrintFormat === 'neck_tag_50x38';
+        if (isLabel && lastGeneratedPrintStream) {
+            return lastGeneratedPrintStream + '\n';
+        }
+        const width = selectedPrintFormat === '58mm' ? 32 : 42;
+        const line = '-'.repeat(width);
+        const lines = [
+            '\x1B\x40',
+            '\x1B\x61\x01',
+            POS_COMPANY_NAME.toUpperCase(),
+            `TOKEN #${ctx.tokenNo} | ${ctx.referenceNo}`,
+            line,
+            '\x1B\x61\x00',
+            `Cust: ${ctx.customer}`,
+            line,
+            ...ctx.items.map(i => {
+                const left = `${formatQty(i.qty)}x ${i.name}`.slice(0, width - 10);
+                const right = `Rs.${(i.qty * i.unitPrice).toFixed(2)}`;
+                return left.padEnd(Math.max(1, width - right.length), ' ') + right;
+            }),
+            line,
+            `GRAND TOTAL: Rs.${ctx.grandTotal.toFixed(2)}`,
+            '\n\n\n\x1D\x56\x42\x00'
+        ];
+        return lines.join('\n');
+    }
+
+    async function executeDirectSerialPrint() {
+        if (!('serial' in navigator)) {
+            alert('Direct USB/Serial printing requires Chrome/Edge on desktop. Opening thermal print dialog instead.');
+            await executeThermalPrint();
+            return;
+        }
+        try {
+            const port = await navigator.serial.requestPort();
+            await port.open({ baudRate: 9600 });
+            const writer = port.writable.getWriter();
+            const bytes = new TextEncoder().encode(buildWebEscPosPayload());
+            await writer.write(bytes);
+            writer.releaseLock();
+            await port.close();
+            alert('Sent ESC/POS print stream directly to USB/Serial thermal printer.');
+        } catch (err) {
+            if (err && err.name === 'NotFoundError') return;
+            alert('Direct printer failed (' + (err?.message || err) + '). Opening thermal print dialog...');
+            await executeThermalPrint();
+        }
     }
 
     function printLastOrderReceipt() {
@@ -1426,6 +1786,8 @@
     }
 
     document.addEventListener('DOMContentLoaded', function () {
+        loadPosUiPrefs();
+        applyPosUiPrefs();
         document.getElementById('pos-table-select')?.addEventListener('change', updateCartSubtitle);
         renderCatalog();
         renderCart();

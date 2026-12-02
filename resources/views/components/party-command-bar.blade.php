@@ -25,8 +25,8 @@
 @endonce
 <div class="comm-command-bar party-command-bar section-command-bar">
     <div class="comm-title-group">
-        <h1><i class="dripicons-user text-primary"></i> {{ $title ?? 'Parties Command Center' }}</h1>
-        <span class="comm-title-badge">{{ $badge ?? 'Customer, Supplier, Broker & Area Master Directory' }}</span>
+        <h1><i class="dripicons-user text-primary"></i> {{ html_entity_decode((string) ($title ?? 'Parties Command Center'), ENT_QUOTES, 'UTF-8') }}</h1>
+        <span class="comm-title-badge">{{ html_entity_decode((string) ($badge ?? 'Customer, Supplier, Broker & Area Master Directory'), ENT_QUOTES, 'UTF-8') }}</span>
     </div>
     <ul class="comm-nav-pills" aria-label="Parties screens">
         @foreach($links as $link)

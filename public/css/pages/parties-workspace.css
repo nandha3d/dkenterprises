@@ -556,3 +556,73 @@ body.dark-mode .party-modal-header {
 body.dark-mode .party-modal-header .modal-title {
     color: #f8fafc;
 }
+
+/* Unified Parties / Area / Agent KPI Strip & Utility Alignment */
+:is(.party-workspace-view, .customer-workspace-view, .supplier-workspace-view, .agent-workspace-view, .area-workspace-view) .kpi-summary-strip {
+    display: grid !important;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)) !important;
+    gap: 10px !important;
+    margin: 10px 0 12px !important;
+    width: 100%;
+}
+
+:is(.party-workspace-view, .customer-workspace-view, .supplier-workspace-view, .agent-workspace-view, .area-workspace-view) .kpi-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 12px 16px;
+    min-height: 64px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+:is(.party-workspace-view, .customer-workspace-view, .supplier-workspace-view, .agent-workspace-view, .area-workspace-view) .kpi-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #64748b;
+    margin-bottom: 2px;
+}
+
+:is(.party-workspace-view, .customer-workspace-view, .supplier-workspace-view, .agent-workspace-view, .area-workspace-view) .kpi-number {
+    font-size: 22px;
+    font-weight: 800;
+    line-height: 1.15;
+    color: #0f172a;
+}
+
+:is(.party-workspace-view, .customer-workspace-view, .supplier-workspace-view, .agent-workspace-view, .area-workspace-view) .desk-card-wrapper {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+    overflow: hidden;
+}
+
+body.dark-mode :is(.party-workspace-view, .customer-workspace-view, .supplier-workspace-view, .agent-workspace-view, .area-workspace-view) .kpi-card,
+body.dark-mode :is(.party-workspace-view, .customer-workspace-view, .supplier-workspace-view, .agent-workspace-view, .area-workspace-view) .desk-card-wrapper {
+    background: #141c2e;
+    border-color: #334155;
+}
+
+body.dark-mode :is(.party-workspace-view, .customer-workspace-view, .supplier-workspace-view, .agent-workspace-view, .area-workspace-view) .kpi-number {
+    color: #f8fafc;
+}
+
+.u-d-flex { display: flex !important; }
+.u-items-center { align-items: center !important; }
+.u-justify-center { justify-content: center !important; }
+.u-w-38px { width: 38px !important; flex-shrink: 0; }
+.u-h-38px { height: 38px !important; }
+.u-r-6px { border-radius: 8px !important; }
+.u-fs-18px { font-size: 18px !important; }
+.u-bg-primary-soft { background: rgba(124, 58, 237, 0.12) !important; }
+.u-bg-success-soft { background: rgba(16, 185, 129, 0.12) !important; }
+.u-bg-info-soft { background: rgba(14, 165, 233, 0.12) !important; }
+.u-c-primary { color: #7c3aed !important; }
+.u-c-success { color: #10b981 !important; }
+.u-c-info { color: #0ea5e9 !important; }

@@ -267,7 +267,10 @@
                         <div class="modal-body">
                             <input type="hidden" name="route_id" value="{{ $manifest['route']['id'] ?? 1 }}">
                             <div class="form-group">
-                                <label class="small font-weight-bold">Customer / Shop *</label>
+                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                    <label class="small font-weight-bold mb-0">Customer / Shop *</label>
+                                    <a href="{{ route('customer.create') }}" target="_blank" class="small text-primary font-weight-bold">+ Add &amp; Pin Customer</a>
+                                </div>
                                 <select name="customer_id" class="form-control" required>
                                     @foreach($manifest['customers'] ?? [] as $cust)
                                         <option value="{{ $cust['id'] }}">{{ $cust['name'] }} ({{ $cust['phone_number'] ?? '' }})</option>
@@ -276,7 +279,7 @@
                             </div>
                             <div class="row">
                                 <div class="col-md-4 form-group">
-                                    <label class="small font-weight-bold">Cans Requested *</label>
+                                    <label class="small font-weight-bold">Primary Cans *</label>
                                     <input type="number" min="1" max="1000" name="ordered_cans" class="form-control" value="7" required>
                                 </div>
                                 <div class="col-md-4 form-group">
@@ -288,9 +291,18 @@
                                     <select name="payment_mode" class="form-control">
                                         <option value="Cash">Cash</option>
                                         <option value="UPI">UPI / QR</option>
-                                        <option value="Credit">Credit</option>
+                                        <option value="Credit">Credit (Pay Later)</option>
                                     </select>
                                 </div>
+                            </div>
+                            <div class="form-group border rounded p-2 bg-light">
+                                <div class="d-flex justify-content-between align-items-center mb-2">
+                                    <span class="small font-weight-bold text-dark">Multi-Product Items (Optional Extra SKUs)</span>
+                                    <button type="button" class="btn btn-xs btn-outline-primary" id="btnAddDriverOrderProduct">
+                                        <i class="fa fa-plus"></i> Add Product
+                                    </button>
+                                </div>
+                                <div id="driverOrderProductsList"></div>
                             </div>
                             <div class="row">
                                 <div class="col-md-6 form-group">
@@ -434,6 +446,48 @@
         </div>
     </div>
 </section>
+
+@push('scripts')
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var list = document.getElementById('driverOrderProductsList');
+    var addBtn = document.getElementById('btnAddDriverOrderProduct');
+    if (!list || !addBtn) return;
+    var products = @json($manifest['products'] ?? []);
+    var idx = 0;
+
+    addBtn.addEventListener('click', function () {
+        var row = document.createElement('div');
+        row.className = 'form-row align-items-center mb-2';
+        var opts = products.map(function (p) {
+            return '<option value="' + p.id + '" data-name="' + String(p.name || '').replace(/"/g, '&quot;') + '" data-price="' + (p.price || 35) + '">' + p.name + ' (₹' + (p.price || 35) + ')</option>';
+        }).join('');
+        var prodInput = products.length
+            ? '<select class="form-control form-control-sm js-prod-sel" name="items[' + idx + '][product_id]">' + opts + '</select>'
+            : '<input type="text" class="form-control form-control-sm" name="items[' + idx + '][name]" placeholder="Product name" required>';
+        row.innerHTML =
+            '<div class="col-5">' + prodInput + '<input type="hidden" class="js-prod-name" name="items[' + idx + '][name]" value="' + (products[0]?.name || 'Water Item') + '"></div>' +
+            '<div class="col-3"><input type="number" min="1" class="form-control form-control-sm" name="items[' + idx + '][qty]" value="1" placeholder="Qty"></div>' +
+            '<div class="col-3"><input type="number" step="0.5" min="0" class="form-control form-control-sm js-prod-rate" name="items[' + idx + '][unit_price]" value="' + (products[0]?.price || 35) + '" placeholder="Rate"></div>' +
+            '<div class="col-1 text-right"><button type="button" class="btn btn-xs btn-outline-danger js-rem-row">&times;</button></div>';
+        list.appendChild(row);
+        idx++;
+
+        var sel = row.querySelector('.js-prod-sel');
+        if (sel) {
+            sel.addEventListener('change', function () {
+                var opt = sel.options[sel.selectedIndex];
+                row.querySelector('.js-prod-name').value = opt.getAttribute('data-name') || '';
+                row.querySelector('.js-prod-rate').value = opt.getAttribute('data-price') || '35';
+            });
+        }
+        row.querySelector('.js-rem-row')?.addEventListener('click', function () {
+            row.remove();
+        });
+    });
+});
+</script>
+@endpush
 
 @endsection
 

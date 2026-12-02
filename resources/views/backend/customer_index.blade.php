@@ -10,9 +10,10 @@
         <div class="brand-text float-left mt-4">
             <h3>{{__('db.welcome')}} <span>{{Auth::user()->name}}</span> </h3>
         </div>
-        @if($customer->points)
+        @if($customer->points ?? false)
         <div class="brand-text float-right mt-4">
             <h3>{{__('db.Reward Points')}}: <span>{{$customer->points}}</span> </h3>
+            @if($lims_reward_point_setting_data)
             <h3>{{__('db.One Point is Equivalent to:')}}
                 @if($general_setting->currency_position == 'prefix')
                     <span>{{$currency->code}} {{$lims_reward_point_setting_data->per_point_amount}}</span>
@@ -20,11 +21,40 @@
                     <span>{{$lims_reward_point_setting_data->per_point_amount}} {{$currency->code}}</span>
                 @endif
             </h3>
+            @endif
         </div>
         @endif
     </div>
   </div>
 </div>
+
+<!-- Customer Portal Credit & Due Summary -->
+<section class="pb-2">
+  <div class="container-fluid">
+    <div class="row">
+      <div class="col-md-4 mb-2">
+        <div class="card p-3 border-left-primary">
+          <div class="small text-muted font-weight-bold text-uppercase">Total Billed (Sales + Water)</div>
+          <h3 class="font-weight-bold mb-0 mt-1">₹ {{ number_format((float) ($totalBilled ?? 0), 2) }}</h3>
+        </div>
+      </div>
+      <div class="col-md-4 mb-2">
+        <div class="card p-3 border-left-success">
+          <div class="small text-muted font-weight-bold text-uppercase">Total Paid</div>
+          <h3 class="font-weight-bold text-success mb-0 mt-1">₹ {{ number_format((float) ($totalPaid ?? 0), 2) }}</h3>
+        </div>
+      </div>
+      <div class="col-md-4 mb-2">
+        <div class="card p-3 border-left-danger">
+          <div class="small text-muted font-weight-bold text-uppercase">Payable Due Balance</div>
+          <h3 class="font-weight-bold text-danger mb-0 mt-1" id="customer-portal-total-due">₹ {{ number_format((float) ($totalDue ?? 0), 2) }}</h3>
+          <small class="text-muted">Includes Opening, POS, 20L Can &amp; Bulk Tanker Credit bills</small>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- Counts Section -->
 <section class="dashboard-counts">
 
@@ -36,6 +66,9 @@
           <ul class="nav nav-tabs mt-2" role="tablist">
             <li class="nav-item">
               <a class="nav-link active" href="#customer-sale" role="tab" data-toggle="tab">{{__('db.Sale')}}</a>
+            </li>
+            <li class="nav-item">
+              <a class="nav-link" href="#customer-water-credit" role="tab" data-toggle="tab">Water Can &amp; Bulk Tanker Bills</a>
             </li>
             <li class="nav-item">
               <a class="nav-link" href="#customer-payment" role="tab" data-toggle="tab">{{__('db.Payment')}}</a>
@@ -87,12 +120,12 @@
                             $staff_note = preg_replace('/\s+/S', " ", $sale->staff_note);
                         ?>
 
-                      <tr data-sale='["{{date($general_setting->date_format, strtotime($sale->created_at->toDateString()))}}", "{{$sale->reference_no}}", "{{$status}}", "{{$sale->biller->name}}", "{{$sale->biller->company_name}}", "{{$sale->biller->email}}", "{{$sale->biller->phone_number}}", "{{$sale->biller->address}}", "{{$sale->biller->city}}", "{{$sale->customer->name}}", "{{$sale->customer->phone_number}}", "{{$sale->customer->address}}", "{{$sale->customer->city}}", "{{$sale->id}}", "{{$sale->total_tax}}", "{{$sale->total_discount}}", "{{$sale->total_price}}", "{{$sale->order_tax}}", "{{$sale->order_tax_rate}}", "{{$sale->order_discount}}", "{{$sale->shipping_cost}}", "{{$sale->grand_total}}", "{{$sale->paid_amount}}", "{{$sale_note}}", "{{$staff_note}}", "{{$sale->user->name}}", "{{$sale->user->email}}", "{{$sale->warehouse->name}}", "{{$coupon_code}}", "{{$sale->coupon_discount}}"]'>
+                      <tr data-sale='["{{date($general_setting->date_format, strtotime($sale->created_at->toDateString()))}}", "{{$sale->reference_no}}", "{{$status}}", "{{$sale->biller?->name ?? ''}}", "{{$sale->biller?->company_name ?? ''}}", "{{$sale->biller?->email ?? ''}}", "{{$sale->biller?->phone_number ?? ''}}", "{{$sale->biller?->address ?? ''}}", "{{$sale->biller?->city ?? ''}}", "{{$sale->customer?->name ?? ''}}", "{{$sale->customer?->phone_number ?? ''}}", "{{$sale->customer?->address ?? ''}}", "{{$sale->customer?->city ?? ''}}", "{{$sale->id}}", "{{$sale->total_tax}}", "{{$sale->total_discount}}", "{{$sale->total_price}}", "{{$sale->order_tax}}", "{{$sale->order_tax_rate}}", "{{$sale->order_discount}}", "{{$sale->shipping_cost}}", "{{$sale->grand_total}}", "{{$sale->paid_amount}}", "{{$sale_note}}", "{{$staff_note}}", "{{$sale->user?->name ?? ''}}", "{{$sale->user?->email ?? ''}}", "{{$sale->warehouse?->name ?? ''}}", "{{$coupon_code}}", "{{$sale->coupon_discount}}"]'>
                         <td>{{$key}}</td>
                         <td>{{ date($general_setting->date_format, strtotime($sale->created_at->toDateString())) }}</td>
                         <td>{{$sale->reference_no}}</td>
-                        <td>{{$sale->biller->name}}</td>
-                        <td>{{$sale->warehouse->name}}</td>
+                        <td>{{$sale->biller?->name ?? '—'}}</td>
+                        <td>{{$sale->warehouse?->name ?? '—'}}</td>
                         @if($sale->sale_status == 1)
                         <td><div class="badge badge-success">{{$status}}</div></td>
                         @elseif($sale->sale_status == 2)
@@ -132,6 +165,62 @@
                       </tr>
                     </tfoot>
                   </table>
+                </div>
+            </div>
+
+            <div role="tabpanel" class="tab-pane fade" id="customer-water-credit">
+                <div class="table-responsive mb-4">
+                    <table class="table table-hover">
+                        <thead>
+                            <tr>
+                                <th>Date</th>
+                                <th>Bill / Ref No</th>
+                                <th>Service Type</th>
+                                <th>Qty / Volume</th>
+                                <th>Mode</th>
+                                <th>Total Bill</th>
+                                <th>Paid</th>
+                                <th>Due Balance</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach($canDeliveries ?? [] as $cd)
+                            @php
+                                $cdDue = max(0.0, (float) ($cd->total_amount ?? 0) - (float) ($cd->paid_amount ?? 0));
+                            @endphp
+                            <tr>
+                                <td>{{ $cd->delivery_date ?? substr((string) ($cd->created_at ?? ''), 0, 10) }}</td>
+                                <td><code>{{ $cd->delivery_no }}</code></td>
+                                <td><span class="badge badge-info">20L Can Supply</span></td>
+                                <td>{{ (int) ($cd->cans_delivered ?? 0) }} Cans</td>
+                                <td><span class="badge badge-{{ $cdDue > 0 ? 'warning' : 'success' }}">{{ $cd->payment_mode ?? 'Cash' }}</span></td>
+                                <td>₹{{ number_format((float) ($cd->total_amount ?? 0), 2) }}</td>
+                                <td>₹{{ number_format((float) ($cd->paid_amount ?? 0), 2) }}</td>
+                                <td class="font-weight-bold {{ $cdDue > 0 ? 'text-danger' : 'text-success' }}">₹{{ number_format($cdDue, 2) }}</td>
+                            </tr>
+                            @endforeach
+                            @foreach($tankerTrips ?? [] as $tt)
+                            @php
+                                $ttDue = max(0.0, (float) ($tt->trip_rate ?? 0) - (float) ($tt->paid_amount ?? 0));
+                            @endphp
+                            <tr>
+                                <td>{{ $tt->trip_date ?? substr((string) ($tt->created_at ?? ''), 0, 10) }}</td>
+                                <td><code>{{ $tt->trip_number }}</code></td>
+                                <td><span class="badge badge-primary">Bulk Tanker</span></td>
+                                <td>{{ number_format((float) ($tt->water_quantity_kl ?? 0), 1) }} KL</td>
+                                <td><span class="badge badge-{{ $ttDue > 0 ? 'warning' : 'success' }}">{{ $tt->payment_mode ?? 'Credit' }}</span></td>
+                                <td>₹{{ number_format((float) ($tt->trip_rate ?? 0), 2) }}</td>
+                                <td>₹{{ number_format((float) ($tt->paid_amount ?? 0), 2) }}</td>
+                                <td class="font-weight-bold {{ $ttDue > 0 ? 'text-danger' : 'text-success' }}">₹{{ number_format($ttDue, 2) }}</td>
+                            </tr>
+                            @endforeach
+                            @if(($canDeliveries ?? collect())->isEmpty() && ($tankerTrips ?? collect())->isEmpty())
+                            <tr>
+                                <td colspan="8" class="text-center text-muted py-3">No water can or bulk tanker deliveries recorded yet.</td>
+                            </tr>
+                            @endif
+                        </tbody>
+                    </table>
                 </div>
             </div>
 

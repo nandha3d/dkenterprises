@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../core/network/api_endpoints.dart';
 import '../../../core/providers.dart';
@@ -38,7 +39,45 @@ class _CustomerFormScreenState extends ConsumerState<CustomerFormScreen> {
 
   bool _sameAsPhone = true;
   bool _isSubmitting = false;
+  bool _isLocatingGps = false;
   String? _errorMessage;
+
+  Future<void> _captureCurrentGpsPin() async {
+    setState(() => _isLocatingGps = true);
+    try {
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Location permission denied. Enable GPS to pin location.')),
+          );
+        }
+        return;
+      }
+      final pos = await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.high,
+        timeLimit: const Duration(seconds: 8),
+      );
+      if (!mounted) return;
+      setState(() {
+        _parsedLat = pos.latitude;
+        _parsedLng = pos.longitude;
+        _whatsappLocationController.text =
+            '${pos.latitude.toStringAsFixed(6)}, ${pos.longitude.toStringAsFixed(6)}';
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('GPS lookup failed: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isLocatingGps = false);
+    }
+  }
 
   double? _parsedLat;
   double? _parsedLng;
@@ -145,11 +184,12 @@ class _CustomerFormScreenState extends ConsumerState<CustomerFormScreen> {
         'wa_number': _waNumberController.text.trim(),
         'address': _addressController.text.trim(),
         'city': _cityController.text.trim(),
-        'company_id': activeCompany?.id ?? 3,
+        'company_id': activeCompany?.id,
         'customer_group_id': 1,
         'route_id': _selectedRouteId,
         'latitude': _parsedLat,
         'longitude': _parsedLng,
+        'geofence_radius': 100,
         'whatsapp_location': _whatsappLocationController.text.trim(),
         'opening_cans_held': isBulkTanker ? 0 : (int.tryParse(_initialCansController.text.trim()) ?? 0),
         'deposit_held': isBulkTanker ? 0.0 : (double.tryParse(_depositController.text.trim()) ?? 0.0),
@@ -501,6 +541,20 @@ class _CustomerFormScreenState extends ConsumerState<CustomerFormScreen> {
                     children: [
                       Expanded(
                         child: OutlinedButton.icon(
+                          onPressed: _isLocatingGps ? null : _captureCurrentGpsPin,
+                          icon: _isLocatingGps
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.my_location_rounded, size: 17),
+                          label: Text(_isLocatingGps ? 'Locating...' : 'Pin Current GPS'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
                           onPressed: () async {
                             final picked = await Navigator.of(context).push<PickedLocation>(
                               MaterialPageRoute(
@@ -518,8 +572,8 @@ class _CustomerFormScreenState extends ConsumerState<CustomerFormScreen> {
                                   '${picked.latitude.toStringAsFixed(6)}, ${picked.longitude.toStringAsFixed(6)}';
                             });
                           },
-                          icon: const Icon(Icons.map_rounded, size: 18),
-                          label: const Text('Pick on Map'),
+                          icon: const Icon(Icons.map_rounded, size: 17),
+                          label: const Text('Pin on Map'),
                         ),
                       ),
                     ],

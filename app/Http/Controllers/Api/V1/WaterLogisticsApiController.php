@@ -2204,7 +2204,7 @@ class WaterLogisticsApiController extends BaseApiController
                     || $request->filled('payment_proof_base64')
                     || ((float) ($request->input('paid_amount') ?? 0) > 0 && !$request->has('payment_status_flag'));
                 $rawVerif = $hasProofOrPaid ? 'confirmed' : (string) ($existingTrip?->payment_verification_status ?? 'pending_verification');
-            } elseif (strcasecmp($paymentMode, 'Credit') === 0) {
+            } elseif (stripos($paymentMode, 'credit') !== false) {
                 $rawVerif = 'not_applicable';
             } else {
                 $rawVerif = 'confirmed';
@@ -2219,10 +2219,15 @@ class WaterLogisticsApiController extends BaseApiController
             $claimedUpiAmount = round((float) ($request->input('claimed_upi_amount') ?? $request->input('paid_amount') ?? $finalTripRate), 2);
             $paidAmount = 0.0;
         } elseif ($rawVerif === 'confirmed') {
-            $paidAmount = round((float) ($request->input('paid_amount') ?? (strcasecmp($paymentMode, 'Credit') === 0 ? 0.0 : $finalTripRate)), 2);
+            $isCreditMode = stripos($paymentMode, 'credit') !== false;
+            $paidAmount = $isCreditMode
+                ? 0.0
+                : round((float) ($request->input('paid_amount') ?? $finalTripRate), 2);
             if ($isGpay) {
                 $claimedUpiAmount = $paidAmount;
             }
+        } elseif (stripos($paymentMode, 'credit') !== false && !$request->filled('paid_amount')) {
+            $paidAmount = 0.0;
         } else {
             $paidAmount = round((float) ($request->input('paid_amount') ?? ($existingTrip?->paid_amount ?? 0.0)), 2);
         }
@@ -3154,19 +3159,22 @@ class WaterLogisticsApiController extends BaseApiController
                     || $request->filled('payment_proof_base64')
                     || ((float) ($request->input('paid_amount') ?? $request->input('cash_collected') ?? 0) > 0 && !$request->has('payment_status_flag'));
                 $verificationStatus = $hasProofOrPaid ? 'confirmed' : 'pending_verification';
-            } elseif (strcasecmp($paymentMode, 'Credit') === 0) {
+            } elseif (stripos($paymentMode, 'credit') !== false) {
                 $verificationStatus = 'not_applicable';
             } else {
                 $verificationStatus = 'confirmed';
             }
         }
 
+        $isCreditMode = stripos($paymentMode, 'credit') !== false;
         if ($isGpay && $verificationStatus === 'pending_verification') {
+            $cashCollected = 0.0;
+        } elseif ($isCreditMode && !$request->filled('paid_amount') && !$request->filled('cash_collected')) {
             $cashCollected = 0.0;
         } else {
             $cashCollected = (float) ($request->input('paid_amount')
                 ?? $request->input('cash_collected')
-                ?? (strcasecmp($paymentMode, 'Credit') === 0 ? 0.0 : $totalAmount));
+                ?? ($isCreditMode ? 0.0 : $totalAmount));
         }
 
         // Layer 1: Fake "Credit" Theft Shield (PIN + WhatsApp/Owner alert)
@@ -3180,7 +3188,7 @@ class WaterLogisticsApiController extends BaseApiController
             || ($phoneTail !== '' && $creditPin === $phoneTail)
             || ($configuredCreditPin === '' && app()->environment('testing') && $creditPin === '1234');
 
-        if (strcasecmp($paymentMode, 'Credit') === 0 && $enforceAntiCheat && !$creditPinValid) {
+        if ($isCreditMode && $enforceAntiCheat && !$creditPinValid) {
             return $this->sendError(
                 'Customer Credit Confirmation PIN (4-digit OTP or phone last 4 digits) is required for Credit deliveries.',
                 ['credit_pin' => ['CREDIT_PIN_REQUIRED']],
@@ -3821,11 +3829,18 @@ class WaterLogisticsApiController extends BaseApiController
         $authUser = Auth::user();
         $authName = strtolower($authUser?->name ?? '');
 
-        // Company scoping: Header > Request > AuthUser company > Default based on role
-        $companyId = $request->header('X-Company-ID')
-            ?? $request->company_id
-            ?? $authUser?->company_id
-            ?? ($authName === 'tanker_driver' || $authName === 'tanker' ? 2 : 3);
+        // Company scoping: Header > Request > Locked/Default Staff Company > First active company
+        $requestedCompanyId = $request->header('X-Company-ID') ?? $request->attributes->get('erp.company_id') ?? $request->company_id;
+        if ($authUser && !StaffIdentityResolver::isSuperAdmin($authUser)) {
+            $companyId = StaffIdentityResolver::resolveLockedCompanyId(
+                $authUser,
+                $requestedCompanyId ? (int) $requestedCompanyId : null
+            );
+        } else {
+            $companyId = $requestedCompanyId
+                ? (int) $requestedCompanyId
+                : ((int) (DB::table('companies')->where('status', 'active')->orderBy('id')->value('id') ?: 1));
+        }
 
         // Parse coordinates from whatsapp_location / whatsapp_text / location_link or raw lat/lng
         $lat = null;
@@ -3855,10 +3870,12 @@ class WaterLogisticsApiController extends BaseApiController
             'wa_number' => $request->input('wa_number') ?? $phone,
             'address' => $address,
             'city' => $city,
+            'area_id' => $request->filled('area_id') ? (int) $request->input('area_id') : null,
             'company_id' => $companyId,
             'customer_group_id' => (int) ($request->input('customer_group_id', 1)),
             'latitude' => $lat,
             'longitude' => $lng,
+            'geofence_radius' => $request->filled('geofence_radius') ? (float) $request->input('geofence_radius') : 100.0,
             'tax_no' => $request->input('tax_no') ?? $request->input('gstin'),
             'opening_balance' => (float) ($request->input('opening_balance', 0)),
             'credit_limit' => (float) ($request->input('credit_limit', 0)),
@@ -4583,14 +4600,12 @@ class WaterLogisticsApiController extends BaseApiController
 
         $query = DB::table('customers')
             ->leftJoin('water_can_inventories', 'customers.id', '=', 'water_can_inventories.customer_id')
-            ->when($companyId, fn ($q) => $q->where('customers.company_id', $companyId))
-            ->when($roleSlug === 'tankerDriver' || $authName === 'tanker_driver' || $authName === 'tanker', function ($q) use ($authUser) {
-                $tripCustomerIds = DB::table('water_tanker_trips')->pluck('customer_id');
-                $q->where(function ($sub) use ($tripCustomerIds, $authUser) {
-                    $sub->whereIn('customers.id', $tripCustomerIds);
-                    if ($authUser) {
-                        $sub->orWhere('customers.user_id', $authUser->id);
-                    }
+            ->where(function ($q) {
+                $q->where('customers.is_active', 1)->orWhereNull('customers.is_active');
+            })
+            ->when($companyId, function ($q) use ($companyId) {
+                $q->where(function ($sub) use ($companyId) {
+                    $sub->where('customers.company_id', $companyId)->orWhereNull('customers.company_id');
                 });
             })
             ->when($request->filled('updated_since'), fn ($q) => $q->where('customers.updated_at', '>=', $request->updated_since))
@@ -7940,6 +7955,41 @@ class WaterLogisticsApiController extends BaseApiController
             $pickupPoints = $this->fetchActivePickupPoints($tankerCompanyId);
             $pendingGpayCount = $this->countPendingGpayVerifications($tankerCompanyId);
 
+            $tankerCustomers = DB::table('customers')
+                ->where(fn ($q) => $q->where('company_id', $tankerCompanyId)->orWhereNull('company_id'))
+                ->where(fn ($q) => $q->where('is_active', 1)->orWhereNull('is_active'))
+                ->select('id', 'name', 'phone_number', 'address', 'city', 'latitude', 'longitude')
+                ->orderBy('name')
+                ->take(100)
+                ->get()
+                ->map(fn ($c) => [
+                    'id' => (int) $c->id,
+                    'name' => $c->name,
+                    'phone_number' => $c->phone_number,
+                    'address' => $c->address,
+                    'city' => $c->city,
+                    'latitude' => $c->latitude !== null ? (float) $c->latitude : null,
+                    'longitude' => $c->longitude !== null ? (float) $c->longitude : null,
+                ])
+                ->values()
+                ->all();
+
+            $tankerProducts = DB::table('products')
+                ->where(fn ($q) => $q->where('company_id', $tankerCompanyId)->orWhereNull('company_id'))
+                ->where(fn ($q) => $q->where('is_active', 1)->orWhereNull('is_active'))
+                ->select('id', 'name', 'code', 'price')
+                ->orderBy('name')
+                ->take(100)
+                ->get()
+                ->map(fn ($p) => [
+                    'id' => (int) $p->id,
+                    'name' => $p->name,
+                    'code' => $p->code,
+                    'price' => round((float) ($p->price ?? 0), 2),
+                ])
+                ->values()
+                ->all();
+
             return $this->sendResponse([
                 'driver_type' => 'tanker',
                 'driver_name' => $resolvedTankerDriver,
@@ -7949,6 +7999,8 @@ class WaterLogisticsApiController extends BaseApiController
                 'gstin' => $companyGstin,
                 'upi_vpa' => $companySettings['upi_vpa'] ?? ($companySettings['invoice_print']['upi_vpa'] ?? null),
                 'manager_override_pin' => $companySettings['manager_override_pin'] ?? config('erp.manager_override_pin'),
+                'customers' => $tankerCustomers,
+                'products' => $tankerProducts,
                 'vehicle' => [
                     'id' => $tanker?->id,
                     'vehicle_number' => $tanker?->vehicle_number ?? 'Unassigned Vehicle',
@@ -8217,6 +8269,22 @@ class WaterLogisticsApiController extends BaseApiController
                 ->values()
                 ->all();
 
+            $routeProducts = DB::table('products')
+                ->where(fn ($q) => $q->where('company_id', $scopedCompanyId)->orWhereNull('company_id'))
+                ->where(fn ($q) => $q->where('is_active', 1)->orWhereNull('is_active'))
+                ->select('id', 'name', 'code', 'price')
+                ->orderBy('name')
+                ->take(100)
+                ->get()
+                ->map(fn ($p) => [
+                    'id' => (int) $p->id,
+                    'name' => $p->name,
+                    'code' => $p->code,
+                    'price' => round((float) ($p->price ?? 0), 2),
+                ])
+                ->values()
+                ->all();
+
             return $this->sendResponse([
                 'driver_type' => 'delivery',
                 'driver_name' => $resolvedRouteDriver,
@@ -8226,6 +8294,7 @@ class WaterLogisticsApiController extends BaseApiController
                 'gstin' => $companyGstin,
                 'upi_vpa' => $companySettings['upi_vpa'] ?? ($companySettings['invoice_print']['upi_vpa'] ?? null),
                 'manager_override_pin' => $companySettings['manager_override_pin'] ?? config('erp.manager_override_pin'),
+                'products' => $routeProducts,
                 'vehicle' => [
                     'id' => $route?->id,
                     'vehicle_number' => $route?->vehicle_no ?? 'Unassigned Route Vehicle',

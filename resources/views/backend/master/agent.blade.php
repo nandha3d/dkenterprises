@@ -10,7 +10,7 @@
 <x-success-message key="message" />
 <x-error-message key="not_permitted" />
 
-<x-party-command-bar active="agents" title="Agent / Broker Master" badge="Commission Agents, Intermediaries &amp; Brokers">
+<x-party-command-bar active="agents" title="Agent / Broker Master" badge="Commission Agents, Intermediaries & Brokers">
     <button class="btn btn-primary" data-toggle="modal" data-target="#createModal">
         <i class="dripicons-plus"></i> Add Agent / Broker
     </button>

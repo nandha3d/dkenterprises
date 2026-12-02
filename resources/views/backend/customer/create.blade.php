@@ -143,9 +143,20 @@
                                 <label for="country">{{ __('db.Country') }}</label>
                                 <input type="text" id="country" name="country" value="India" class="form-control" placeholder="Country">
                             </div>
+                            <div class="party-form-group">
+                                <label for="area_id">Delivery Area / Route</label>
+                                <select id="area_id" name="area_id" class="form-control">
+                                    <option value="">— Select Area / Route —</option>
+                                    @foreach($areas ?? [] as $area)
+                                        <option value="{{ $area->id }}">{{ $area->name }}@if(!empty($area->assigned_for)) ({{ $area->assigned_for }})@endif</option>
+                                    @endforeach
+                                </select>
+                            </div>
                         </div>
                     </div>
                 </div>
+
+                @include('backend.customer.partials.location-pin-box', ['customer' => null])
 
                 <!-- BOX 4: Credit Terms & Balances -->
                 <div class="party-section-box party-sec-credit">

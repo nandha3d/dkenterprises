@@ -5040,3 +5040,107 @@ nav.side-navbar.icon-only { overflow: visible !important; }
 .side-navbar.icon-only #side-search-results {
   display: none !important;
 }
+
+/* Global Top Navbar & Workspace KPI Strip Alignment Fix */
+header.container-fluid nav.navbar {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  flex-wrap: nowrap !important;
+  min-height: 50px !important;
+}
+
+header.container-fluid nav.navbar .nav-menu {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: flex-end !important;
+  flex-wrap: wrap !important;
+  row-gap: 4px !important;
+  gap: 6px !important;
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+}
+
+header.container-fluid nav.navbar .nav-item {
+  position: relative !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  flex-shrink: 0 !important;
+  margin-left: 0 !important;
+}
+
+header.container-fluid nav.navbar .topbar-guided-tour-btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 5px !important;
+  white-space: nowrap !important;
+  position: static !important;
+}
+
+header.container-fluid nav.navbar .topbar-guided-tour-btn .badge,
+header.container-fluid nav.navbar #topbar-tour-progress-badge {
+  position: static !important;
+  top: auto !important;
+  right: auto !important;
+  transform: none !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  line-height: 1.1 !important;
+  margin-left: 4px !important;
+}
+
+header.container-fluid nav.navbar .nav-item > a.nav-link.dropdown-item {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  white-space: nowrap !important;
+}
+
+html body nav.navbar .nav-item.company-switch > a.company-switch-link {
+  max-width: clamp(170px, 28vw, 380px) !important;
+}
+
+/* Ensure every workspace page with .kpi-summary-strip aligns horizontally */
+[class*="-workspace-view"] .kpi-summary-strip {
+  display: grid !important;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)) !important;
+  gap: 10px !important;
+  margin: 8px 0 12px !important;
+}
+
+[class*="-workspace-view"] .kpi-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 10px 14px !important;
+  min-height: 58px !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 10px !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+[class*="-workspace-view"] .kpi-card .kpi-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #64748b;
+}
+
+[class*="-workspace-view"] .kpi-card .kpi-number {
+  font-size: 20px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+body.dark-mode [class*="-workspace-view"] .kpi-card {
+  background: #141c2e !important;
+  border-color: #334155 !important;
+}
+
+body.dark-mode [class*="-workspace-view"] .kpi-card .kpi-number {
+  color: #f8fafc !important;
+}

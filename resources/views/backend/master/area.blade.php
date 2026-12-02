@@ -10,7 +10,7 @@
 <x-success-message key="message" />
 <x-error-message key="not_permitted" />
 
-<x-party-command-bar active="areas" title="Area / Route Master" badge="Geographical Zones, Markets &amp; Delivery Routes">
+<x-party-command-bar active="areas" title="Area / Route Master" badge="Geographical Zones, Markets & Delivery Routes">
     <button class="btn btn-primary" data-toggle="modal" data-target="#createModal">
         <i class="dripicons-plus"></i> Add Area
     </button>
@@ -20,7 +20,7 @@
     @php
         $totalAreas = $areas->count();
         $activeAreas = $areas->where('is_active', true)->count();
-        $citiesCount = $areas->pluck('city')->filter()->unique()->count();
+        $assignedCount = $areas->filter(fn($a) => !empty($a->assigned_for) || !empty($a->assigned_employee_id))->count();
     @endphp
 
     <!-- KPI Summary Strip -->
@@ -45,8 +45,8 @@
         </div>
         <div class="kpi-card">
             <div>
-                <div class="kpi-label">Cities / Hubs Covered</div>
-                <div class="kpi-number u-c-info">{{ $citiesCount }}</div>
+                <div class="kpi-label">Assigned Routes</div>
+                <div class="kpi-number u-c-info">{{ $assignedCount }}</div>
             </div>
             <div class="u-bg-info-soft u-c-info u-w-38px u-h-38px u-r-6px u-d-flex u-items-center u-justify-center">
                 <i class="dripicons-map u-fs-18px"></i>
@@ -65,6 +65,7 @@
                         <th>City</th>
                         <th>State</th>
                         <th>Pincode</th>
+                        <th>Assigned For</th>
                         <th>Status</th>
                         <th class="not-exported text-right">Action</th>
                     </tr>
@@ -77,6 +78,20 @@
                         <td>{{ $area->city ?? '—' }}</td>
                         <td>{{ $area->state ?? '—' }}</td>
                         <td>{{ $area->pincode ?? '—' }}</td>
+                        <td>
+                            @if(!empty($area->assigned_for))
+                                <span class="badge badge-info">{{ $area->assigned_for }}</span>
+                            @endif
+                            @if($area->assignedEmployee)
+                                <small class="d-block text-muted mt-1"><i class="dripicons-user"></i> {{ $area->assignedEmployee->name }}</small>
+                            @endif
+                            @if(($area->customers_count ?? 0) > 0)
+                                <small class="d-block text-primary">{{ $area->customers_count }} customer(s)</small>
+                            @endif
+                            @if(empty($area->assigned_for) && !$area->assignedEmployee && ($area->customers_count ?? 0) === 0)
+                                <span class="text-muted">Unassigned</span>
+                            @endif
+                        </td>
                         <td>
                             <span class="badge badge-{{ $area->is_active ? 'success' : 'secondary' }}">
                                 {{ $area->is_active ? 'Active' : 'Inactive' }}
@@ -97,7 +112,7 @@
                     </tr>
                     @empty
                     <tr>
-                        <td colspan="7" class="text-center py-4 text-muted">No areas configured. Click "Add Area" to create one.</td>
+                        <td colspan="8" class="text-center py-4 text-muted">No areas configured. Click "Add Area" to create one.</td>
                     </tr>
                     @endforelse
                 </tbody>
@@ -139,6 +154,21 @@
                         <div class="col-md-6 party-form-group mb-3">
                             <label class="font-weight-bold">State</label>
                             <input type="text" name="state" class="form-control" placeholder="e.g. Tamil Nadu">
+                        </div>
+                    </div>
+                    <div class="row">
+                        <div class="col-md-6 party-form-group mb-3">
+                            <label class="font-weight-bold">Assigned For</label>
+                            <input type="text" name="assigned_for" class="form-control" placeholder="e.g. Can Delivery, Bulk Tanker, Cafe Supply">
+                        </div>
+                        <div class="col-md-6 party-form-group mb-3">
+                            <label class="font-weight-bold">Assigned Driver / Staff</label>
+                            <select name="assigned_employee_id" class="form-control">
+                                <option value="">— Unassigned —</option>
+                                @foreach($employees ?? [] as $emp)
+                                    <option value="{{ $emp->id }}">{{ $emp->name }}@if(!empty($emp->phone_number)) ({{ $emp->phone_number }})@endif</option>
+                                @endforeach
+                            </select>
                         </div>
                     </div>
                     <div class="party-form-group mb-3">

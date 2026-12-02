@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../services/thermal_printer_service.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
 
@@ -137,19 +138,260 @@ class PosPrintPreviewSheet extends StatefulWidget {
 }
 
 class _PosPrintPreviewSheetState extends State<PosPrintPreviewSheet> {
+  final ThermalPrinterService _printerService = const ThermalPrinterService();
+  final TextEditingController _lanIpController = TextEditingController(text: '192.168.1.100');
+  final TextEditingController _lanPortController = TextEditingController(text: '9100');
+
   late PosPrintFormat _selectedFormat;
-  String _printerPort = 'USB / POS Direct';
+  String _printerPort = 'Bluetooth Thermal';
   int _copies = 1;
   bool _autoCut = true;
   bool _kickDrawer = true;
   bool _includeTokenStub = true;
   bool _showUpiQr = true;
   int _selectedLabelIndex = 0;
+  bool _isPrinting = false;
+  String? _btAddress;
+  String? _btName;
 
   @override
   void initState() {
     super.initState();
     _selectedFormat = widget.initialFormat;
+    _loadSavedPrinterTargets();
+  }
+
+  @override
+  void dispose() {
+    _lanIpController.dispose();
+    _lanPortController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadSavedPrinterTargets() async {
+    try {
+      final saved = await _printerService.loadSavedTargets();
+      if (!mounted) return;
+      setState(() {
+        _btAddress = saved.btAddress;
+        _btName = saved.btName;
+        _lanIpController.text = saved.lanIp;
+        _lanPortController.text = saved.lanPort.toString();
+      });
+    } catch (_) {}
+  }
+
+  Future<ThermalPrinterDevice?> _pickBluetoothPrinterDialog() async {
+    List<ThermalPrinterDevice> devices = const [];
+    try {
+      devices = await _printerService.listBluetoothPrinters();
+    } on PlatformException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppColors.danger,
+            content: Text(e.message ?? 'Could not list paired Bluetooth printers.'),
+          ),
+        );
+      }
+      return null;
+    }
+
+    if (!mounted) return null;
+    if (devices.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: AppColors.warning,
+          content: Text('No paired Bluetooth printers found. Pair the printer in Android Bluetooth settings first.'),
+        ),
+      );
+      return null;
+    }
+
+    return showDialog<ThermalPrinterDevice>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Select Paired Bluetooth Printer'),
+        content: SizedBox(
+          width: 320,
+          child: ListView.builder(
+            shrinkWrap: true,
+            itemCount: devices.length,
+            itemBuilder: (_, idx) {
+              final d = devices[idx];
+              return ListTile(
+                leading: const Icon(Icons.bluetooth_connected_rounded),
+                title: Text(d.name),
+                subtitle: Text(d.address),
+                trailing: _btAddress == d.address
+                    ? const Icon(Icons.check_circle_rounded, color: AppColors.rippleMint)
+                    : null,
+                onTap: () => Navigator.of(ctx).pop(d),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _selectBluetoothPrinter() async {
+    final picked = await _pickBluetoothPrinterDialog();
+    if (picked == null) return;
+    await _printerService.saveBluetoothTarget(picked);
+    if (!mounted) return;
+    setState(() {
+      _btAddress = picked.address;
+      _btName = picked.name;
+    });
+  }
+
+  Uint8List _buildCurrentPrintBytes() {
+    final isLabelMode = _selectedFormat == PosPrintFormat.stickerLabel50x25 ||
+        _selectedFormat == PosPrintFormat.canNeckTag50x38;
+    if (isLabelMode) {
+      final activeItem = widget.items.isNotEmpty
+          ? widget.items[_selectedLabelIndex.clamp(0, widget.items.length - 1)]
+          : const PosPrintLineItem(
+              name: 'Packaged Drinking Water Can',
+              code: 'DKW-CAN-001',
+              qty: 1,
+              unitPrice: 35.0,
+            );
+      return ThermalPrinterService.buildTsplLabelBytes(
+        _generateTsplForItem(activeItem),
+        copies: _copies,
+      );
+    }
+
+    return ThermalPrinterService.buildEscPosReceiptBytes(
+      companyName: widget.companyName,
+      branchName: widget.branchName,
+      gstin: widget.gstin,
+      referenceNo: widget.referenceNo,
+      tokenNumber: widget.tokenNumber,
+      customerName: widget.customerName,
+      orderType: widget.orderType,
+      paymentMethod: widget.paymentMethod,
+      items: widget.items
+          .map((i) => (name: i.name, qty: i.qty, unitPrice: i.unitPrice, note: i.note))
+          .toList(),
+      discount: widget.discount,
+      packingCharge: widget.packingCharge,
+      taxAmount: widget.taxAmount,
+      grandTotal: widget.grandTotal,
+      is58mm: _selectedFormat == PosPrintFormat.thermal58mm,
+      isKot: _selectedFormat == PosPrintFormat.kotTicket,
+      includeTokenStub: _includeTokenStub,
+      autoCut: _autoCut,
+      kickDrawer: _kickDrawer,
+      copies: _copies,
+    );
+  }
+
+  Future<void> _executeRealPrint() async {
+    if (_isPrinting) return;
+    if (widget.items.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No items available to print.')),
+      );
+      return;
+    }
+
+    setState(() => _isPrinting = true);
+    ThermalPrintResult result;
+
+    try {
+      if (_printerPort == 'System / WiFi Print') {
+        final html = ThermalPrinterService.buildReceiptHtml(
+          companyName: widget.companyName,
+          branchName: widget.branchName,
+          gstin: widget.gstin,
+          referenceNo: widget.referenceNo,
+          tokenNumber: widget.tokenNumber,
+          customerName: widget.customerName,
+          orderType: widget.orderType,
+          paymentMethod: widget.paymentMethod,
+          items: widget.items
+              .map((i) => (name: i.name, qty: i.qty, unitPrice: i.unitPrice, note: i.note))
+              .toList(),
+          discount: widget.discount,
+          packingCharge: widget.packingCharge,
+          taxAmount: widget.taxAmount,
+          grandTotal: widget.grandTotal,
+          is58mm: _selectedFormat == PosPrintFormat.thermal58mm,
+        );
+        result = await _printerService.printViaSystem(
+          jobName: 'DK-${widget.referenceNo}',
+          html: html,
+        );
+      } else if (_printerPort == 'Bluetooth Thermal') {
+        var targetAddr = _btAddress;
+        if (targetAddr == null || targetAddr.isEmpty) {
+          final picked = await _pickBluetoothPrinterDialog();
+          if (picked == null) {
+            if (mounted) setState(() => _isPrinting = false);
+            return;
+          }
+          await _printerService.saveBluetoothTarget(picked);
+          _btAddress = picked.address;
+          _btName = picked.name;
+          targetAddr = picked.address;
+        }
+        result = await _printerService.printViaBluetooth(
+          address: targetAddr,
+          bytes: _buildCurrentPrintBytes(),
+        );
+      } else if (_printerPort == 'LAN IP:9100') {
+        final ip = _lanIpController.text.trim();
+        final port = int.tryParse(_lanPortController.text.trim()) ?? 9100;
+        if (ip.isEmpty) {
+          result = const ThermalPrintResult(
+            success: false,
+            message: 'Enter a valid thermal printer IP address (e.g. 192.168.1.100).',
+          );
+        } else {
+          await _printerService.saveLanTarget(ip, port);
+          result = await _printerService.printViaLan(
+            ip: ip,
+            port: port,
+            bytes: _buildCurrentPrintBytes(),
+          );
+        }
+      } else {
+        // USB / POS Direct or TSPL Label Roll over USB OTG / built-in POS bus
+        result = await _printerService.printViaUsb(
+          bytes: _buildCurrentPrintBytes(),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isPrinting = false);
+    }
+
+    if (!mounted) return;
+    if (result.success) {
+      Navigator.of(context).pop();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.rippleMint,
+          content: Text(result.message),
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.danger,
+          content: Text(result.message),
+          duration: const Duration(seconds: 5),
+        ),
+      );
+    }
   }
 
   String _generateTsplForItem(PosPrintLineItem item) {
@@ -321,6 +563,7 @@ class _PosPrintPreviewSheetState extends State<PosPrintPreviewSheet> {
                                   'USB / POS Direct',
                                   'Bluetooth Thermal',
                                   'LAN IP:9100',
+                                  'System / WiFi Print',
                                   'TSPL Label Roll',
                                 ].map((port) {
                                   final active = _printerPort == port;
@@ -418,6 +661,64 @@ class _PosPrintPreviewSheetState extends State<PosPrintPreviewSheet> {
                             ],
                           ],
                         ),
+                        if (_printerPort == 'Bluetooth Thermal') ...[
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  _btAddress != null && _btAddress!.isNotEmpty
+                                      ? 'Paired: ${_btName ?? 'Printer'} ($_btAddress)'
+                                      : 'No Bluetooth printer selected yet',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: _btAddress != null ? skin.primary : skin.muted,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              OutlinedButton.icon(
+                                onPressed: _selectBluetoothPrinter,
+                                style: OutlinedButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                ),
+                                icon: const Icon(Icons.bluetooth_searching_rounded, size: 15),
+                                label: const Text('Select Printer', style: TextStyle(fontSize: 11)),
+                              ),
+                            ],
+                          ),
+                        ],
+                        if (_printerPort == 'LAN IP:9100') ...[
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                flex: 3,
+                                child: TextField(
+                                  controller: _lanIpController,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Printer IP',
+                                    isDense: true,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: TextField(
+                                  controller: _lanPortController,
+                                  keyboardType: TextInputType.number,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Port',
+                                    isDense: true,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -485,20 +786,18 @@ class _PosPrintPreviewSheetState extends State<PosPrintPreviewSheet> {
                           backgroundColor: skin.primary,
                           foregroundColor: Colors.white,
                         ),
-                        onPressed: () {
-                          Navigator.of(context).pop();
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              backgroundColor: AppColors.rippleMint,
-                              content: Text(
-                                'Dispatched ${_copies}x ${_selectedFormat.label} to $_printerPort (${widget.referenceNo})',
-                              ),
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.print_rounded, size: 18),
+                        onPressed: _isPrinting ? null : _executeRealPrint,
+                        icon: _isPrinting
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                              )
+                            : const Icon(Icons.print_rounded, size: 18),
                         label: Text(
-                          'Print ${_copies}x ${_selectedFormat.label}',
+                          _isPrinting
+                              ? 'Printing...'
+                              : 'Print ${_copies}x ${_selectedFormat.label}',
                           style: const TextStyle(fontWeight: FontWeight.w800),
                         ),
                       ),

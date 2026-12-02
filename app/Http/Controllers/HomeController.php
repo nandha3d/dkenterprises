@@ -225,39 +225,98 @@ class HomeController extends Controller
         }
 
         if(Auth::user()->role_id == 5) {
-            $customer = Customer::select('id', 'points')->where('user_id', Auth::id())->first();
-            $lims_sale_data = Sale::with('warehouse')
-                                ->whereNull('deleted_at')
-                                ->where('customer_id', $customer->id)
-                                ->where(function($q) {
-                                    $q->where('sale_type', '!=', 'opening balance')
-                                    ->orWhereNull('sale_type');
-                                })
-                                ->orderBy('created_at', 'desc')
-                                ->get();
-            $lims_payment_data = DB::table('payments')
-                           ->join('sales', 'payments.sale_id', '=', 'sales.id')
-                           ->whereNull('sales.deleted_at')
-                           ->where('customer_id', $customer->id)
-                           ->select('payments.*', 'sales.reference_no as sale_reference')
-                           ->orderBy('payments.created_at', 'desc')
-                           ->get();
-            $lims_quotation_data = Quotation::with('biller', 'customer', 'supplier', 'user')->orderBy('id', 'desc')->where('customer_id', $customer->id)->orderBy('created_at', 'desc')->get();
+            $customer = Customer::select('id', 'name', 'points', 'opening_balance', 'credit_limit', 'deposit')
+                ->where('user_id', Auth::id())
+                ->first();
+            if (!$customer) {
+                $customer = (object) [
+                    'id' => 0,
+                    'name' => Auth::user()->name,
+                    'points' => 0,
+                    'opening_balance' => 0,
+                    'credit_limit' => 0,
+                    'deposit' => 0,
+                ];
+            }
+            $cid = (int) ($customer->id ?? 0);
+            $lims_sale_data = $cid > 0
+                ? Sale::with('warehouse', 'biller', 'customer', 'user')
+                    ->whereNull('deleted_at')
+                    ->where('customer_id', $cid)
+                    ->where(function($q) {
+                        $q->where('sale_type', '!=', 'opening balance')
+                        ->orWhereNull('sale_type');
+                    })
+                    ->orderBy('created_at', 'desc')
+                    ->get()
+                : collect();
+            $lims_payment_data = $cid > 0
+                ? DB::table('payments')
+                    ->join('sales', 'payments.sale_id', '=', 'sales.id')
+                    ->whereNull('sales.deleted_at')
+                    ->where('customer_id', $cid)
+                    ->select('payments.*', 'sales.reference_no as sale_reference')
+                    ->orderBy('payments.created_at', 'desc')
+                    ->get()
+                : collect();
+            $lims_quotation_data = $cid > 0
+                ? Quotation::with('biller', 'customer', 'supplier', 'user')->orderBy('id', 'desc')->where('customer_id', $cid)->orderBy('created_at', 'desc')->get()
+                : collect();
 
-            $lims_return_data = Returns::with('warehouse', 'customer', 'biller')->where('customer_id', $customer->id)->orderBy('created_at', 'desc')->get();
+            $lims_return_data = $cid > 0
+                ? Returns::with('warehouse', 'customer', 'biller')->where('customer_id', $cid)->orderBy('created_at', 'desc')->get()
+                : collect();
             $lims_reward_point_setting_data = RewardPointSetting::select('per_point_amount')->latest()->first();
-            return view('backend.customer_index', compact('customer', 'lims_sale_data', 'lims_payment_data', 'lims_quotation_data', 'lims_return_data', 'lims_reward_point_setting_data'));
+
+            $canDeliveries = ($cid > 0 && Schema::hasTable('water_can_deliveries'))
+                ? DB::table('water_can_deliveries')
+                    ->where('customer_id', $cid)
+                    ->whereNotIn(DB::raw("LOWER(COALESCE(status, 'completed'))"), ['ordered', 'pending', 'cancelled'])
+                    ->orderByDesc('id')
+                    ->get()
+                : collect();
+            $tankerTrips = ($cid > 0 && Schema::hasTable('water_tanker_trips'))
+                ? DB::table('water_tanker_trips')
+                    ->where('customer_id', $cid)
+                    ->whereNotIn(DB::raw("LOWER(COALESCE(status, 'delivered'))"), ['cancelled'])
+                    ->orderByDesc('id')
+                    ->get()
+                : collect();
+
+            $salesBilled = (float) $lims_sale_data->sum('grand_total');
+            $salesPaid = (float) $lims_sale_data->sum('paid_amount');
+            $unsyncedCanDue = (float) $canDeliveries->filter(fn ($d) => empty($d->sale_id))
+                ->sum(fn ($d) => max(0.0, (float) ($d->total_amount ?? 0) - (float) ($d->paid_amount ?? 0)));
+            $unsyncedCanTotal = (float) $canDeliveries->filter(fn ($d) => empty($d->sale_id))->sum('total_amount');
+            $unsyncedCanPaid = (float) $canDeliveries->filter(fn ($d) => empty($d->sale_id))->sum('paid_amount');
+
+            $unsyncedTankerDue = (float) $tankerTrips->filter(fn ($t) => empty($t->sale_id))
+                ->sum(fn ($t) => max(0.0, (float) ($t->trip_rate ?? 0) - (float) ($t->paid_amount ?? 0)));
+            $unsyncedTankerTotal = (float) $tankerTrips->filter(fn ($t) => empty($t->sale_id))->sum('trip_rate');
+            $unsyncedTankerPaid = (float) $tankerTrips->filter(fn ($t) => empty($t->sale_id))->sum('paid_amount');
+
+            $openingDue = max(0.0, (float) ($customer->opening_balance ?? 0));
+            $totalBilled = round($openingDue + $salesBilled + $unsyncedCanTotal + $unsyncedTankerTotal, 2);
+            $totalPaid = round($salesPaid + $unsyncedCanPaid + $unsyncedTankerPaid, 2);
+            $totalDue = round($openingDue + max(0.0, $salesBilled - $salesPaid) + $unsyncedCanDue + $unsyncedTankerDue, 2);
+
+            return view('backend.customer_index', compact(
+                'customer', 'lims_sale_data', 'lims_payment_data', 'lims_quotation_data',
+                'lims_return_data', 'lims_reward_point_setting_data',
+                'canDeliveries', 'tankerTrips', 'totalBilled', 'totalPaid', 'totalDue'
+            ));
         }
 
         $user = Auth::user();
         if ($user && ($user->role_id ?? 0) >= 4) {
             $userName = strtolower(trim($user->name ?? ''));
             $userEmail = strtolower(trim($user->email ?? ''));
+            $roleSlug = \App\Support\StaffIdentityResolver::resolveRoleSlug($user);
 
-            $isTankerDriver = str_contains($userName, 'tanker') || str_contains($userEmail, 'tanker');
-            $isDeliveryDriver = (str_contains($userName, 'driver') || str_contains($userEmail, 'driver')) && !$isTankerDriver;
-            $isCashier = str_contains($userName, 'cashier') || str_contains($userEmail, 'cashier');
-            $isFieldAgent = str_contains($userName, 'agent') || str_contains($userEmail, 'agent') || str_contains($userName, 'field');
+            $isTankerDriver = $roleSlug === 'tankerDriver' || str_contains($userName, 'tanker') || str_contains($userEmail, 'tanker');
+            $isDeliveryDriver = ($roleSlug === 'deliveryDriver' || str_contains($userName, 'driver') || str_contains($userEmail, 'driver')) && !$isTankerDriver;
+            $isCashier = $roleSlug === 'cashier' || str_contains($userName, 'cashier') || str_contains($userEmail, 'cashier');
+            $isFieldAgent = $roleSlug === 'fieldAgent' || str_contains($userName, 'agent') || str_contains($userEmail, 'agent') || str_contains($userName, 'field');
 
             if ($isTankerDriver) {
                 $response = app(\App\Http\Controllers\Api\V1\WaterLogisticsApiController::class)->driverManifest($request);

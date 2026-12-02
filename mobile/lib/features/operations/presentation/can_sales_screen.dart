@@ -237,21 +237,27 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
       }
       if (res.isSuccess) {
         _customers = res.dataOrNull ?? [];
-        if (_customers.isNotEmpty) {
-          Map<String, dynamic>? matched;
-          if (_selectedCustomerId != null) {
-            for (final c in _customers) {
-              if (int.tryParse((c['id'] ?? '').toString()) == _selectedCustomerId) {
-                matched = c;
-                break;
-              }
+      }
+      if (_customers.isEmpty && manifestRes.isSuccess) {
+        final mCust = manifestRes.dataOrNull?['customers'];
+        if (mCust is List) {
+          _customers = mCust.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        }
+      }
+      if (_customers.isNotEmpty) {
+        Map<String, dynamic>? matched;
+        if (_selectedCustomerId != null) {
+          for (final c in _customers) {
+            if (int.tryParse((c['id'] ?? '').toString()) == _selectedCustomerId) {
+              matched = c;
+              break;
             }
           }
-          if (matched != null) {
-            _applySelectedCustomer(matched);
-          } else if (_selectedCustomerId == null) {
-            _applySelectedCustomer(_customers.first);
-          }
+        }
+        if (matched != null) {
+          _applySelectedCustomer(matched);
+        } else if (_selectedCustomerId == null) {
+          _applySelectedCustomer(_customers.first);
         }
       }
     });

@@ -3,9 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Models\Area;
+use App\Models\Employee;
 use App\Services\Platform\CompanyContext;
 use App\Http\Controllers\Concerns\BlocksDeleteOfUsedMaster;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 
 class AreaController extends Controller
@@ -20,15 +22,24 @@ class AreaController extends Controller
     public function index(Request $request)
     {
         $context = $this->context($request);
+        $hasAssignedEmp = Schema::hasColumn('areas', 'assigned_employee_id');
         $areas = Area::when($context, fn($q) => $q->where('company_id', $context->companyId))
+            ->when($hasAssignedEmp, fn($q) => $q->with('assignedEmployee:id,name,phone_number'))
+            ->withCount(['customers', 'suppliers'])
             ->orderBy('name')
             ->get();
+
+        $employees = Employee::withoutGlobalScopes()
+            ->where('is_active', true)
+            ->when($context && Schema::hasColumn('employees', 'company_id'), fn($q) => $q->where(fn($s) => $s->where('company_id', $context->companyId)->orWhereNull('company_id')))
+            ->orderBy('name')
+            ->get(['id', 'name', 'phone_number']);
 
         if ($request->ajax() || $request->wantsJson()) {
             return response()->json(['data' => $areas]);
         }
 
-        return view('backend.master.area', compact('areas'));
+        return view('backend.master.area', compact('areas', 'employees'));
     }
 
     public function store(Request $request)
@@ -45,9 +56,12 @@ class AreaController extends Controller
             'city' => 'nullable|string|max:100',
             'state' => 'nullable|string|max:100',
             'pincode' => 'nullable|string|max:20',
+            'assigned_for' => 'nullable|string|max:120',
+            'assigned_employee_id' => 'nullable|integer',
+            'description' => 'nullable|string|max:500',
         ]);
 
-        $area = Area::create([
+        $payload = [
             'company_id' => $companyId,
             'name' => $validated['name'],
             'code' => $validated['code'] ?? null,
@@ -55,7 +69,18 @@ class AreaController extends Controller
             'state' => $validated['state'] ?? null,
             'pincode' => $validated['pincode'] ?? null,
             'is_active' => true,
-        ]);
+        ];
+        if (Schema::hasColumn('areas', 'assigned_for')) {
+            $payload['assigned_for'] = $validated['assigned_for'] ?? null;
+        }
+        if (Schema::hasColumn('areas', 'assigned_employee_id')) {
+            $payload['assigned_employee_id'] = !empty($validated['assigned_employee_id']) ? (int) $validated['assigned_employee_id'] : null;
+        }
+        if (Schema::hasColumn('areas', 'description')) {
+            $payload['description'] = $validated['description'] ?? null;
+        }
+
+        $area = Area::create($payload);
 
         if ($request->ajax() || $request->wantsJson()) {
             return response()->json(['success' => true, 'data' => $area, 'message' => 'Area created successfully.'], 201);
@@ -78,8 +103,23 @@ class AreaController extends Controller
             'city' => 'nullable|string|max:100',
             'state' => 'nullable|string|max:100',
             'pincode' => 'nullable|string|max:20',
+            'assigned_for' => 'nullable|string|max:120',
+            'assigned_employee_id' => 'nullable|integer',
+            'description' => 'nullable|string|max:500',
             'is_active' => 'nullable|boolean',
         ]);
+
+        if (!Schema::hasColumn('areas', 'assigned_for')) {
+            unset($validated['assigned_for']);
+        }
+        if (!Schema::hasColumn('areas', 'assigned_employee_id')) {
+            unset($validated['assigned_employee_id']);
+        } elseif (empty($validated['assigned_employee_id'])) {
+            $validated['assigned_employee_id'] = null;
+        }
+        if (!Schema::hasColumn('areas', 'description')) {
+            unset($validated['description']);
+        }
 
         $area->update($validated);
 

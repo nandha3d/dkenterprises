@@ -76,11 +76,33 @@ class WaterLogisticsController extends Controller
             ->orderByDesc('is_water_logistics')
             ->orderBy('name')
             ->get();
+        $empCols = ['id', 'name', 'phone_number', 'user_id'];
+        foreach (['role_id', 'role_type', 'assigned_vehicle_type'] as $col) {
+            if (Schema::hasColumn('employees', $col)) {
+                $empCols[] = $col;
+            }
+        }
+        $roleNamesById = Schema::hasTable('roles')
+            ? DB::table('roles')->pluck('name', 'id')->all()
+            : [];
         $employees = Employee::withoutGlobalScopes()
             ->where('is_active', true)
-            ->when($companyId, fn ($q) => $q->where(fn ($sub) => $sub->where('company_id', $companyId)->orWhereNull('company_id')))
+            ->when($companyId && Schema::hasColumn('employees', 'company_id'), fn ($q) => $q->where(fn ($sub) => $sub->where('company_id', $companyId)->orWhereNull('company_id')))
             ->orderBy('name')
-            ->get(['id', 'name', 'phone_number', 'role_type', 'assigned_vehicle_type', 'user_id']);
+            ->get($empCols)
+            ->map(function ($emp) use ($roleNamesById) {
+                if (empty($emp->role_type)) {
+                    $rName = strtolower((string) ($roleNamesById[$emp->role_id ?? 0] ?? ''));
+                    if (str_contains($rName, 'tanker')) {
+                        $emp->role_type = 'tanker_driver';
+                    } elseif (str_contains($rName, 'driver')) {
+                        $emp->role_type = 'driver';
+                    } else {
+                        $emp->role_type = $rName ?: 'staff';
+                    }
+                }
+                return $emp;
+            });
         $fleetVehicles = collect([]);
 
         if ($industry === 'packaged_water') {
@@ -184,8 +206,16 @@ class WaterLogisticsController extends Controller
             $unloadedComps = json_decode($unloadedComps, true);
         }
 
-        DB::transaction(function () use ($request, $tripNumber, $companyId, $tanker, $activeCompName, $unloadedComps) {
-            WaterTankerTrip::create([
+        $tripRecord = DB::transaction(function () use ($request, $tripNumber, $companyId, $tanker, $activeCompName, $unloadedComps) {
+            $paymentMode = (string) ($request->input('payment_mode') ?? 'Credit');
+            $isCredit = stripos($paymentMode, 'credit') !== false;
+            $paidAmount = $request->filled('paid_amount')
+                ? ($isCredit && (float) $request->input('paid_amount') >= (float) $request->trip_rate
+                    ? 0.0
+                    : max(0.0, (float) $request->input('paid_amount')))
+                : ($isCredit ? 0.0 : (float) $request->trip_rate);
+
+            $tripCreateData = [
                 'company_id' => $companyId ?? $tanker?->company_id,
                 'trip_number' => $tripNumber,
                 'tanker_id' => $request->tanker_id,
@@ -207,34 +237,79 @@ class WaterLogisticsController extends Controller
                 'status' => 'delivered',
                 'notes' => $request->notes,
                 'created_by' => Auth::id() ?? 1,
-            ]);
-
-            // Automatically post double-entry revenue & expense entries
-            if ($request->trip_rate > 0) {
-                try {
-                    $items = [
-                        ['account_code' => '1030', 'debit' => $request->trip_rate, 'credit' => 0, 'memo' => 'Water Tanker AR receivable'],
-                        ['account_code' => '4010', 'debit' => 0, 'credit' => $request->trip_rate, 'memo' => 'Bulk Water Tanker Logistics Revenue']
-                    ];
-
-                    $diesel = (float)($request->diesel_expense ?? 0);
-                    $batta = (float)($request->driver_batta ?? 0);
-                    $expenses = $diesel + $batta;
-
-                    if ($expenses > 0) {
-                        $items[] = ['account_code' => '5020', 'debit' => $expenses, 'credit' => 0, 'memo' => 'Tanker Diesel & Driver Batta Trip Expense'];
-                        $items[] = ['account_code' => '1010', 'debit' => 0, 'credit' => $expenses, 'memo' => 'Cash disbursement for tanker trip expenses'];
-                    }
-
-                    $this->accountingService->postJournalEntry([
-                        'entry_date' => $request->trip_date ?? now()->toDateString(),
-                        'reference_type' => 'WaterTankerTrip',
-                        'reference_id' => $tripNumber,
-                        'narration' => "Water Tanker Trip [{$tripNumber}] {$request->water_quantity_kl}KL to {$request->destination_site}",
-                        'items' => $items
-                    ]);
-                } catch (\Exception $e) {}
+            ];
+            if (Schema::hasColumn('water_tanker_trips', 'payment_mode')) {
+                $tripCreateData['payment_mode'] = $paymentMode;
             }
+            if (Schema::hasColumn('water_tanker_trips', 'paid_amount')) {
+                $tripCreateData['paid_amount'] = $paidAmount;
+            }
+            $trip = WaterTankerTrip::create($tripCreateData);
+
+            // Sync completed Tanker Trip to ERP `sales` table so Customer Portal reflects credit dues immediately
+            $resolvedCompId = (int) ($companyId ?? $tanker?->company_id ?? 1);
+            if ((int) $request->customer_id > 0 && (float) $request->trip_rate > 0) {
+                try {
+                    $klQty = max(0.5, (float) $request->water_quantity_kl);
+                    $unitPrice = round(((float) $request->trip_rate) / $klQty, 4);
+                    $saleId = app(\App\Services\ERP\VerticalSaleSyncService::class)->syncCompletedSale([
+                        'company_id' => $resolvedCompId,
+                        'customer_id' => (int) $request->customer_id,
+                        'user_id' => Auth::id() ?? 1,
+                        'reference_no' => $tripNumber,
+                        'sale_date' => $request->trip_date ?? now()->toDateString(),
+                        'paid_amount' => $paidAmount,
+                        'payment_mode' => $paymentMode,
+                        'sale_type' => 'water_tanker',
+                        'credit_days' => $paidAmount < ((float) $request->trip_rate - 0.01) ? 15 : 0,
+                        'sale_note' => "Bulk Tanker Supply ({$tripNumber}) - {$request->destination_site}",
+                        'items' => [[
+                            'product_code' => 'BLK-TANKER',
+                            'name' => 'Bulk Tanker Water Supply (' . rtrim(rtrim(number_format($klQty, 2, '.', ''), '0'), '.') . ' KL)',
+                            'qty' => $klQty,
+                            'unit_price' => $unitPrice,
+                            'discount' => 0.0,
+                            'hsn_sac' => '22019090',
+                        ]],
+                    ]);
+                    if ($saleId > 0 && Schema::hasColumn('water_tanker_trips', 'sale_id')) {
+                        DB::table('water_tanker_trips')->where('id', $trip->id)->update(['sale_id' => $saleId]);
+                    }
+                } catch (\Throwable $e) {
+                }
+            }
+
+            // Automatically post double-entry revenue & expense entries if sale sync did not already post them
+            if ($request->trip_rate > 0 && empty($saleId)) {
+                try {
+                    $coaCash = DB::table('chart_of_accounts')->where('company_id', $resolvedCompId)->where('code', '1010')->value('id');
+                    $coaAr = DB::table('chart_of_accounts')->where('company_id', $resolvedCompId)->where('code', '1030')->value('id');
+                    $coaRev = DB::table('chart_of_accounts')->where('company_id', $resolvedCompId)->where('code', '4010')->value('id');
+                    $coaExp = DB::table('chart_of_accounts')->where('company_id', $resolvedCompId)->where('code', '5020')->value('id');
+                    if ($coaAr && $coaRev) {
+                        $items = [
+                            ['chart_of_account_id' => $coaAr, 'debit' => (float) $request->trip_rate, 'credit' => 0, 'memo' => 'Water Tanker AR receivable'],
+                            ['chart_of_account_id' => $coaRev, 'debit' => 0, 'credit' => (float) $request->trip_rate, 'memo' => 'Bulk Water Tanker Logistics Revenue'],
+                        ];
+                        $diesel = (float) ($request->diesel_expense ?? 0);
+                        $batta = (float) ($request->driver_batta ?? 0);
+                        $expenses = $diesel + $batta;
+                        if ($expenses > 0 && $coaExp && $coaCash) {
+                            $items[] = ['chart_of_account_id' => $coaExp, 'debit' => $expenses, 'credit' => 0, 'memo' => 'Tanker Diesel & Driver Batta Trip Expense'];
+                            $items[] = ['chart_of_account_id' => $coaCash, 'debit' => 0, 'credit' => $expenses, 'memo' => 'Cash disbursement for tanker trip expenses'];
+                        }
+                        $this->accountingService->postJournalEntry([
+                            'entry_date' => $request->trip_date ?? now()->toDateString(),
+                            'reference_type' => 'WaterTankerTrip',
+                            'reference_id' => $trip->id,
+                            'reference_no' => $tripNumber,
+                            'description' => "Water Tanker Trip [{$tripNumber}] {$request->water_quantity_kl}KL to {$request->destination_site}",
+                        ], $items);
+                    }
+                } catch (\Throwable $e) {
+                }
+            }
+            return $trip;
         });
 
         return redirect()->back()->with('message', "Tanker Trip {$tripNumber} logged and financial ledger updated successfully.");
@@ -251,15 +326,20 @@ class WaterLogisticsController extends Controller
 
         $delNumber = 'CAN-' . date('Ymd') . '-' . rand(100, 999);
         $totalAmount = (int)$request->cans_delivered * (float)$request->can_rate;
-        $paidAmount = (float)($request->paid_amount ?? 0);
+        $paymentMode = (string) ($request->payment_mode ?? 'Cash');
+        $isCredit = stripos($paymentMode, 'credit') !== false;
+        $paidAmount = $request->filled('paid_amount')
+            ? ($isCredit && (float) $request->paid_amount >= $totalAmount ? 0.0 : max(0.0, (float) $request->paid_amount))
+            : ($isCredit ? 0.0 : $totalAmount);
+        $companyId = $this->resolveActiveCompanyId($request);
 
-        DB::transaction(function () use ($request, $delNumber, $totalAmount, $paidAmount) {
+        DB::transaction(function () use ($request, $delNumber, $totalAmount, $paidAmount, $paymentMode, $companyId) {
             // Calculate customer live can balance
             $prevHeld = DB::table('water_can_inventories')->where('customer_id', $request->customer_id)->value('total_cans_held') ?? 0;
             $newHeld = $prevHeld + (int)$request->cans_delivered - (int)($request->empty_cans_returned ?? 0);
 
             $routeDefaultLoad = (int) (DB::table('water_can_routes')->where('id', $request->route_id)->value('daily_avg_cans') ?? 0);
-            WaterCanDelivery::create([
+            $delivery = WaterCanDelivery::create([
                 'delivery_no' => $delNumber,
                 'delivery_date' => $request->delivery_date ?? now()->toDateString(),
                 'route_id' => $request->route_id,
@@ -270,11 +350,41 @@ class WaterLogisticsController extends Controller
                 'can_rate' => $request->can_rate,
                 'total_amount' => $totalAmount,
                 'paid_amount' => $paidAmount,
-                'payment_mode' => $request->payment_mode ?? 'Cash',
+                'payment_mode' => $paymentMode,
                 'balance_cans_held' => $newHeld,
                 'status' => 'delivered',
                 'created_by' => Auth::id() ?? 1,
             ]);
+
+            if ((int) $request->customer_id > 0 && $totalAmount > 0) {
+                try {
+                    $resolvedCompId = (int) ($companyId ?? DB::table('customers')->where('id', $request->customer_id)->value('company_id') ?? 1);
+                    $saleId = app(\App\Services\ERP\VerticalSaleSyncService::class)->syncCompletedSale([
+                        'company_id' => $resolvedCompId,
+                        'customer_id' => (int) $request->customer_id,
+                        'user_id' => Auth::id() ?? 1,
+                        'reference_no' => $delNumber,
+                        'sale_date' => $request->delivery_date ?? now()->toDateString(),
+                        'paid_amount' => $paidAmount,
+                        'payment_mode' => $paymentMode,
+                        'sale_type' => 'water_can',
+                        'credit_days' => $paidAmount < ($totalAmount - 0.01) ? 15 : 0,
+                        'sale_note' => "20L Can Supply ({$delNumber})",
+                        'items' => [[
+                            'product_code' => 'WAT-CAN20L',
+                            'name' => '20L Packaged Drinking Water',
+                            'qty' => (int) $request->cans_delivered,
+                            'unit_price' => (float) $request->can_rate,
+                            'discount' => 0.0,
+                            'hsn_sac' => '22011010',
+                        ]],
+                    ]);
+                    if ($saleId > 0 && Schema::hasColumn('water_can_deliveries', 'sale_id')) {
+                        DB::table('water_can_deliveries')->where('id', $delivery->id)->update(['sale_id' => $saleId]);
+                    }
+                } catch (\Throwable $e) {
+                }
+            }
 
             // Update anti-theft live can balance
             DB::table('water_can_inventories')->updateOrInsert(
@@ -286,27 +396,34 @@ class WaterLogisticsController extends Controller
                 ]
             );
 
-            // Double entry
-            if ($totalAmount > 0) {
+            // Double entry fallback if sale sync did not already post journal
+            if ($totalAmount > 0 && empty($saleId)) {
                 try {
-                    $items = [];
-                    if ($paidAmount > 0) {
-                        $items[] = ['account_code' => '1010', 'debit' => $paidAmount, 'credit' => 0, 'memo' => 'Packaged Drinking Water Cash/UPI collection'];
-                    }
-                    $due = $totalAmount - $paidAmount;
-                    if ($due > 0) {
-                        $items[] = ['account_code' => '1030', 'debit' => $due, 'credit' => 0, 'memo' => 'Packaged Drinking Water Customer Due balance'];
-                    }
-                    $items[] = ['account_code' => '4010', 'debit' => 0, 'credit' => $totalAmount, 'memo' => 'Packaged Drinking Water Sales Revenue'];
+                    $resolvedCompId = (int) ($companyId ?? DB::table('customers')->where('id', $request->customer_id)->value('company_id') ?? 1);
+                    $coaCash = DB::table('chart_of_accounts')->where('company_id', $resolvedCompId)->where('code', '1010')->value('id');
+                    $coaAr = DB::table('chart_of_accounts')->where('company_id', $resolvedCompId)->where('code', '1030')->value('id');
+                    $coaRev = DB::table('chart_of_accounts')->where('company_id', $resolvedCompId)->where('code', '4010')->value('id');
+                    if ($coaRev && ($paidAmount <= 0 || $coaCash) && (($totalAmount - $paidAmount) <= 0 || $coaAr)) {
+                        $items = [];
+                        if ($paidAmount > 0 && $coaCash) {
+                            $items[] = ['chart_of_account_id' => $coaCash, 'debit' => $paidAmount, 'credit' => 0, 'memo' => 'Packaged Drinking Water Cash/UPI collection'];
+                        }
+                        $due = $totalAmount - $paidAmount;
+                        if ($due > 0 && $coaAr) {
+                            $items[] = ['chart_of_account_id' => $coaAr, 'debit' => $due, 'credit' => 0, 'memo' => 'Packaged Drinking Water Customer Due balance'];
+                        }
+                        $items[] = ['chart_of_account_id' => $coaRev, 'debit' => 0, 'credit' => $totalAmount, 'memo' => 'Packaged Drinking Water Sales Revenue'];
 
-                    $this->accountingService->postJournalEntry([
-                        'entry_date' => $request->delivery_date ?? now()->toDateString(),
-                        'reference_type' => 'WaterCanDelivery',
-                        'reference_id' => $delNumber,
-                        'narration' => "Packaged Drinking Water Delivery [{$delNumber}] {$request->cans_delivered} units",
-                        'items' => $items
-                    ]);
-                } catch (\Exception $e) {}
+                        $this->accountingService->postJournalEntry([
+                            'entry_date' => $request->delivery_date ?? now()->toDateString(),
+                            'reference_type' => 'WaterCanDelivery',
+                            'reference_id' => $delivery->id,
+                            'reference_no' => $delNumber,
+                            'description' => "Packaged Drinking Water Delivery [{$delNumber}] {$request->cans_delivered} units",
+                        ], $items);
+                    }
+                } catch (\Throwable $e) {
+                }
             }
         });
 
@@ -327,7 +444,7 @@ class WaterLogisticsController extends Controller
         $user = Auth::user();
         if ($user && \App\Support\StaffIdentityResolver::isSuperAdmin($user)) {
             $pwCompanyId = (int) (DB::table('company_industry_settings')->where('profile_key', 'packaged_water')->value('company_id')
-                ?? DB::table('companies')->where('industry', 'packaged_water')->value('id')
+                ?? (Schema::hasColumn('companies', 'industry') ? DB::table('companies')->where('industry', 'packaged_water')->value('id') : null)
                 ?? ($activeId ?: 1));
             $request->headers->set('X-Company-ID', (string) $pwCompanyId);
             $request->attributes->set('erp.company_id', $pwCompanyId);
@@ -348,7 +465,7 @@ class WaterLogisticsController extends Controller
         $user = Auth::user();
         if ($user && \App\Support\StaffIdentityResolver::isSuperAdmin($user)) {
             $bwCompanyId = (int) (DB::table('company_industry_settings')->where('profile_key', 'bulk_water')->value('company_id')
-                ?? DB::table('companies')->where('industry', 'bulk_water')->value('id')
+                ?? (Schema::hasColumn('companies', 'industry') ? DB::table('companies')->where('industry', 'bulk_water')->value('id') : null)
                 ?? ($activeId ?: 1));
             $request->headers->set('X-Company-ID', (string) $bwCompanyId);
             $request->attributes->set('erp.company_id', $bwCompanyId);

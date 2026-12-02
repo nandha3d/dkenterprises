@@ -16,12 +16,20 @@ class Area extends Model
         'city',
         'state',
         'pincode',
+        'assigned_for',
+        'assigned_employee_id',
+        'description',
         'is_active',
     ];
 
     protected $casts = [
         'is_active' => 'boolean',
     ];
+
+    public function assignedEmployee()
+    {
+        return $this->belongsTo(Employee::class, 'assigned_employee_id');
+    }
 
     public function customers()
     {

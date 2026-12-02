@@ -12,6 +12,30 @@ import '../../../core/ui/amount_text.dart';
 import '../../../core/ui/scrollable_counter_field.dart';
 import 'can_sales_screen.dart';
 
+class _CanOrderExtraLine {
+  int? productId;
+  String name;
+  final TextEditingController qtyCtrl;
+  final TextEditingController rateCtrl;
+
+  _CanOrderExtraLine({
+    this.productId,
+    required this.name,
+    int qty = 1,
+    double rate = 35.0,
+  })  : qtyCtrl = TextEditingController(text: qty.toString()),
+        rateCtrl = TextEditingController(text: rate.toStringAsFixed(0));
+
+  int get qty => (int.tryParse(qtyCtrl.text.trim()) ?? 0).clamp(0, 1000);
+  double get rate => (double.tryParse(rateCtrl.text.trim()) ?? 0.0).clamp(0.0, 999999.0);
+  double get lineTotal => qty * rate;
+
+  void dispose() {
+    qtyCtrl.dispose();
+    rateCtrl.dispose();
+  }
+}
+
 /// Stage 1 of the Water Can Order-First Workflow:
 /// Delivery boy (or Admin/Incharge) books a customer order (e.g., 7 cans)
 /// BEFORE moving to the customer's place, immediately notifying Owner & Incharges.
@@ -57,6 +81,8 @@ class _CanOrderScreenState extends ConsumerState<CanOrderScreen> {
   int _vanRemainingCans = 0;
   int? _selectedCustomerId;
   List<Map<String, dynamic>> _customers = [];
+  List<Map<String, dynamic>> _products = [];
+  final List<_CanOrderExtraLine> _extraLines = [];
 
   static const List<int> _quickQuantities = [1, 2, 5, 7, 10, 15, 20, 25];
 
@@ -90,15 +116,34 @@ class _CanOrderScreenState extends ConsumerState<CanOrderScreen> {
         return data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
       },
     );
+    final productsFuture = client.get(
+      ApiEndpoints.products,
+      fromJson: (data) {
+        final list = data is Map && data['data'] is List
+            ? data['data'] as List
+            : (data is List ? data : []);
+        return list.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      },
+    );
 
     final custRes = await custFuture;
     final manifestRes = await manifestFuture;
+    final prodRes = await productsFuture;
     if (!mounted) return;
 
     setState(() {
       _isLoading = false;
+      if (prodRes.isSuccess) {
+        _products = prodRes.dataOrNull ?? [];
+      }
       if (manifestRes.isSuccess) {
         final m = manifestRes.dataOrNull ?? const <String, dynamic>{};
+        if (_products.isEmpty && m['products'] is List) {
+          _products = (m['products'] as List)
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        }
         final veh = m['vehicle'];
         if (veh is Map) {
           _routeId = int.tryParse((veh['id'] ?? '').toString());
@@ -110,18 +155,24 @@ class _CanOrderScreenState extends ConsumerState<CanOrderScreen> {
       }
       if (custRes.isSuccess) {
         _customers = custRes.dataOrNull ?? [];
-        if (_customers.isNotEmpty) {
-          Map<String, dynamic>? match;
-          if (widget.initialCustomerId != null) {
-            for (final c in _customers) {
-              if (int.tryParse((c['id'] ?? '').toString()) == widget.initialCustomerId) {
-                match = c;
-                break;
-              }
+      }
+      if (_customers.isEmpty && manifestRes.isSuccess) {
+        final mCust = manifestRes.dataOrNull?['customers'];
+        if (mCust is List) {
+          _customers = mCust.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        }
+      }
+      if (_customers.isNotEmpty) {
+        Map<String, dynamic>? match;
+        if (widget.initialCustomerId != null) {
+          for (final c in _customers) {
+            if (int.tryParse((c['id'] ?? '').toString()) == widget.initialCustomerId) {
+              match = c;
+              break;
             }
           }
-          _applyCustomer(match ?? _customers.first);
         }
+        _applyCustomer(match ?? _customers.first);
       }
     });
   }
@@ -183,7 +234,35 @@ class _CanOrderScreenState extends ConsumerState<CanOrderScreen> {
     });
   }
 
-  double get _estimatedTotal => _orderedCans * (_canRate > 0 ? _canRate : 35.0);
+  double get _estimatedTotal {
+    final primaryRate = _canRate > 0 ? _canRate : 35.0;
+    final extraSum = _extraLines.fold<double>(0.0, (s, l) => s + l.lineTotal);
+    return (_orderedCans * primaryRate) + extraSum;
+  }
+
+  int get _totalOrderedUnits =>
+      _orderedCans + _extraLines.fold<int>(0, (s, l) => s + l.qty);
+
+  void _addExtraProductLine() {
+    setState(() {
+      if (_products.isNotEmpty) {
+        final p = _products.firstWhere(
+          (prod) => !_extraLines.any((e) => e.productId == int.tryParse((prod['id'] ?? '').toString())),
+          orElse: () => _products.first,
+        );
+        _extraLines.add(
+          _CanOrderExtraLine(
+            productId: int.tryParse((p['id'] ?? '').toString()),
+            name: (p['name'] ?? 'Water Product').toString(),
+            qty: 1,
+            rate: double.tryParse((p['price'] ?? 35).toString()) ?? 35.0,
+          ),
+        );
+      } else {
+        _extraLines.add(_CanOrderExtraLine(name: '500ml Case / Extra Item', qty: 1, rate: 120.0));
+      }
+    });
+  }
 
   Future<void> _submitOrder() async {
     if (_orderedCans < 1) {
@@ -223,13 +302,36 @@ class _CanOrderScreenState extends ConsumerState<CanOrderScreen> {
     final syncWorker = ref.read(syncWorkerProvider);
     final idempotencyKey = const Uuid().v4();
 
+    final primaryRate = _canRate > 0 ? _canRate : 35.0;
+    final multiItems = <Map<String, dynamic>>[
+      {
+        'name': _selectedCanSize,
+        'can_size': _selectedCanSize,
+        'qty': _orderedCans,
+        'unit_price': primaryRate,
+      },
+      for (final l in _extraLines)
+        if (l.qty > 0)
+          {
+            if (l.productId != null) 'product_id': l.productId,
+            'name': l.name,
+            'can_size': l.name,
+            'qty': l.qty,
+            'unit_price': l.rate,
+          },
+    ];
+    final blendedRate = _totalOrderedUnits > 0
+        ? double.parse((_estimatedTotal / _totalOrderedUnits).toStringAsFixed(2))
+        : primaryRate;
+
     final payload = <String, dynamic>{
       if (_selectedCustomerId != null) 'customer_id': _selectedCustomerId,
       if (_customerController.text.trim().isNotEmpty) 'customer_name': _customerController.text.trim(),
       if (_routeId != null) 'route_id': _routeId,
-      'ordered_cans': _orderedCans,
+      'ordered_cans': _extraLines.isEmpty ? _orderedCans : _totalOrderedUnits,
       'can_size': _selectedCanSize,
-      'can_rate': _canRate > 0 ? _canRate : 35.0,
+      'can_rate': _extraLines.isEmpty ? primaryRate : blendedRate,
+      if (_extraLines.isNotEmpty) 'items': multiItems,
       'payment_mode': _paymentMode,
       'start_immediately': _startImmediately,
       'delivery_date': _formatYmd(_deliveryDate),
@@ -385,6 +487,9 @@ class _CanOrderScreenState extends ConsumerState<CanOrderScreen> {
   void dispose() {
     _customerController.dispose();
     _notesController.dispose();
+    for (final l in _extraLines) {
+      l.dispose();
+    }
     super.dispose();
   }
 
@@ -476,6 +581,15 @@ class _CanOrderScreenState extends ConsumerState<CanOrderScreen> {
                               ),
                             ),
                           ],
+                          const SizedBox(width: 6),
+                          TextButton.icon(
+                            onPressed: () async {
+                              await context.push('/customers/new');
+                              if (mounted) _loadData();
+                            },
+                            icon: const Icon(Icons.add_location_alt_rounded, size: 15),
+                            label: const Text('+ Add', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                          ),
                         ],
                       ),
                       const SizedBox(height: 12),
@@ -573,6 +687,105 @@ class _CanOrderScreenState extends ConsumerState<CanOrderScreen> {
                         unitLabel: 'Ordered $_selectedCanSize',
                         quickPresets: _quickQuantities,
                         onChanged: _setQuantity,
+                      ),
+                      const SizedBox(height: 12),
+                      if (_extraLines.isNotEmpty) ...[
+                        const Divider(height: 16),
+                        Text(
+                          'Additional Order Products',
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: skin.ink),
+                        ),
+                        const SizedBox(height: 8),
+                        ..._extraLines.asMap().entries.map((entry) {
+                          final idx = entry.key;
+                          final line = entry.value;
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: skin.surface2,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: skin.hairline),
+                            ),
+                            child: Column(
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: _products.isNotEmpty
+                                          ? DropdownButtonFormField<int>(
+                                              value: _products.any((p) => int.tryParse((p['id'] ?? '').toString()) == line.productId)
+                                                  ? line.productId
+                                                  : null,
+                                              isExpanded: true,
+                                              decoration: const InputDecoration(labelText: 'Product', isDense: true),
+                                              items: _products.map((p) {
+                                                final pid = int.tryParse((p['id'] ?? '').toString()) ?? 0;
+                                                return DropdownMenuItem<int>(
+                                                  value: pid,
+                                                  child: Text((p['name'] ?? 'Product').toString(), overflow: TextOverflow.ellipsis),
+                                                );
+                                              }).toList(),
+                                              onChanged: (pid) {
+                                                if (pid == null) return;
+                                                final prod = _products.firstWhere(
+                                                  (p) => int.tryParse((p['id'] ?? '').toString()) == pid,
+                                                  orElse: () => const {},
+                                                );
+                                                setState(() {
+                                                  line.productId = pid;
+                                                  line.name = (prod['name'] ?? line.name).toString();
+                                                  final pr = double.tryParse((prod['price'] ?? 0).toString()) ?? 0.0;
+                                                  if (pr > 0) line.rateCtrl.text = pr.toStringAsFixed(0);
+                                                });
+                                              },
+                                            )
+                                          : Text(line.name, style: TextStyle(fontWeight: FontWeight.w700, color: skin.ink)),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(Icons.delete_outline_rounded, size: 18, color: AppColors.danger),
+                                      onPressed: () {
+                                        setState(() {
+                                          _extraLines.removeAt(idx).dispose();
+                                        });
+                                      },
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: TextFormField(
+                                        controller: line.qtyCtrl,
+                                        keyboardType: TextInputType.number,
+                                        decoration: const InputDecoration(labelText: 'Qty', isDense: true),
+                                        onChanged: (_) => setState(() {}),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: TextFormField(
+                                        controller: line.rateCtrl,
+                                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                        decoration: const InputDecoration(labelText: 'Rate (₹)', isDense: true),
+                                        onChanged: (_) => setState(() {}),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          );
+                        }),
+                      ],
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          onPressed: _addExtraProductLine,
+                          icon: const Icon(Icons.add_shopping_cart_rounded, size: 16),
+                          label: const Text('+ Add Another Product'),
+                        ),
                       ),
                     ],
                   ),

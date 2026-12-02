@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:uuid/uuid.dart';
 import '../../../core/network/api_endpoints.dart';
 import '../../../core/providers.dart';
@@ -58,6 +59,8 @@ class NewSaleBillScreen extends ConsumerStatefulWidget {
 class _NewSaleBillScreenState extends ConsumerState<NewSaleBillScreen> {
   final _customerController = TextEditingController(text: 'Walk-in Retail Customer');
   String _paymentMode = 'Cash'; // Cash, UPI, Credit
+  List<Map<String, dynamic>> _customers = [];
+  int? _selectedCustomerId;
   List<Map<String, dynamic>> _products = [];
   final List<_SaleLineItem> _lines = [];
   bool _isLoadingProducts = true;
@@ -74,6 +77,34 @@ class _NewSaleBillScreenState extends ConsumerState<NewSaleBillScreen> {
       ),
     );
     _fetchProducts();
+    _fetchCustomers();
+  }
+
+  Future<void> _fetchCustomers() async {
+    final client = ref.read(apiClientProvider);
+    final res = await client.get(
+      ApiEndpoints.customers,
+      fromJson: (data) {
+        final list = data is Map && data['data'] is List
+            ? data['data'] as List
+            : (data is List ? data : []);
+        return list.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      },
+    );
+    if (!mounted) return;
+    if (res.isSuccess && (res.dataOrNull?.isNotEmpty ?? false)) {
+      setState(() {
+        _customers = res.dataOrNull ?? [];
+        if (_selectedCustomerId == null && _customers.isNotEmpty) {
+          final first = _customers.first;
+          _selectedCustomerId = int.tryParse((first['id'] ?? '').toString());
+          final name = first['name']?.toString() ?? '';
+          if (name.isNotEmpty) {
+            _customerController.text = name;
+          }
+        }
+      });
+    }
   }
 
   Future<void> _fetchProducts() async {
@@ -202,6 +233,7 @@ class _NewSaleBillScreenState extends ConsumerState<NewSaleBillScreen> {
     final avgUnitPrice = totalQty > 0 ? double.parse((grandTotal / totalQty).toStringAsFixed(2)) : 0.0;
 
     final payload = {
+      if (_selectedCustomerId != null) 'customer_id': _selectedCustomerId,
       'customer_name': _customerController.text.trim(),
       'item_name': validLines.length == 1
           ? validLines.first.itemName
@@ -291,27 +323,107 @@ class _NewSaleBillScreenState extends ConsumerState<NewSaleBillScreen> {
           // Customer Picker Box
           Card(
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'Customer Name / Account',
-                    style: AppTypography.label.copyWith(color: textCol),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Customer Name / Account',
+                        style: AppTypography.label.copyWith(color: textCol),
+                      ),
+                      TextButton.icon(
+                        onPressed: () async {
+                          await context.push('/customers/new');
+                          if (mounted) _fetchCustomers();
+                        },
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        ),
+                        icon: const Icon(Icons.add_location_alt_rounded, size: 15),
+                        label: const Text('+ Add & Pin', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 8),
-                  TextFormField(
-                    controller: _customerController,
-                    decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.person_search_rounded, size: 20),
-                      hintText: 'Search or enter customer name',
+                  if (_customers.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Expanded(
+                          flex: 5,
+                          child: DropdownButtonFormField<int>(
+                            value: _customers.any((c) => int.tryParse((c['id'] ?? '').toString()) == _selectedCustomerId)
+                                ? _selectedCustomerId
+                                : null,
+                            isExpanded: true,
+                            decoration: const InputDecoration(
+                              labelText: 'Select Customer',
+                              prefixIcon: Icon(Icons.people_alt_rounded, size: 18),
+                              isDense: true,
+                            ),
+                            items: _customers
+                                .map((c) {
+                                  final id = int.tryParse((c['id'] ?? '').toString());
+                                  if (id == null) return null;
+                                  final phone = c['phone']?.toString() ?? c['phone_number']?.toString() ?? '';
+                                  return DropdownMenuItem<int>(
+                                    value: id,
+                                    child: Text(
+                                      phone.isNotEmpty ? '${c['name'] ?? 'Customer'} ($phone)' : (c['name']?.toString() ?? 'Customer'),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  );
+                                })
+                                .whereType<DropdownMenuItem<int>>()
+                                .toList(),
+                            onChanged: (id) {
+                              if (id == null) return;
+                              for (final c in _customers) {
+                                if (int.tryParse((c['id'] ?? '').toString()) == id) {
+                                  setState(() {
+                                    _selectedCustomerId = id;
+                                    _customerController.text = c['name']?.toString() ?? _customerController.text;
+                                  });
+                                  break;
+                                }
+                              }
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          flex: 4,
+                          child: TextFormField(
+                            controller: _customerController,
+                            decoration: const InputDecoration(
+                              prefixIcon: Icon(Icons.person_search_rounded, size: 18),
+                              hintText: 'Customer name',
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
+                  ] else ...[
+                    const SizedBox(height: 4),
+                    TextFormField(
+                      controller: _customerController,
+                      decoration: const InputDecoration(
+                        prefixIcon: Icon(Icons.person_search_rounded, size: 20),
+                        hintText: 'Search or enter customer name',
+                        isDense: true,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 10),
 
           // Multi-Product Line Items Card with Live Price Override
           Card(
