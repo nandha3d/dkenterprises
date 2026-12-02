@@ -1203,53 +1203,97 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
     return Scaffold(
       backgroundColor: skin.canvas,
       appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        toolbarHeight: 44,
+        titleSpacing: 8,
+        title: Row(
           children: [
-            const Text('Counter POS Terminal'),
-            Text(
-              '$companyLabel ($branchLabel) · $shiftText',
-              style: AppTypography.caption.copyWith(
-                color: posState.activeShift != null ? AppColors.rippleMint : AppColors.warning,
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'Counter POS Terminal',
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(
+                    '$companyLabel · $branchLabel · $shiftText',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: posState.activeShift != null ? AppColors.rippleMint : AppColors.warning,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
               ),
-              overflow: TextOverflow.ellipsis,
             ),
           ],
         ),
         actions: [
           IconButton(
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+            iconSize: 19,
             icon: const Icon(Icons.dashboard_customize_outlined),
             tooltip: 'POS Layouts (10)',
             onPressed: _showLayoutStudioSheet,
           ),
           IconButton(
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+            iconSize: 19,
             icon: const Icon(Icons.tune_rounded),
             tooltip: 'Customize POS',
             onPressed: _showCustomizePosSheet,
           ),
           if (_showKitchen && (bootstrap?.tables.isNotEmpty ?? false))
             IconButton(
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+              iconSize: 19,
               icon: const Icon(Icons.table_restaurant_rounded),
               tooltip: 'Tables',
               onPressed: _showTablesSheet,
             ),
           IconButton(
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+            iconSize: 19,
+            icon: const Icon(Icons.print_rounded),
+            tooltip: 'Instant Print',
+            onPressed: () => _instantPrintReceipt(),
+          ),
+          IconButton(
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+            iconSize: 19,
             icon: const Icon(Icons.qr_code_2_rounded),
             tooltip: 'Print & Barcode Label Studio',
             onPressed: () => _openPrintStudio(initialFormat: PosPrintFormat.stickerLabel50x25),
           ),
           if (_showKitchen)
             IconButton(
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+              iconSize: 19,
               icon: const Icon(Icons.soup_kitchen_outlined),
               tooltip: 'Kitchen Display & 86 Stock',
               onPressed: () => context.push('/pos/kitchen'),
             ),
           IconButton(
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+            iconSize: 19,
             icon: const Icon(Icons.receipt_long_rounded),
             tooltip: 'Held & Recent Orders',
             onPressed: () => context.push('/pos/orders'),
           ),
           IconButton(
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+            iconSize: 19,
             icon: const Icon(Icons.refresh_rounded),
             tooltip: 'Reload Catalog',
             onPressed: () => ref.read(posNotifierProvider.notifier).loadBootstrap(),
@@ -1316,84 +1360,21 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
 
           return Column(
             children: [
-              if (_showLayoutBar) _buildOnPageLayoutBar(context, skin, effective),
+              _buildUnifiedTopControls(
+                skin: skin,
+                posState: posState,
+                bootstrap: bootstrap,
+                selectedCustomerName: selectedCustomerName,
+                selectedTableName: selectedTableName,
+                topSellers: topSellers,
+                cartQuantities: cartQuantities,
+                effective: effective,
+                maxWidth: maxWidth,
+              ),
               Expanded(child: workspace),
             ],
           );
         },
-      ),
-    );
-  }
-
-  Widget _buildOnPageLayoutBar(
-    BuildContext context,
-    RippleSkin skin,
-    EffectivePosLayout effective,
-  ) {
-    return Container(
-      key: const Key('pos_onpage_layout_bar'),
-      height: 40,
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: skin.surface,
-        border: Border(bottom: BorderSide(color: skin.hairline)),
-      ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        child: Row(
-          children: [
-          ActionChip(
-            visualDensity: VisualDensity.compact,
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            avatar: Icon(Icons.devices_rounded, size: 14, color: skin.primary),
-            label: Text(
-              effective.displayProfile.label,
-              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: skin.primary),
-            ),
-            onPressed: _showLayoutStudioSheet,
-          ),
-          const SizedBox(width: 6),
-          for (final preset in PosLayoutPreset.values) ...[
-            ChoiceChip(
-              key: Key('pos_layout_chip_${preset.id}'),
-              selected: _layoutPreset == preset,
-              visualDensity: VisualDensity.compact,
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              avatar: Icon(
-                preset.icon,
-                size: 13.5,
-                color: _layoutPreset == preset ? skin.primary : skin.muted,
-              ),
-              label: Text(
-                preset.title,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: _layoutPreset == preset ? FontWeight.w800 : FontWeight.w600,
-                ),
-              ),
-              onSelected: (_) => _saveLayoutSelection(preset: preset),
-            ),
-            const SizedBox(width: 5),
-          ],
-          ActionChip(
-            key: const Key('pos_flip_ticket_chip'),
-            visualDensity: VisualDensity.compact,
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            avatar: Icon(Icons.swap_horiz_rounded, size: 14, color: skin.ink),
-            label: Text(
-              effective.ticketSide == PosTicketSide.left ? 'Bill: Left' : (effective.ticketSide == PosTicketSide.bottom ? 'Bill: Bottom' : 'Bill: Right'),
-              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
-            ),
-            onPressed: () {
-              final next = effective.ticketSide == PosTicketSide.left
-                  ? PosTicketSide.right
-                  : PosTicketSide.left;
-              _saveLayoutSelection(ticketSide: next);
-            },
-          ),
-          ],
-        ),
       ),
     );
   }
@@ -1513,7 +1494,17 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
     );
   }
 
-  Widget _buildCatalogHeaderControls({
+  bool _shouldShowBranchBar() {
+    final authState = ref.watch(authNotifierProvider);
+    final activeCompany = authState.activeCompany;
+    final branches = activeCompany?.branches ?? const <BranchInfo>[];
+    final isAdmin = ref.watch(activeRippleRoleProvider) == RippleRole.admin;
+    final multiBranch = isAdmin && activeCompany != null && branches.length > 1;
+    final whList = ref.watch(posNotifierProvider).bootstrap?.warehouses ?? const <PosPartyOption>[];
+    return multiBranch || whList.length > 1;
+  }
+
+  Widget _buildUnifiedTopControls({
     required RippleSkin skin,
     required PosTerminalState posState,
     required PosBootstrapData? bootstrap,
@@ -1521,324 +1512,392 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
     required String? selectedTableName,
     required List<PosProduct> topSellers,
     required Map<int, double> cartQuantities,
-    bool emphasizeBarcode = false,
-    bool minimalChrome = false,
+    required EffectivePosLayout effective,
+    required double maxWidth,
   }) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (posState.isFromCache)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-            color: AppColors.chipWarningBgLight,
-            child: const Text(
-              'Offline mode: showing cached POS menu. Counter checkouts will queue for sync.',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.warning),
+    final isWide = maxWidth >= 840;
+    final minimalChrome = effective.minimalChrome;
+    final emphasizeBarcode = effective.emphasizeBarcode;
+
+    final orderSegmented = SegmentedButton<String>(
+      showSelectedIcon: false,
+      style: ButtonStyle(
+        visualDensity: VisualDensity.compact,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        padding: WidgetStateProperty.all(const EdgeInsets.symmetric(horizontal: 6)),
+      ),
+      segments: const [
+        ButtonSegment(value: 'dine_in', label: Text('Dine-In', style: TextStyle(fontSize: 11))),
+        ButtonSegment(value: 'takeaway', label: Text('Takeaway', style: TextStyle(fontSize: 11))),
+        ButtonSegment(value: 'delivery', label: Text('Delivery', style: TextStyle(fontSize: 11))),
+      ],
+      selected: {posState.orderType},
+      onSelectionChanged: (set) {
+        ref.read(posNotifierProvider.notifier).setOrderType(set.first);
+      },
+    );
+
+    final customerBtn = OutlinedButton.icon(
+      onPressed: _showCustomerPicker,
+      style: OutlinedButton.styleFrom(
+        minimumSize: const Size(0, 32),
+        maximumSize: const Size(180, 32),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      icon: const Icon(Icons.person_outline_rounded, size: 14),
+      label: Text(
+        selectedCustomerName,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+      ),
+    );
+
+    final tableBtn = _showKitchen
+        ? OutlinedButton.icon(
+            onPressed: _showTablesSheet,
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, 32),
+              maximumSize: const Size(130, 32),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
+            icon: const Icon(Icons.table_bar_rounded, size: 14),
+            label: Text(
+              selectedTableName ?? 'No Table',
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+            ),
+          )
+        : null;
+
+    final searchBox = SizedBox(
+      height: 34,
+      child: TextField(
+        controller: _searchController,
+        textInputAction: TextInputAction.done,
+        style: const TextStyle(fontSize: 12.5),
+        decoration: InputDecoration(
+          hintText: 'Search menu items or scan barcode + Enter...',
+          hintStyle: const TextStyle(fontSize: 11.5),
+          prefixIcon: Icon(
+            emphasizeBarcode ? Icons.qr_code_scanner_rounded : Icons.search_rounded,
+            size: 18,
+            color: emphasizeBarcode ? skin.primary : null,
           ),
-        if (!minimalChrome) _buildBranchSwitcherBar(skin),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-          child: Row(
-            children: [
-              Expanded(
-                child: SegmentedButton<String>(
-                  showSelectedIcon: false,
-                  style: const ButtonStyle(
-                    visualDensity: VisualDensity.compact,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  segments: const [
-                    ButtonSegment(value: 'dine_in', label: Text('Dine-In', style: TextStyle(fontSize: 11.5))),
-                    ButtonSegment(value: 'takeaway', label: Text('Takeaway', style: TextStyle(fontSize: 11.5))),
-                    ButtonSegment(value: 'delivery', label: Text('Delivery', style: TextStyle(fontSize: 11.5))),
-                  ],
-                  selected: {posState.orderType},
-                  onSelectionChanged: (set) {
-                    ref.read(posNotifierProvider.notifier).setOrderType(set.first);
+          isDense: true,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          enabledBorder: emphasizeBarcode
+              ? OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: skin.primary, width: 1.8),
+                )
+              : null,
+          focusedBorder: emphasizeBarcode
+              ? OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: BorderSide(color: skin.primary, width: 2.2),
+                )
+              : null,
+          suffixIcon: posState.searchQuery.isNotEmpty
+              ? IconButton(
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+                  icon: const Icon(Icons.close_rounded, size: 16),
+                  onPressed: () {
+                    _searchController.clear();
+                    ref.read(posNotifierProvider.notifier).setSearchQuery('');
+                  },
+                )
+              : IconButton(
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+                  icon: const Icon(Icons.qr_code_scanner_rounded, size: 17),
+                  tooltip: 'Add exact PLU / Barcode',
+                  onPressed: () {
+                    final added = ref.read(posNotifierProvider.notifier).addByBarcodeOrQuery(_searchController.text);
+                    if (added) _searchController.clear();
                   },
                 ),
-              ),
-            ],
-          ),
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: _showCustomerPicker,
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(0, 36),
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                  ),
-                  icon: const Icon(Icons.person_outline_rounded, size: 16),
-                  label: Text(selectedCustomerName, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
-                ),
+        onChanged: (v) => ref.read(posNotifierProvider.notifier).setSearchQuery(v),
+        onSubmitted: (v) {
+          final added = ref.read(posNotifierProvider.notifier).addByBarcodeOrQuery(v);
+          if (added) {
+            _searchController.clear();
+          } else if (v.trim().isNotEmpty && mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('No exact SKU/PLU match for "${v.trim()}"')),
+            );
+          }
+        },
+      ),
+    );
+
+    final printIcons = <Widget>[
+      IconButton(
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+        iconSize: 18,
+        icon: Icon(Icons.print_rounded, color: skin.primary),
+        tooltip: 'Instant Print',
+        onPressed: () => _instantPrintReceipt(),
+      ),
+      IconButton(
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+        iconSize: 17,
+        icon: Icon(Icons.settings_outlined, color: skin.muted),
+        tooltip: 'Print Settings',
+        onPressed: _showPrinterSettingsSheet,
+      ),
+    ];
+
+    final showRates = !minimalChrome && (_showRateSlabs || _showKitchen);
+    final showRush = !minimalChrome &&
+        _showRushHour &&
+        topSellers.isNotEmpty &&
+        posState.searchQuery.isEmpty &&
+        posState.selectedCategoryId == null;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: skin.surface,
+        border: Border(bottom: BorderSide(color: skin.hairline)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (posState.isFromCache)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+              color: AppColors.chipWarningBgLight,
+              child: const Text(
+                'Offline mode: cached menu active (checkouts queue for sync).',
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.warning),
               ),
-              if (_showKitchen) ...[
-                const SizedBox(width: 6),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _showTablesSheet,
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(0, 36),
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                    ),
-                    icon: const Icon(Icons.table_bar_rounded, size: 16),
-                    label: Text(selectedTableName ?? 'No Table', overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
-                  ),
-                ),
-              ],
-              if (!minimalChrome) ...[
-                const SizedBox(width: 6),
-                OutlinedButton.icon(
-                  onPressed: () => _instantPrintReceipt(),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(0, 36),
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                  ),
-                  icon: const Icon(Icons.print_rounded, size: 16),
-                  label: const Text('Print', style: TextStyle(fontSize: 11.5)),
-                ),
-                const SizedBox(width: 4),
-                IconButton(
-                  icon: const Icon(Icons.settings_outlined, size: 18),
-                  tooltip: 'Print Settings',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: _showPrinterSettingsSheet,
-                ),
-              ],
-            ],
-          ),
-        ),
-        // SensiblePOS Rate Tier Selector & Optional Billing Mode Strip
-        if (!minimalChrome && (_showRateSlabs || _showKitchen))
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
+            ),
+          if (!minimalChrome && _shouldShowBranchBar()) _buildBranchSwitcherBar(skin),
+          if (isWide)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 4, 10, 3),
               child: Row(
                 children: [
-                  if (_showRateSlabs) ...[
-                    Text(
-                      'RATE SLAB: ',
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        color: skin.muted,
-                      ),
-                    ),
-                    for (final tier in const ['Retail MRP', 'Wholesale', 'Staff Rate', 'Online Aggregator'])
-                      Padding(
-                        padding: const EdgeInsets.only(right: 5),
-                        child: ChoiceChip(
-                          selected: posState.priceTier == tier,
-                          visualDensity: VisualDensity.compact,
-                          label: Text(tier, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
-                          onSelected: (_) => ref.read(posNotifierProvider.notifier).setPriceTier(tier),
+                  SizedBox(width: 224, child: orderSegmented),
+                  const SizedBox(width: 6),
+                  customerBtn,
+                  if (tableBtn != null) ...[const SizedBox(width: 6), tableBtn],
+                  const SizedBox(width: 6),
+                  Expanded(child: searchBox),
+                  const SizedBox(width: 4),
+                  ...printIcons,
+                ],
+              ),
+            )
+          else ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 3, 8, 2),
+              child: Row(
+                children: [
+                  Expanded(flex: 6, child: orderSegmented),
+                  const SizedBox(width: 6),
+                  Flexible(flex: 4, child: customerBtn),
+                  if (tableBtn != null) ...[const SizedBox(width: 4), Flexible(flex: 3, child: tableBtn)],
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 1, 8, 2),
+              child: Row(
+                children: [
+                  Expanded(child: searchBox),
+                  const SizedBox(width: 4),
+                  ...printIcons,
+                ],
+              ),
+            ),
+          ],
+          if (showRates || _showLayoutBar)
+            SizedBox(
+              height: 32,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: EdgeInsets.symmetric(horizontal: isWide ? 10 : 8, vertical: 2),
+                child: Row(
+                  children: [
+                    if (showRates) ...[
+                      if (_showRateSlabs) ...[
+                        Text(
+                          'SLAB: ',
+                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: skin.muted),
                         ),
+                        for (final tier in const ['Retail MRP', 'Wholesale', 'Staff Rate', 'Online Aggregator'])
+                          Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: ChoiceChip(
+                              selected: posState.priceTier == tier,
+                              visualDensity: VisualDensity.compact,
+                              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              label: Text(tier, style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700)),
+                              onSelected: (_) => ref.read(posNotifierProvider.notifier).setPriceTier(tier),
+                            ),
+                          ),
+                      ],
+                      if (_showKitchen) ...[
+                        FilterChip(
+                          selected: posState.kotFirstMode,
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          avatar: Icon(
+                            posState.kotFirstMode ? Icons.restaurant_menu_rounded : Icons.bolt_rounded,
+                            size: 13,
+                          ),
+                          label: Text(
+                            posState.kotFirstMode ? 'KOT First' : 'Fast Bill',
+                            style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800),
+                          ),
+                          onSelected: (v) => ref.read(posNotifierProvider.notifier).setKotFirstMode(v),
+                        ),
+                      ],
+                      if (_showLayoutBar)
+                        Container(
+                          width: 1,
+                          height: 18,
+                          margin: const EdgeInsets.symmetric(horizontal: 6),
+                          color: skin.hairline,
+                        ),
+                    ],
+                    if (_showLayoutBar)
+                      Row(
+                        key: const Key('pos_onpage_layout_bar'),
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ActionChip(
+                            visualDensity: VisualDensity.compact,
+                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            avatar: Icon(Icons.devices_rounded, size: 13, color: skin.primary),
+                            label: Text(
+                              effective.displayProfile.label,
+                              style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: skin.primary),
+                            ),
+                            onPressed: _showLayoutStudioSheet,
+                          ),
+                          const SizedBox(width: 4),
+                          for (final preset in PosLayoutPreset.values) ...[
+                            ChoiceChip(
+                              key: Key('pos_layout_chip_${preset.id}'),
+                              selected: _layoutPreset == preset,
+                              visualDensity: VisualDensity.compact,
+                              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              avatar: Icon(
+                                preset.icon,
+                                size: 12.5,
+                                color: _layoutPreset == preset ? skin.primary : skin.muted,
+                              ),
+                              label: Text(
+                                preset.title,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: _layoutPreset == preset ? FontWeight.w800 : FontWeight.w600,
+                                ),
+                              ),
+                              onSelected: (_) => _saveLayoutSelection(preset: preset),
+                            ),
+                            const SizedBox(width: 4),
+                          ],
+                          ActionChip(
+                            key: const Key('pos_flip_ticket_chip'),
+                            visualDensity: VisualDensity.compact,
+                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            avatar: Icon(Icons.swap_horiz_rounded, size: 13, color: skin.ink),
+                            label: Text(
+                              effective.ticketSide == PosTicketSide.left
+                                  ? 'Bill: Left'
+                                  : (effective.ticketSide == PosTicketSide.bottom ? 'Bill: Bottom' : 'Bill: Right'),
+                              style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700),
+                            ),
+                            onPressed: () {
+                              final next = effective.ticketSide == PosTicketSide.left
+                                  ? PosTicketSide.right
+                                  : PosTicketSide.left;
+                              _saveLayoutSelection(ticketSide: next);
+                            },
+                          ),
+                        ],
                       ),
                   ],
-                  if (_showKitchen) ...[
-                    const SizedBox(width: 4),
-                    FilterChip(
-                      selected: posState.kotFirstMode,
-                      visualDensity: VisualDensity.compact,
-                      avatar: Icon(
-                        posState.kotFirstMode ? Icons.restaurant_menu_rounded : Icons.bolt_rounded,
-                        size: 14,
+                ),
+              ),
+            ),
+          if (showRush)
+            SizedBox(
+              height: 30,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: EdgeInsets.fromLTRB(isWide ? 10 : 8, 0, isWide ? 10 : 8, 3),
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.bolt_rounded, size: 14, color: skin.primary),
+                      const SizedBox(width: 2),
+                      Text(
+                        'Rush Hour Super-Fast',
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: skin.primary),
                       ),
-                      label: Text(
-                        posState.kotFirstMode ? 'KOT First' : 'Fast Bill',
-                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
-                      ),
-                      onSelected: (v) => ref.read(posNotifierProvider.notifier).setKotFirstMode(v),
+                    ],
+                  ),
+                  const SizedBox(width: 8),
+                  for (final item in topSellers) ...[
+                    Builder(
+                      builder: (_) {
+                        final qty = cartQuantities[item.id] ?? 0;
+                        final livePrice = posState.priceForProduct(item);
+                        final qtyTxt = (qty - qty.roundToDouble()).abs() < 0.001
+                            ? qty.round().toString()
+                            : qty.toStringAsFixed(2);
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: InkWell(
+                            onTap: () => ref.read(posNotifierProvider.notifier).addProduct(item),
+                            borderRadius: BorderRadius.circular(999),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: qty > 0 ? skin.primary.withValues(alpha: 0.12) : skin.surface2,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: qty > 0 ? skin.primary : skin.hairline,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    '${item.name} · ${_currency.format(livePrice)}${qty > 0 ? ' (${qtyTxt}x)' : ''}',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: skin.ink,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Icon(Icons.add_circle_rounded, size: 14, color: skin.primary),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
                     ),
                   ],
                 ],
               ),
             ),
-          ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-          child: TextField(
-            controller: _searchController,
-            textInputAction: TextInputAction.done,
-            decoration: InputDecoration(
-              hintText: 'Search menu items or scan barcode + Enter...',
-              prefixIcon: Icon(
-                emphasizeBarcode ? Icons.qr_code_scanner_rounded : Icons.search_rounded,
-                color: emphasizeBarcode ? skin.primary : null,
-              ),
-              isDense: !emphasizeBarcode,
-              enabledBorder: emphasizeBarcode
-                  ? OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide(color: skin.primary, width: 1.8),
-                    )
-                  : null,
-              focusedBorder: emphasizeBarcode
-                  ? OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide(color: skin.primary, width: 2.2),
-                    )
-                  : null,
-              suffixIcon: posState.searchQuery.isNotEmpty
-                  ? IconButton(
-                      icon: const Icon(Icons.close_rounded),
-                      onPressed: () {
-                        _searchController.clear();
-                        ref.read(posNotifierProvider.notifier).setSearchQuery('');
-                      },
-                    )
-                  : IconButton(
-                      icon: const Icon(Icons.qr_code_scanner_rounded, size: 20),
-                      tooltip: 'Add exact PLU / Barcode',
-                      onPressed: () {
-                        final added = ref.read(posNotifierProvider.notifier).addByBarcodeOrQuery(_searchController.text);
-                        if (added) _searchController.clear();
-                      },
-                    ),
-            ),
-            onChanged: (v) => ref.read(posNotifierProvider.notifier).setSearchQuery(v),
-            onSubmitted: (v) {
-              final added = ref.read(posNotifierProvider.notifier).addByBarcodeOrQuery(v);
-              if (added) {
-                _searchController.clear();
-              } else if (v.trim().isNotEmpty && mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('No exact SKU/PLU match for "${v.trim()}"')),
-                );
-              }
-            },
-          ),
-        ),
-        if (!minimalChrome && _showRushHour && topSellers.isNotEmpty && posState.searchQuery.isEmpty && posState.selectedCategoryId == null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 2, 12, 4),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Flexible(
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.bolt_rounded, size: 16, color: skin.primary),
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: Text(
-                              'Rush Hour Super-Fast',
-                              style: AppTypography.label.copyWith(
-                                color: skin.ink,
-                                fontWeight: FontWeight.w800,
-                                fontSize: 12,
-                              ),
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: AppColors.rippleHoney.withValues(alpha: 0.18),
-                        borderRadius: BorderRadius.circular(skin.pillRadius),
-                      ),
-                      child: Text(
-                        'Top Sellers',
-                        style: AppTypography.caption.copyWith(
-                          color: skin.primary,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 10,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                SizedBox(
-                  height: 46,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: topSellers.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 8),
-                    itemBuilder: (_, idx) {
-                      final item = topSellers[idx];
-                      final qty = cartQuantities[item.id] ?? 0;
-                      final livePrice = posState.priceForProduct(item);
-                      final qtyTxt = (qty - qty.roundToDouble()).abs() < 0.001 ? qty.round().toString() : qty.toStringAsFixed(2);
-                      return InkWell(
-                        onTap: () => ref.read(posNotifierProvider.notifier).addProduct(item),
-                        borderRadius: BorderRadius.circular(12),
-                        child: Container(
-                          width: 174,
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: skin.surface,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: qty > 0 ? skin.primary : skin.hairline,
-                              width: qty > 0 ? 1.5 : 1,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Text(
-                                      item.name,
-                                      style: AppTypography.label.copyWith(
-                                        color: skin.ink,
-                                        fontWeight: FontWeight.w800,
-                                        fontSize: 11.5,
-                                      ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                    Text(
-                                      '${_currency.format(livePrice)}${qty > 0 ? ' · ${qtyTxt}x' : ''}',
-                                      style: AppTypography.caption.copyWith(
-                                        color: skin.primary,
-                                        fontWeight: FontWeight.w800,
-                                        fontSize: 10.5,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Container(
-                                width: 24,
-                                height: 24,
-                                decoration: BoxDecoration(
-                                  color: skin.primary,
-                                  shape: BoxShape.circle,
-                                ),
-                                child: const Icon(Icons.add_rounded, size: 15, color: Colors.white),
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-        const SizedBox(height: 2),
-      ],
+        ],
+      ),
     );
   }
 
@@ -1884,17 +1943,17 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
     required PosBootstrapData? bootstrap,
     required bool isTablet,
     bool isRightSide = false,
+    EdgeInsetsGeometry margin = EdgeInsets.zero,
   }) {
     final categories = bootstrap?.categories ?? const [];
-    final railWidth = isTablet ? 116.0 : 88.0;
+    final railWidth = isTablet ? 114.0 : 84.0;
     return Container(
       width: railWidth,
+      margin: margin,
       decoration: BoxDecoration(
         color: skin.surface,
-        border: Border(
-          right: isRightSide ? BorderSide.none : BorderSide(color: skin.hairline),
-          left: isRightSide ? BorderSide(color: skin.hairline) : BorderSide.none,
-        ),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: skin.hairline),
       ),
       child: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
@@ -1977,7 +2036,7 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
     if (density == PosCardDensity.listRows) {
       return ListView.separated(
         key: const Key('pos_catalog_list_view'),
-        padding: const EdgeInsets.fromLTRB(10, 4, 10, 16),
+        padding: const EdgeInsets.only(bottom: 8),
         itemCount: products.length,
         separatorBuilder: (_, __) => const SizedBox(height: 6),
         itemBuilder: (_, idx) {
@@ -2090,7 +2149,7 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
     };
 
     return GridView.builder(
-      padding: EdgeInsets.fromLTRB(8, 4, 10, density == PosCardDensity.micro ? 10 : 16),
+      padding: const EdgeInsets.only(bottom: 8),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: crossAxisCount,
         crossAxisSpacing: density == PosCardDensity.micro ? 6 : 8,
@@ -2125,68 +2184,64 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
     required PosTerminalState posState,
     required PosBootstrapData? bootstrap,
     required List<PosProduct> products,
-    required List<PosProduct> topSellers,
     required Map<int, double> cartQuantities,
-    required String selectedCustomerName,
-    required String? selectedTableName,
     required EffectivePosLayout effective,
     bool suppressRailForThreeCol = false,
+    EdgeInsetsGeometry padding = const EdgeInsets.fromLTRB(8, 6, 6, 8),
   }) {
     final hasCategories = (bootstrap?.categories ?? []).isNotEmpty;
     final showTopCats = hasCategories && effective.categoryPlacement == PosCategoryPlacement.topBar;
     final showLeftRail = !suppressRailForThreeCol && hasCategories && effective.categoryPlacement == PosCategoryPlacement.leftRail;
     final showRightRail = !suppressRailForThreeCol && hasCategories && effective.categoryPlacement == PosCategoryPlacement.rightRail;
 
-    return Column(
+    return Padding(
       key: const Key('pos_catalog_workspace'),
-      children: [
-        _buildCatalogHeaderControls(
-          skin: skin,
-          posState: posState,
-          bootstrap: bootstrap,
-          selectedCustomerName: selectedCustomerName,
-          selectedTableName: selectedTableName,
-          topSellers: topSellers,
-          cartQuantities: cartQuantities,
-          emphasizeBarcode: effective.emphasizeBarcode,
-          minimalChrome: effective.minimalChrome,
-        ),
-        if (showTopCats)
-          _buildCategoryTopBar(skin: skin, posState: posState, bootstrap: bootstrap),
-        Expanded(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (showLeftRail)
-                _buildCategorySideRail(
-                  skin: skin,
-                  posState: posState,
-                  bootstrap: bootstrap,
-                  isTablet: effective.useSplitTicket,
-                  isRightSide: false,
+      padding: padding,
+      child: Column(
+        children: [
+          if (showTopCats) ...[
+            _buildCategoryTopBar(skin: skin, posState: posState, bootstrap: bootstrap),
+            const SizedBox(height: 4),
+          ],
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (showLeftRail) ...[
+                  _buildCategorySideRail(
+                    skin: skin,
+                    posState: posState,
+                    bootstrap: bootstrap,
+                    isTablet: effective.useSplitTicket,
+                    isRightSide: false,
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                Expanded(
+                  child: _buildCatalogBody(
+                    skin: skin,
+                    posState: posState,
+                    products: products,
+                    cartQuantities: cartQuantities,
+                    crossAxisCount: effective.catalogColumns,
+                    density: effective.cardDensity,
+                  ),
                 ),
-              Expanded(
-                child: _buildCatalogBody(
-                  skin: skin,
-                  posState: posState,
-                  products: products,
-                  cartQuantities: cartQuantities,
-                  crossAxisCount: effective.catalogColumns,
-                  density: effective.cardDensity,
-                ),
-              ),
-              if (showRightRail)
-                _buildCategorySideRail(
-                  skin: skin,
-                  posState: posState,
-                  bootstrap: bootstrap,
-                  isTablet: effective.useSplitTicket,
-                  isRightSide: true,
-                ),
-            ],
+                if (showRightRail) ...[
+                  const SizedBox(width: 6),
+                  _buildCategorySideRail(
+                    skin: skin,
+                    posState: posState,
+                    bootstrap: bootstrap,
+                    isTablet: effective.useSplitTicket,
+                    isRightSide: true,
+                  ),
+                ],
+              ],
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -2229,11 +2284,9 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
             posState: posState,
             bootstrap: bootstrap,
             products: products,
-            topSellers: topSellers,
             cartQuantities: cartQuantities,
-            selectedCustomerName: selectedCustomerName,
-            selectedTableName: selectedTableName,
             effective: phoneEffective,
+            padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
           ),
         ),
         if (posState.cart.isNotEmpty)
@@ -2367,11 +2420,9 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
             posState: posState,
             bootstrap: bootstrap,
             products: products,
-            topSellers: topSellers,
             cartQuantities: cartQuantities,
-            selectedCustomerName: selectedCustomerName,
-            selectedTableName: selectedTableName,
             effective: catalogEffective,
+            padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
           ),
         ),
         Expanded(
@@ -2505,8 +2556,8 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
       selectedTableName: selectedTableName,
       width: ticketWidth,
       margin: effective.ticketSide == PosTicketSide.left
-          ? const EdgeInsets.fromLTRB(12, 10, 6, 12)
-          : const EdgeInsets.fromLTRB(6, 10, 12, 12),
+          ? const EdgeInsets.fromLTRB(10, 6, 4, 8)
+          : const EdgeInsets.fromLTRB(4, 6, 10, 8),
     );
 
     final catalogPane = Expanded(
@@ -2515,12 +2566,12 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
         posState: posState,
         bootstrap: bootstrap,
         products: products,
-        topSellers: topSellers,
         cartQuantities: cartQuantities,
-        selectedCustomerName: selectedCustomerName,
-        selectedTableName: selectedTableName,
         effective: effective,
         suppressRailForThreeCol: effective.useThreeColumn,
+        padding: effective.ticketSide == PosTicketSide.left
+            ? const EdgeInsets.fromLTRB(4, 6, 10, 8)
+            : const EdgeInsets.fromLTRB(10, 6, 4, 8),
       ),
     );
 
@@ -2531,6 +2582,9 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
         bootstrap: bootstrap,
         isTablet: true,
         isRightSide: effective.ticketSide == PosTicketSide.left,
+        margin: effective.ticketSide == PosTicketSide.left
+            ? const EdgeInsets.fromLTRB(0, 6, 10, 8)
+            : const EdgeInsets.fromLTRB(10, 6, 0, 8),
       );
       return Row(
         key: const Key('pos_three_col_layout'),

@@ -54,15 +54,15 @@
         background: var(--cafe-canvas);
         color: var(--cafe-ink);
         min-height: calc(100vh - 64px);
-        padding: 10px 12px;
+        padding: 6px 10px;
     }
 
     .stitch-pos-grid {
         display: grid;
         grid-template-columns: minmax(0, 1fr) 356px;
-        gap: 12px;
+        gap: 10px;
         align-items: stretch;
-        height: calc(100vh - 134px);
+        height: calc(100vh - 154px);
         min-height: 540px;
     }
 
@@ -75,9 +75,9 @@
 
     .stitch-card {
         background: var(--cafe-surface);
-        border-radius: 16px;
+        border-radius: 14px;
         border: 1px solid var(--cafe-hairline);
-        box-shadow: 0 3px 12px rgba(43, 27, 20, 0.04);
+        box-shadow: 0 2px 10px rgba(43, 27, 20, 0.04);
     }
 
     .stitch-header-bar {
@@ -85,10 +85,51 @@
         flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
-        gap: 10px;
-        padding: 8px 14px;
-        margin-bottom: 10px;
+        gap: 8px;
+        padding: 5px 10px;
+        margin-bottom: 6px;
     }
+
+    .stitch-icon-btn {
+        width: 32px;
+        height: 32px;
+        padding: 0;
+        border-radius: 9px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border: 1px solid var(--cafe-hairline);
+        background: var(--cafe-surface-tonal);
+        color: var(--cafe-ink);
+        font-size: 13px;
+        cursor: pointer;
+        transition: all 0.14s ease;
+    }
+    .stitch-icon-btn:hover {
+        border-color: var(--cafe-primary);
+        color: var(--cafe-primary);
+    }
+    .stitch-icon-btn.primary {
+        background: var(--cafe-primary);
+        border-color: var(--cafe-primary);
+        color: #fff;
+    }
+    .stitch-icon-btn.dark {
+        background: var(--cafe-ink);
+        border-color: var(--cafe-ink);
+        color: #fff;
+    }
+
+    .stitch-secondary-strip {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        overflow-x: auto;
+        scrollbar-width: none;
+        padding: 4px 10px;
+        margin-bottom: 6px;
+    }
+    .stitch-secondary-strip::-webkit-scrollbar { display: none; }
 
     .stitch-left-pane {
         display: flex;
@@ -627,26 +668,24 @@
 </style>
 
 <div class="stitch-pos-shell" id="stitch-pos-shell">
-    <!-- Top Header Strip (Stitch C-02 Chai & Crema) -->
+    <!-- Compact Unified Top Command Strip: Small Title + Dine-In/Customer/Search + Icon-Only Tools -->
     <div class="stitch-card stitch-header-bar">
-        <div class="d-flex align-items-center" style="gap: 12px;">
-            <div style="width:44px;height:44px;border-radius:14px;background:var(--cafe-primary);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px;">
+        <div class="d-flex align-items-center" style="gap: 8px; flex-shrink: 0;">
+            <div style="width:30px;height:30px;border-radius:9px;background:var(--cafe-primary);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:13px;">
                 <i class="fa fa-coffee"></i>
             </div>
-            <div>
-                <div class="d-flex align-items-center" style="gap: 8px;">
-                    <h4 style="margin:0;font-weight:800;font-size:19px;color:var(--cafe-ink);">Counter POS Terminal</h4>
-                    <span class="stitch-badge-mint">
-                        <i class="fa fa-check-circle"></i> Live ERP Connected
-                    </span>
+            <div style="line-height:1.15;">
+                <div class="d-flex align-items-center" style="gap: 5px;">
+                    <span style="font-weight:800;font-size:13.5px;color:var(--cafe-ink);">Counter POS</span>
+                    <span style="width:7px;height:7px;border-radius:50%;background:var(--cafe-mint);display:inline-block;" title="Live ERP Connected"></span>
                 </div>
-                <div style="font-size:12px;color:var(--cafe-muted);font-weight:600;margin-top:2px;">
+                <div style="font-size:10.5px;color:var(--cafe-muted);font-weight:600;white-space:nowrap;">
                     {{ $companyName }} &bull;
                     <span id="pos-shift-badge">
                         @if($activeShift)
-                            Shift #{{ $activeShift['id'] }} Open (Float ₹{{ number_format((float)($activeShift['cash_in_hand'] ?? 0), 0) }})
+                            Shift #{{ $activeShift['id'] }} (₹{{ number_format((float)($activeShift['cash_in_hand'] ?? 0), 0) }})
                         @else
-                            No Open Drawer Shift
+                            No Shift
                         @endif
                     </span>
                     &bull; <span id="pos-held-badge">{{ $heldCount }} Held</span>
@@ -654,120 +693,110 @@
             </div>
         </div>
 
-        <div class="d-flex align-items-center flex-wrap" style="gap: 8px;">
-            <button type="button" id="btn-pos-layouts" class="btn btn-sm" style="background:var(--cafe-primary);color:#fff;border-radius:999px;font-weight:700;padding:6px 12px;" onclick="openPosLayoutsModal()">
-                <i class="fa fa-th-large"></i> Layouts (10)
+        <div class="d-flex align-items-center flex-wrap flex-fill" style="gap: 6px; min-width: 280px;">
+            <div class="stitch-segmented" id="order-type-group" style="padding:2px;flex-shrink:0;">
+                <button type="button" class="stitch-seg-btn active" style="padding:4px 9px;font-size:11px;" data-type="dine_in" onclick="setOrderType('dine_in', this)">Dine-In</button>
+                <button type="button" class="stitch-seg-btn" style="padding:4px 9px;font-size:11px;" data-type="takeaway" onclick="setOrderType('takeaway', this)">Takeaway</button>
+                <button type="button" class="stitch-seg-btn" style="padding:4px 9px;font-size:11px;" data-type="delivery" onclick="setOrderType('delivery', this)">Delivery</button>
+            </div>
+            <select id="pos-customer-select" class="form-control" style="border-radius:9px;border-color:var(--cafe-hairline);font-weight:600;font-size:11.5px;height:31px;width:auto;max-width:158px;" onchange="recalculateTotals()">
+                @forelse($posCustomers as $cust)
+                    <option value="{{ $cust['id'] }}"
+                        data-credit-limit="{{ (float)($cust['credit_limit'] ?? 0) }}"
+                        data-due-amount="{{ (float)($cust['due_amount'] ?? 0) }}"
+                        {{ $cust['id'] == $defaultCustomerId ? 'selected' : '' }}>
+                        &#128100; {{ $cust['name'] }}
+                    </option>
+                @empty
+                    <option value="1" data-credit-limit="0" data-due-amount="0">&#128100; Walk-in Customer</option>
+                @endforelse
+            </select>
+            <div id="pos-table-wrap" style="display:none;">
+                <select id="pos-table-select" class="form-control" style="border-radius:9px;border-color:var(--cafe-hairline);font-weight:600;font-size:11.5px;height:31px;width:auto;max-width:140px;">
+                    <option value="">&#127869; No Table</option>
+                    @foreach($posTables as $tbl)
+                        <option value="{{ $tbl['id'] }}">
+                            {{ $tbl['name'] }} ({{ $tbl['floor'] ?? 'Main Hall' }} &bull; {{ $tbl['is_occupied'] ? 'Occupied' : $tbl['seats'].' seats' }})
+                        </option>
+                    @endforeach
+                </select>
+            </div>
+            <select id="pos-warehouse-select" class="form-control" style="border-radius:9px;border-color:var(--cafe-hairline);font-weight:600;font-size:11.5px;height:31px;width:auto;max-width:142px;">
+                @foreach($warehouses as $wh)
+                    <option value="{{ $wh->id }}" {{ $wh->id == $activeWarehouseId ? 'selected' : '' }}>
+                        &#127970; {{ $wh->name }}
+                    </option>
+                @endforeach
+            </select>
+            <div id="pos-search-wrap" style="flex:1;min-width:160px;">
+                <div class="input-group input-group-sm">
+                    <div class="input-group-prepend">
+                        <span class="input-group-text" style="background:var(--cafe-surface-tonal);border-color:var(--cafe-hairline);border-radius:9px 0 0 9px;height:31px;">
+                            <i class="fa fa-search" style="color:var(--cafe-primary);font-size:12px;"></i>
+                        </span>
+                    </div>
+                    <input type="text" id="pos-search-input" class="form-control" placeholder="Search item, SKU or barcode..." style="border-color:var(--cafe-hairline);border-radius:0 9px 9px 0;font-weight:600;height:31px;font-size:11.5px;" oninput="renderCatalog()" onkeydown="handleSearchEnter(event)">
+                </div>
+            </div>
+        </div>
+
+        <div class="d-flex align-items-center" style="gap: 5px; flex-shrink: 0;">
+            <button type="button" id="btn-pos-layouts" class="stitch-icon-btn primary" title="POS Layouts (10)" onclick="openPosLayoutsModal()">
+                <i class="fa fa-th-large"></i>
             </button>
-            <button type="button" id="btn-customize-pos" class="btn btn-sm" style="background:var(--cafe-surface-tonal);color:var(--cafe-ink);border-radius:999px;font-weight:700;padding:6px 12px;" onclick="openPosCustomizeModal()">
-                <i class="fa fa-sliders"></i> Customize POS
+            <button type="button" id="btn-flip-ticket-side" class="stitch-icon-btn" title="Flip Bill Left / Right" onclick="flipTicketSideQuick()">
+                <i class="fa fa-exchange"></i>
             </button>
-            <button type="button" class="btn btn-sm" style="background:var(--cafe-surface-tonal);color:var(--cafe-ink);border-radius:999px;font-weight:700;padding:6px 12px;" onclick="openPrintStudioModal('80mm')">
-                <i class="fa fa-qrcode"></i> Print &amp; Label Studio
+            <button type="button" id="btn-customize-pos" class="stitch-icon-btn" title="Customize POS" onclick="openPosCustomizeModal()">
+                <i class="fa fa-sliders"></i>
             </button>
-            <button type="button" class="btn btn-sm" style="background:var(--cafe-surface-tonal);color:var(--cafe-ink);border-radius:999px;font-weight:700;padding:6px 12px;" onclick="openShiftModal()">
+            <button type="button" class="stitch-icon-btn" title="Print Settings &amp; Label Studio" onclick="openPrintStudioModal('80mm')">
+                <i class="fa fa-qrcode"></i>
+            </button>
+            <button type="button" class="stitch-icon-btn" title="Shift / X-Z Drawer" onclick="openShiftModal()">
                 <i class="fa fa-calculator"></i>
-                <span id="btn-shift-label">{{ $activeShift ? 'Shift / X-Z Drawer' : 'Open Drawer Shift' }}</span>
             </button>
-            <button type="button" class="btn btn-sm" style="background:var(--cafe-surface-tonal);color:var(--cafe-ink);border-radius:999px;font-weight:700;padding:6px 12px;" onclick="loadHeldOrdersModal()">
-                <i class="fa fa-pause-circle"></i> Held &amp; Recent Bills
+            <button type="button" class="stitch-icon-btn" title="Held &amp; Recent Bills" onclick="loadHeldOrdersModal()">
+                <i class="fa fa-pause-circle"></i>
             </button>
-            <a href="{{ route('cafe.index') }}" id="btn-kitchen-hub" class="btn btn-sm" style="background:var(--cafe-ink);color:#fff;border-radius:999px;font-weight:700;padding:6px 12px;display:none;">
-                <i class="fa fa-columns"></i> Kitchen &amp; Ops Hub
+            <a href="{{ route('cafe.index') }}" id="btn-kitchen-hub" class="stitch-icon-btn dark" title="Kitchen &amp; Ops Hub" style="display:none;">
+                <i class="fa fa-columns"></i>
             </a>
         </div>
     </div>
 
-    <!-- On-Page Quick 10-Layout Switcher Strip -->
-    <div class="stitch-card stitch-layout-bar" id="pos-onpage-layout-bar">
-        <button type="button" class="stitch-layout-chip" style="background:rgba(194,84,45,0.1);color:var(--cafe-primary);border-color:rgba(194,84,45,0.28);" onclick="openPosLayoutsModal()" id="pos-display-badge">
-            <i class="fa fa-desktop"></i> Auto Display Fit
-        </button>
-        <div class="d-flex align-items-center" style="gap:6px;" id="pos-onpage-layout-pills"></div>
-        <button type="button" class="stitch-layout-chip ml-auto" id="btn-flip-ticket-side" onclick="flipTicketSideQuick()">
-            <i class="fa fa-exchange"></i> Flip Bill L/R
-        </button>
+    <!-- Single Slim Secondary Strip: Rate Slabs + On-Page 10-Layout Switcher -->
+    <div class="stitch-card stitch-secondary-strip" id="pos-secondary-strip">
+        <div class="d-flex align-items-center" id="price-tier-row" style="gap: 5px; flex-shrink: 0;">
+            <div class="d-flex align-items-center" id="price-tier-group" style="gap: 4px;">
+                <span style="font-size:10px;font-weight:800;color:var(--cafe-muted);letter-spacing:0.04em;">SLAB:</span>
+                @foreach($posPriceTiers as $tierName => $tierMult)
+                    <button type="button"
+                        class="stitch-cat-pill {{ $tierName === 'Retail MRP' ? 'active' : '' }}"
+                        style="padding:3px 9px;font-size:11px;"
+                        data-tier="{{ $tierName }}"
+                        onclick="setPriceTier('{{ $tierName }}', this)">
+                        {{ $tierName }}
+                    </button>
+                @endforeach
+            </div>
+            <button type="button" id="btn-billing-mode" class="btn btn-sm" style="background:var(--cafe-surface-tonal);border:1px solid var(--cafe-hairline);border-radius:999px;font-weight:800;font-size:10.5px;padding:2px 9px;color:var(--cafe-ink);display:none;" onclick="toggleKotFirstMode()">
+                <i class="fa fa-bolt" id="billing-mode-icon"></i> <span id="billing-mode-label">Mode: Fast Bill</span>
+            </button>
+        </div>
+        <div style="width:1px;height:18px;background:var(--cafe-hairline);flex-shrink:0;"></div>
+        <div class="d-flex align-items-center" id="pos-onpage-layout-bar" style="gap: 5px;">
+            <button type="button" class="stitch-layout-chip" style="background:rgba(194,84,45,0.1);color:var(--cafe-primary);border-color:rgba(194,84,45,0.28);" onclick="openPosLayoutsModal()" id="pos-display-badge">
+                <i class="fa fa-desktop"></i> Auto Display
+            </button>
+            <div class="d-flex align-items-center" style="gap:5px;" id="pos-onpage-layout-pills"></div>
+        </div>
     </div>
 
-    <!-- Tablet / Desktop 2-Pane Split Layout -->
+    <!-- Tablet / Desktop Equal-Height Split Layout (Menu Items & Ticket Aligned Top-to-Bottom) -->
     <div class="stitch-pos-grid">
-        <!-- LEFT PANE: Compact Order Controls + Side Category Rail + Top-to-Bottom Product Boxes -->
+        <!-- LEFT PANE: Full-Height Side Category Rail + Top-to-Bottom Product Boxes -->
         <div class="stitch-left-pane">
-            <!-- Order Type + Customer + Table + Warehouse + Search Bar -->
-            <div class="stitch-card" style="padding: 8px 12px;">
-                <div class="row align-items-center" style="row-gap: 6px;">
-                    <div class="col-xl-3 col-lg-5 col-md-12">
-                        <div class="stitch-segmented" id="order-type-group" style="padding:3px;">
-                            <button type="button" class="stitch-seg-btn active" style="padding:5px 8px;font-size:12px;" data-type="dine_in" onclick="setOrderType('dine_in', this)">Dine-In</button>
-                            <button type="button" class="stitch-seg-btn" style="padding:5px 8px;font-size:12px;" data-type="takeaway" onclick="setOrderType('takeaway', this)">Takeaway</button>
-                            <button type="button" class="stitch-seg-btn" style="padding:5px 8px;font-size:12px;" data-type="delivery" onclick="setOrderType('delivery', this)">Delivery</button>
-                        </div>
-                    </div>
-                    <div class="col-xl-3 col-lg-4 col-md-6">
-                        <select id="pos-customer-select" class="form-control" style="border-radius:10px;border-color:var(--cafe-hairline);font-weight:600;font-size:12px;height:36px;" onchange="recalculateTotals()">
-                            @forelse($posCustomers as $cust)
-                                <option value="{{ $cust['id'] }}"
-                                    data-credit-limit="{{ (float)($cust['credit_limit'] ?? 0) }}"
-                                    data-due-amount="{{ (float)($cust['due_amount'] ?? 0) }}"
-                                    {{ $cust['id'] == $defaultCustomerId ? 'selected' : '' }}>
-                                    &#128100; {{ $cust['name'] }}
-                                </option>
-                            @empty
-                                <option value="1" data-credit-limit="0" data-due-amount="0">&#128100; Walk-in Customer</option>
-                            @endforelse
-                        </select>
-                    </div>
-                    <div class="col-xl-2 col-lg-3 col-md-6" id="pos-table-wrap" style="display:none;">
-                        <select id="pos-table-select" class="form-control" style="border-radius:10px;border-color:var(--cafe-hairline);font-weight:600;font-size:12px;height:36px;">
-                            <option value="">&#127869; Counter / No Table</option>
-                            @foreach($posTables as $tbl)
-                                <option value="{{ $tbl['id'] }}">
-                                    {{ $tbl['name'] }} ({{ $tbl['floor'] ?? 'Main Hall' }} &bull; {{ $tbl['is_occupied'] ? 'Occupied' : $tbl['seats'].' seats' }})
-                                </option>
-                            @endforeach
-                        </select>
-                    </div>
-                    <div class="col-xl-2 col-lg-6 col-md-6">
-                        <select id="pos-warehouse-select" class="form-control" style="border-radius:10px;border-color:var(--cafe-hairline);font-weight:600;font-size:12px;height:36px;">
-                            @foreach($warehouses as $wh)
-                                <option value="{{ $wh->id }}" {{ $wh->id == $activeWarehouseId ? 'selected' : '' }}>
-                                    &#127970; {{ $wh->name }}
-                                </option>
-                            @endforeach
-                        </select>
-                    </div>
-                    <div class="col-xl-4 col-lg-6 col-md-6" id="pos-search-wrap">
-                        <div class="input-group input-group-sm">
-                            <div class="input-group-prepend">
-                                <span class="input-group-text" style="background:var(--cafe-surface-tonal);border-color:var(--cafe-hairline);border-radius:10px 0 0 10px;">
-                                    <i class="fa fa-search" style="color:var(--cafe-primary);"></i>
-                                </span>
-                            </div>
-                            <input type="text" id="pos-search-input" class="form-control" placeholder="Search item, SKU or barcode..." style="border-color:var(--cafe-hairline);border-radius:0 10px 10px 0;font-weight:600;height:36px;font-size:12px;" oninput="renderCatalog()" onkeydown="handleSearchEnter(event)">
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Rate Slab Selector + Fast Bill vs KOT First (Customizable) -->
-                <div class="d-flex align-items-center justify-content-between flex-wrap mt-2 pt-2" id="price-tier-row" style="gap: 6px; border-top: 1px dashed var(--cafe-hairline);">
-                    <div class="d-flex align-items-center flex-wrap" id="price-tier-group" style="gap: 5px;">
-                        <span style="font-size:10px;font-weight:800;color:var(--cafe-muted);letter-spacing:0.04em;">RATE SLAB:</span>
-                        @foreach($posPriceTiers as $tierName => $tierMult)
-                            <button type="button"
-                                class="stitch-cat-pill {{ $tierName === 'Retail MRP' ? 'active' : '' }}"
-                                style="padding:3px 10px;font-size:11px;"
-                                data-tier="{{ $tierName }}"
-                                onclick="setPriceTier('{{ $tierName }}', this)">
-                                {{ $tierName }}
-                            </button>
-                        @endforeach
-                    </div>
-                    <button type="button" id="btn-billing-mode" class="btn btn-sm" style="background:var(--cafe-surface-tonal);border:1px solid var(--cafe-hairline);border-radius:999px;font-weight:800;font-size:11px;padding:3px 10px;color:var(--cafe-ink);display:none;" onclick="toggleKotFirstMode()">
-                        <i class="fa fa-bolt" id="billing-mode-icon"></i> <span id="billing-mode-label">Mode: Fast Bill</span>
-                    </button>
-                </div>
-            </div>
-
-            <!-- Main Catalog Split: Left Vertical Category Tabs + Full-Height Compact Product Boxes -->
             <div class="stitch-catalog-split">
                 <!-- Category Side Tab Rail -->
                 <div class="stitch-cat-rail" id="pos-category-strip" role="tablist" aria-label="Product Categories">
@@ -1363,7 +1392,9 @@
             badge.innerHTML = `<i class="fa fa-desktop"></i> ${eff.profile.label} (${eff.profile.w}×${eff.profile.h})`;
         }
         if (flipBtn) {
-            flipBtn.innerHTML = `<i class="fa fa-exchange"></i> ${eff.ticketSide === 'left' ? 'Bill: Left' : (eff.ticketSide === 'bottom' ? 'Bill: Bottom' : 'Bill: Right')}`;
+            flipBtn.title = eff.ticketSide === 'left'
+                ? 'Bill on Left (click to flip Right)'
+                : (eff.ticketSide === 'bottom' ? 'Bill on Bottom (click to flip)' : 'Bill on Right (click to flip Left)');
         }
         pillsWrap.innerHTML = POS_LAYOUT_PRESETS.map(p => `
             <button type="button"
@@ -1530,13 +1561,16 @@
             holdLabel.textContent = kotFirstMode ? 'Fire KOT First' : 'Hold / Send KOT';
         }
 
-        if (searchWrap) {
-            searchWrap.className = showKitchen ? 'col-xl-2 col-lg-6 col-md-6' : 'col-xl-4 col-lg-6 col-md-6';
-        }
         if (rateRow) {
             rateRow.style.display = (showRateSlabs || showKitchen) ? 'flex' : 'none';
             const tierGroup = document.getElementById('price-tier-group');
             if (tierGroup) tierGroup.style.display = showRateSlabs ? 'flex' : 'none';
+        }
+        const secStrip = document.getElementById('pos-secondary-strip');
+        if (secStrip) {
+            const hasRates = (showRateSlabs || showKitchen) && !resolveEffectiveLayout().minimalChrome;
+            const hasLayouts = posUiPrefs.showLayoutBar !== false;
+            secStrip.style.display = (hasRates || hasLayouts) ? 'flex' : 'none';
         }
         if (grid) {
             grid.classList.toggle('super-compact', superCompact || eff.density === 'micro');

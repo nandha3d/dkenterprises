@@ -198,6 +198,11 @@ void main() {
         // On-page layout bar is visible directly on the POS page
         expect(find.byKey(const Key('pos_onpage_layout_bar')), findsOneWidget);
 
+        // Catalog workspace & right order ticket share equal top-edge alignment
+        final defaultCatalogTop = tester.getTopLeft(find.byKey(const Key('pos_catalog_workspace'))).dy;
+        final defaultTicketTop = tester.getTopLeft(find.byKey(const Key('pos_order_ticket_pane'))).dy;
+        expect((defaultCatalogTop - defaultTicketTop).abs(), lessThanOrEqualTo(4.0));
+
         // Switch to "Left Bill · Right Menu" right on the page
         final leftBillChip = find.byKey(const Key('pos_layout_chip_left_ticket_right_menu'));
         await tester.ensureVisible(leftBillChip);
