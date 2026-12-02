@@ -62,7 +62,7 @@
         grid-template-columns: minmax(0, 1fr) 356px;
         gap: 10px;
         align-items: stretch;
-        height: calc(100vh - 154px);
+        height: calc(100vh - 140px);
         min-height: 540px;
     }
 
@@ -82,12 +82,59 @@
 
     .stitch-header-bar {
         display: flex;
-        flex-wrap: wrap;
+        flex-wrap: nowrap;
         align-items: center;
         justify-content: space-between;
         gap: 8px;
         padding: 5px 10px;
         margin-bottom: 6px;
+    }
+
+    .stitch-top-controls-row {
+        display: flex;
+        flex-wrap: nowrap;
+        align-items: center;
+        gap: 6px;
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+
+    .stitch-top-select {
+        width: 148px !important;
+        max-width: 148px !important;
+        flex: 0 1 148px !important;
+        display: inline-block !important;
+        height: 31px !important;
+        padding: 2px 8px !important;
+        border-radius: 9px !important;
+        border: 1px solid var(--cafe-hairline) !important;
+        background: #fff !important;
+        font-weight: 600 !important;
+        font-size: 11.5px !important;
+        color: var(--cafe-ink) !important;
+        line-height: 1.2 !important;
+        margin: 0 !important;
+    }
+
+    .stitch-top-search {
+        flex: 1 1 160px !important;
+        min-width: 130px !important;
+        display: flex;
+        align-items: center;
+    }
+
+    .stitch-top-search .input-group {
+        width: 100%;
+        flex-wrap: nowrap;
+    }
+
+    @media (max-width: 1120px) {
+        .stitch-header-bar {
+            flex-wrap: wrap;
+        }
+        .stitch-top-controls-row {
+            flex-wrap: wrap;
+        }
     }
 
     .stitch-icon-btn {
@@ -693,13 +740,13 @@
             </div>
         </div>
 
-        <div class="d-flex align-items-center flex-wrap flex-fill" style="gap: 6px; min-width: 280px;">
+        <div class="stitch-top-controls-row">
             <div class="stitch-segmented" id="order-type-group" style="padding:2px;flex-shrink:0;">
-                <button type="button" class="stitch-seg-btn active" style="padding:4px 9px;font-size:11px;" data-type="dine_in" onclick="setOrderType('dine_in', this)">Dine-In</button>
-                <button type="button" class="stitch-seg-btn" style="padding:4px 9px;font-size:11px;" data-type="takeaway" onclick="setOrderType('takeaway', this)">Takeaway</button>
-                <button type="button" class="stitch-seg-btn" style="padding:4px 9px;font-size:11px;" data-type="delivery" onclick="setOrderType('delivery', this)">Delivery</button>
+                <button type="button" class="stitch-seg-btn active" style="padding:4px 9px;font-size:11px;flex:0 0 auto;" data-type="dine_in" onclick="setOrderType('dine_in', this)">Dine-In</button>
+                <button type="button" class="stitch-seg-btn" style="padding:4px 9px;font-size:11px;flex:0 0 auto;" data-type="takeaway" onclick="setOrderType('takeaway', this)">Takeaway</button>
+                <button type="button" class="stitch-seg-btn" style="padding:4px 9px;font-size:11px;flex:0 0 auto;" data-type="delivery" onclick="setOrderType('delivery', this)">Delivery</button>
             </div>
-            <select id="pos-customer-select" class="form-control" style="border-radius:9px;border-color:var(--cafe-hairline);font-weight:600;font-size:11.5px;height:31px;width:auto;max-width:158px;" onchange="recalculateTotals()">
+            <select id="pos-customer-select" class="stitch-top-select" onchange="recalculateTotals()">
                 @forelse($posCustomers as $cust)
                     <option value="{{ $cust['id'] }}"
                         data-credit-limit="{{ (float)($cust['credit_limit'] ?? 0) }}"
@@ -711,8 +758,8 @@
                     <option value="1" data-credit-limit="0" data-due-amount="0">&#128100; Walk-in Customer</option>
                 @endforelse
             </select>
-            <div id="pos-table-wrap" style="display:none;">
-                <select id="pos-table-select" class="form-control" style="border-radius:9px;border-color:var(--cafe-hairline);font-weight:600;font-size:11.5px;height:31px;width:auto;max-width:140px;">
+            <div id="pos-table-wrap" style="display:none;flex-shrink:0;">
+                <select id="pos-table-select" class="stitch-top-select">
                     <option value="">&#127869; No Table</option>
                     @foreach($posTables as $tbl)
                         <option value="{{ $tbl['id'] }}">
@@ -721,21 +768,21 @@
                     @endforeach
                 </select>
             </div>
-            <select id="pos-warehouse-select" class="form-control" style="border-radius:9px;border-color:var(--cafe-hairline);font-weight:600;font-size:11.5px;height:31px;width:auto;max-width:142px;">
+            <select id="pos-warehouse-select" class="stitch-top-select">
                 @foreach($warehouses as $wh)
                     <option value="{{ $wh->id }}" {{ $wh->id == $activeWarehouseId ? 'selected' : '' }}>
                         &#127970; {{ $wh->name }}
                     </option>
                 @endforeach
             </select>
-            <div id="pos-search-wrap" style="flex:1;min-width:160px;">
+            <div id="pos-search-wrap" class="stitch-top-search">
                 <div class="input-group input-group-sm">
                     <div class="input-group-prepend">
                         <span class="input-group-text" style="background:var(--cafe-surface-tonal);border-color:var(--cafe-hairline);border-radius:9px 0 0 9px;height:31px;">
                             <i class="fa fa-search" style="color:var(--cafe-primary);font-size:12px;"></i>
                         </span>
                     </div>
-                    <input type="text" id="pos-search-input" class="form-control" placeholder="Search item, SKU or barcode..." style="border-color:var(--cafe-hairline);border-radius:0 9px 9px 0;font-weight:600;height:31px;font-size:11.5px;" oninput="renderCatalog()" onkeydown="handleSearchEnter(event)">
+                    <input type="text" id="pos-search-input" class="form-control" placeholder="Search item, SKU or barcode..." style="border-color:var(--cafe-hairline);border-radius:0 9px 9px 0;font-weight:600;height:31px;font-size:11.5px;width:1% !important;" oninput="renderCatalog()" onkeydown="handleSearchEnter(event)">
                 </div>
             </div>
         </div>
