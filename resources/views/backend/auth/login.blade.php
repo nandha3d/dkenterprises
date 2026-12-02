@@ -3,13 +3,13 @@
   <head>
     <meta charset="utf-8">
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
-    <title>{{ ($general_setting->site_title && !str_contains(strtolower($general_setting->site_title), 'zolo')) ? $general_setting->site_title : 'DK Enterprises' }} — Sign In</title>
+    <title>{{ (!empty($general_setting?->site_title) && !str_contains(strtolower($general_setting->site_title), 'zolo')) ? $general_setting->site_title : 'DK Enterprises' }} — Sign In</title>
     <meta name="description" content="Sign in to your DK Enterprises ERP account">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="all,follow">
     <link rel="manifest" href="{{url('manifest.json')}}">
     @if(!config('database.connections.zoloerp_landlord'))
-    <link rel="icon" type="image/png" href="{{url('logo', $general_setting->site_logo)}}" />
+    <link rel="icon" type="image/png" href="{{ !empty($general_setting?->site_logo) ? url('logo', $general_setting->site_logo) : asset('images/dk_logo.png') }}" />
     <!-- Bootstrap CSS-->
     <link rel="stylesheet" href="<?php echo asset('vendor/bootstrap/css/bootstrap.min.css') ?>" type="text/css">
     <!-- Font Awesome CSS-->
@@ -22,7 +22,7 @@
     ?>
     <link rel="stylesheet" href="<?php echo asset('css/auth.css') . '?v=' . $authCssVer ?>" id="theme-stylesheet" type="text/css">
     @else
-    <link rel="icon" type="image/png" href="{{url('../../logo', $general_setting->site_logo)}}" />
+    <link rel="icon" type="image/png" href="{{ !empty($general_setting?->site_logo) ? url('../../logo', $general_setting->site_logo) : asset('../../images/dk_logo.png') }}" />
     <!-- Bootstrap CSS-->
     <link rel="stylesheet" href="<?php echo asset('../../vendor/bootstrap/css/bootstrap.min.css') ?>" type="text/css">
     <!-- Font Awesome CSS-->
@@ -33,7 +33,7 @@
     @endif
 
     <!-- Google fonts -->
-    @if($general_setting->font_css)
+    @if(!empty($general_setting?->font_css))
       {!! $general_setting->font_css !!}
     @else
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -42,7 +42,7 @@
     @endif
 
     <!-- Custom CSS from general settings -->
-    {!! $general_setting->auth_css !!}
+    {!! $general_setting?->auth_css ?? '' !!}
   </head>
   <body>
     <div class="page login-page">
@@ -158,28 +158,10 @@
               <span class="security-dot"></span>
               <i class="fa fa-shield mr-1"></i> 256-Bit SSL Encrypted · Enterprise Ready
             </div>
-            <p>&copy; {{ date('Y') }} <span class="external" style="color:#7AB443;font-weight:700;">DK Enterprises</span>. All Rights Reserved.</p>
+            <p>&copy; {{ date('Y') }} <span class="external" style="color:#7AB443;font-weight:700;">{{ (!empty($general_setting?->site_title) && !str_contains(strtolower($general_setting->site_title), 'zolo')) ? $general_setting->site_title : config('app.name', 'DK Enterprises') }}</span>. All Rights Reserved.</p>
           </div>
         </div>
       </div>
-
-      <!-- Quick Demo Access Bar -->
-      @if(!config('app.user_verified') && !config('database.connections.zoloerp_landlord'))
-      <div class="switch-theme" id="switch-theme">
-        <div class="d-flex align-items-center justify-content-between flex-wrap">
-          <div class="demo-label mb-1 mb-sm-0">
-            <i class="fa fa-key mr-1"></i> Quick Fill Credentials:
-          </div>
-          <div class="d-flex align-items-center flex-wrap" style="gap:6px;">
-            <button data-page="back_admin" data-env=".env" class="btn btn-sm demo-btn demo-btn-admin" title="admin / admin">Admin</button>
-            <button data-page="back_driver" data-env=".env" class="btn btn-sm demo-btn demo-btn-staff" title="driver / driver123">Can Driver</button>
-            <button data-page="back_tanker" data-env=".env" class="btn btn-sm demo-btn demo-btn-staff" title="tanker_driver / driver123">Tanker Driver</button>
-            <button data-page="back_cashier" data-env=".env" class="btn btn-sm demo-btn demo-btn-customer" title="cashier / cashier123">Cafe Cashier</button>
-            <button data-page="back_agent" data-env=".env" class="btn btn-sm demo-btn demo-btn-customer" title="agent / agent123">Field Agent</button>
-          </div>
-        </div>
-      </div>
-      @endif
     </div>
 
     @if(!config('database.connections.zoloerp_landlord'))
@@ -222,51 +204,6 @@
             } else {
                 passwordField.attr("type", "password");
                 icon.removeClass("fa-eye").addClass("fa-eye-slash");
-            }
-        });
-
-        function setEnvCookie(cookieValue) {
-            var cookieName = "env_name";
-            var expireDays = 1;
-            var date = new Date();
-            date.setTime(date.getTime() + (expireDays * 24 * 60 * 60 * 1000));
-            var expires = "; expires=" + date.toUTCString();
-            document.cookie = cookieName + "=" + cookieValue + expires + "; path=/";
-        }
-
-        // Quick demo fill buttons
-        $('.demo-btn').on('click', function(e) {
-            e.preventDefault();
-            setEnvCookie($(this).data('env'));
-            if ($(this).data('env') == '.env.ecom' && $(this).data('page') == 'ecom_front') {
-                window.open("{{ url('/') }}", "_blank");
-            }
-            else {
-                if ($(this).data('page') == 'back_driver') {
-                    $("input[name='name']").val('driver');
-                    $("input[name='password']").val('driver123');
-                }
-                else if ($(this).data('page') == 'back_tanker') {
-                    $("input[name='name']").val('tanker_driver');
-                    $("input[name='password']").val('driver123');
-                }
-                else if ($(this).data('page') == 'back_cashier') {
-                    $("input[name='name']").val('cashier');
-                    $("input[name='password']").val('cashier123');
-                }
-                else if ($(this).data('page') == 'back_agent') {
-                    $("input[name='name']").val('agent');
-                    $("input[name='password']").val('agent123');
-                }
-                else {
-                    $("input[name='name']").val('admin');
-                    $("input[name='password']").val('admin');
-                }
-                let form = $('#login-form');
-                if ($(this).attr('href')) {
-                    form.attr('action', $(this).attr('href'));
-                }
-                form.submit();
             }
         });
     </script>

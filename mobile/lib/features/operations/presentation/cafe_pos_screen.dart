@@ -736,11 +736,10 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
 
   String _formatBranchLabel(BranchInfo? b) {
     if (b == null) return 'Main';
-    final code = (b.code ?? '').trim().toUpperCase();
     final name = b.name.trim();
-    if (code == 'ARAN1' || name.toUpperCase().contains('ARAN1')) return 'ARAN1 (Shop 1)';
-    if (code == 'ARAN2' || name.toUpperCase().contains('ARAN2')) return 'ARAN2 (Shop 2)';
-    return code.isNotEmpty ? code : name;
+    if (name.isNotEmpty) return name;
+    final code = (b.code ?? '').trim().toUpperCase();
+    return code.isNotEmpty ? code : 'Main';
   }
 
   Widget _buildBranchSwitcherBar(RippleSkin skin) {

@@ -435,12 +435,6 @@ $activeYear = $companyContext ? \Illuminate\Support\Facades\DB::table('fiscal_ye
                   <a href="{{url('holidays/my-holiday/'.date('Y').'/'.date('m'))}}"><i class="dripicons-vibrate"></i> {{ __('db.My Holiday') }}</a>
                 </li>
                 @endif
-                @if($empty_database_permission_active)
-                <li>
-                  <a href="#" onclick="event.preventDefault(); var c = prompt('All business data of every company will be lost. Type DELETE ALL DATA to confirm.'); if (c === 'DELETE ALL DATA') { var f = document.getElementById('empty-database-form'); f.confirmation.value = c; f.submit(); }"><i class="dripicons-stack"></i> {{ __('db.Empty Database') }}</a>
-                  <form id="empty-database-form" method="POST" action="{{ route('setting.emptyDatabase') }}" style="display:none">@csrf<input type="hidden" name="confirmation" value=""></form>
-                </li>
-                @endif
                 <li>
                   <a href="{{ route('logout') }}" onclick="event.preventDefault();
                                         document.getElementById('logout-form').submit();"><i class="dripicons-power"></i>
@@ -467,7 +461,7 @@ $activeYear = $companyContext ? \Illuminate\Support\Facades\DB::table('fiscal_ye
       <div class="container-fluid">
         <div class="row">
           <div class="col-sm-12 text-center">
-            <p>&copy; {{ date('Y') }} <strong>Animazon's zoloERP</strong>. All Rights Reserved. &bull; Enterprise ERP &amp; Double-Entry Accounting System</p>
+            <p>&copy; {{ date('Y') }} <strong>{{ $general_setting->site_title ?? config('app.name', 'DK Enterprises') }}</strong>. All Rights Reserved. &bull; Enterprise ERP &amp; Double-Entry Accounting System</p>
           </div>
         </div>
       </div>

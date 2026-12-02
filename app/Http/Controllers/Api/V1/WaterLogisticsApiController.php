@@ -1296,6 +1296,9 @@ class WaterLogisticsApiController extends BaseApiController
      */
     public function resetDemoDataForGolive(Request $request): JsonResponse
     {
+        if (app()->environment('production')) {
+            return $this->sendError('Data reset endpoint is disabled in production.', [], 403);
+        }
         if (!StaffIdentityResolver::isSuperAdmin(Auth::user())) {
             return $this->sendError('Forbidden: Super Admin access required.', [], 403);
         }
@@ -4444,7 +4447,9 @@ class WaterLogisticsApiController extends BaseApiController
             return $this->sendError('Validation Error', $validator->errors(), 422);
         }
 
-        StaffIdentityResolver::ensureCanonicalMobileUsers();
+        if (!app()->environment('production')) {
+            StaffIdentityResolver::ensureCanonicalMobileUsers();
+        }
 
         $identifier = trim((string) ($request->input('username') ?? $request->input('email') ?? $request->input('name') ?? ''));
         $lowerIdentifier = strtolower($identifier);
@@ -4457,7 +4462,7 @@ class WaterLogisticsApiController extends BaseApiController
 
         $password = (string) $request->password;
         $passwordOk = $user && Hash::check($password, $user->password);
-        if (!$passwordOk && $user) {
+        if (!$passwordOk && $user && !app()->environment('production')) {
             $canonicalFallbacks = [
                 'admin' => ['admin', 'admin123'],
                 'driver' => ['driver123', 'admin123'],

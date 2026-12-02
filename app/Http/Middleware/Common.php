@@ -28,9 +28,33 @@ class Common
         // Installation settings remain shared; company identity comes from trusted context.
         //get general setting value: installation-wide, so it stays cached even under a company context; the legacy
         // reports and dashboard read this key directly. Company identity and currency come from the company below.
-        $general_setting =  Cache::remember('general_setting', 60*60*24*365, function () {
-            return DB::table('general_settings')->latest()->first();
-        });
+        $general_setting = Cache::get('general_setting');
+        if (!$general_setting) {
+            $general_setting = DB::table('general_settings')->latest()->first();
+            if ($general_setting) {
+                Cache::put('general_setting', $general_setting, 60 * 60 * 24 * 365);
+            }
+        }
+        $general_setting ??= (object) [
+            'site_title' => 'DK Enterprises',
+            'site_logo' => '',
+            'currency' => 1,
+            'staff_access' => 'own',
+            'is_packing_slip' => 0,
+            'date_format' => 'd-m-Y',
+            'currency_position' => 'prefix',
+            'decimal' => 2,
+            'is_zatca' => 0,
+            'company_name' => 'DK Enterprises',
+            'vat_registration_number' => null,
+            'without_stock' => 0,
+            'modules' => null,
+            'timezone' => config('app.timezone', 'Asia/Kolkata'),
+            'expiry_date' => null,
+            'expiry_alert_days' => 0,
+            'font_css' => null,
+            'auth_css' => null,
+        ];
 
         // ✅ Timezone setup
         $company = $context ? \App\Models\Company::findOrFail($context->companyId) : null;
@@ -73,7 +97,9 @@ class Common
         }
         $currency = $remember('currency', 60*60*24*365, function () {
             $settingData = DB::table('general_settings')->select('currency')->latest()->first();
-            return \App\Models\Currency::find($settingData->currency);
+            return ($settingData && $settingData->currency)
+                ? \App\Models\Currency::find($settingData->currency)
+                : \App\Models\Currency::first();
         });
 
         if ($company?->base_currency_id) {
@@ -81,7 +107,7 @@ class Common
         }
         View::share('general_setting', $general_setting);
         View::share('currency', $currency);
-        config(['staff_access' => $general_setting->staff_access, 'is_packing_slip' => $general_setting->is_packing_slip, 'date_format' => $general_setting->date_format, 'currency' => $currency->symbol ?? $currency->code, 'currency_position' => $general_setting->currency_position, 'decimal' => $general_setting->decimal, 'is_zatca' => $general_setting->is_zatca, 'company_name' => $company?->legal_name ?? $general_setting->company_name, 'vat_registration_number' => $general_setting->vat_registration_number, 'without_stock' => $general_setting->without_stock, 'addons' => $general_setting->modules]);
+        config(['staff_access' => $general_setting->staff_access ?? 'own', 'is_packing_slip' => $general_setting->is_packing_slip ?? 0, 'date_format' => $general_setting->date_format ?? 'd-m-Y', 'currency' => $currency?->symbol ?? $currency?->code ?? '₹', 'currency_position' => $general_setting->currency_position ?? 'prefix', 'decimal' => $general_setting->decimal ?? 2, 'is_zatca' => $general_setting->is_zatca ?? 0, 'company_name' => $company?->legal_name ?? $general_setting->company_name ?? 'DK Enterprises', 'vat_registration_number' => $general_setting->vat_registration_number ?? null, 'without_stock' => $general_setting->without_stock ?? 0, 'addons' => $general_setting->modules ?? null]);
 
         $alert_product = $context ? 0 : DB::table('products')->when($context, fn ($q) => $q->where('company_id', $context->companyId))->where('is_active', true)->whereColumn('alert_quantity', '>', 'qty')->count();
         $dso_alert_product = $context ? null : DB::table('dso_alerts')->select('number_of_products')->whereDate('created_at', date("Y-m-d"))->first();

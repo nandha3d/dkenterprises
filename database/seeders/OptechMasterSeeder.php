@@ -130,8 +130,8 @@ class OptechMasterSeeder extends Seeder
 
     /**
      * Readable default numbering for one branch and financial year. Idempotent; existing series are never changed.
-     * Numbers are unique across the whole company, so a later branch adds its code and a later financial year its
-     * starting year (MJ-00001, MJ-CBE-00001, MJ-27-00001) - at most 16 characters for GST invoices.
+     * Numbers are unique across the whole company, using the company's short code as prefix (e.g. AC1-00001,
+     * AC1-BR2-00001, AC1-27-00001) or INV-00001 fallback - at most 16 characters for GST invoices.
      */
     public static function seedSeries(int $companyId, int $branchId, int $fyId): void
     {
@@ -149,8 +149,12 @@ class OptechMasterSeeder extends Seeder
             || ($tag !== '' && (clone $elsewhere)->where('prefix', 'like', '%-'.$tag)->exists())) {
             $tag .= substr((string) DB::table('fiscal_years')->where('id', $fyId)->value('start_date'), 2, 2).'-';
         }
+        $rawCompanyCode = (string) DB::table('companies')->where('id', $companyId)->value('code');
+        $companyPrefixCode = substr(preg_replace('/[^A-Z0-9]/', '', strtoupper($rawCompanyCode)), 0, 4);
+        $salePrefix = ($companyPrefixCode !== '' ? $companyPrefixCode : 'INV') . '-';
+        $servicePrefix = ($companyPrefixCode !== '' ? substr($companyPrefixCode, 0, 3) . 'S' : 'SRV') . '-';
         $series = [
-            ['sale', 'SALES', 'MJ-', 1], ['sale', 'Service', 'MJC-', 0], ['purchase', 'PURCHASE', 'PUR-', 1],
+            ['sale', 'SALES', $salePrefix, 1], ['sale', 'Service', $servicePrefix, 0], ['purchase', 'PURCHASE', 'PUR-', 1],
             ['purchase', 'SERVICE PURCHASE', 'SPUR-', 0], ['purchase_order', 'PURCHASE ORDER', 'PO-', 1], ['sale_payment', 'RECEIPT', 'REC-', 1], ['purchase_payment', 'PAYMENT', 'PAY-', 1],
             ['journal', 'JOURNAL', 'JE-', 1], ['quotation', 'QUOTATION', 'QUO-', 1], ['sale_credit_note', 'SALES RETURN', 'SR-', 1],
             ['purchase_debit_note', 'PURCHASE RETURN', 'PR-', 1], ['delivery_challan', 'DELIVERY CHALLAN', 'DC-', 1],

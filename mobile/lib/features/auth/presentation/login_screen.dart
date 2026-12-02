@@ -67,19 +67,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 runSpacing: 6,
                 children: [
                   ActionChip(
-                    label: const Text('Local Laragon (dk-track.test)', style: TextStyle(fontSize: 11)),
-                    onPressed: () => setModalState(() {
-                      urlController.text = 'http://dk-track.test/api/v1';
-                    }),
-                  ),
-                  ActionChip(
-                    label: const Text('Local Artisan (127.0.0.1:8000)', style: TextStyle(fontSize: 11)),
-                    onPressed: () => setModalState(() {
-                      urlController.text = 'http://127.0.0.1:8000/api/v1';
-                    }),
-                  ),
-                  ActionChip(
-                    label: const Text('Cloud Production', style: TextStyle(fontSize: 11)),
+                    label: const Text('Reset to Production Server', style: TextStyle(fontSize: 11)),
                     onPressed: () => setModalState(() {
                       urlController.text = 'https://dkenterprises.animazon.in/api/v1';
                     }),
@@ -179,21 +167,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         ),
       ),
     );
-  }
-
-  void _populateDemoRole(String roleName, String username, String password) {
-    setState(() {
-      _usernameController.text = username;
-      _passwordController.text = password;
-    });
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Signing in as $roleName ($username)...'),
-        duration: const Duration(seconds: 2),
-      ),
-    );
-    _handleLogin();
   }
 
   Future<void> _handleLogin() async {
@@ -716,96 +689,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           ),
         ),
         const SizedBox(height: 18),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Expanded(
-              child: Text(
-                'Demo Role Fast-Login Options',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0.4,
-                  color: skin.muted,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              '1-Tap Fill',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: skin.primary,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        _buildRoleTile(
-          skin: skin,
-          title: 'Admin',
-          subtitle: 'Multi-Company · Lagoon Executive Desk',
-          icon: Icons.shield_outlined,
-          accent: AppColors.lagoonPrimary,
-          onTap: () => _populateDemoRole('Admin', 'admin', 'admin'),
-          fullWidth: true,
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: _buildRoleTile(
-                skin: skin,
-                title: 'Can Driver',
-                subtitle: 'Water Can Route Beat',
-                icon: Icons.water_drop_outlined,
-                accent: AppColors.aquaPrimary,
-                onTap: () => _populateDemoRole('Can Driver', 'driver', 'driver123'),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _buildRoleTile(
-                skin: skin,
-                title: 'Tanker Driver',
-                subtitle: 'Bulk KL Trips',
-                icon: Icons.local_shipping_outlined,
-                accent: AppColors.aquaPrimary,
-                onTap: () => _populateDemoRole('Tanker Driver', 'tanker_driver', 'driver123'),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: _buildRoleTile(
-                skin: skin,
-                title: 'Cafe Cashier',
-                subtitle: 'Touch POS & KOT',
-                icon: Icons.local_cafe_outlined,
-                accent: AppColors.chaiPrimary,
-                onTap: () => _populateDemoRole('Cafe Cashier', 'cashier', 'cashier123'),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _buildRoleTile(
-                skin: skin,
-                title: 'Field Agent',
-                subtitle: 'Collection & GPS',
-                icon: Icons.pin_drop_outlined,
-                accent: AppColors.sagePrimary,
-                onTap: () => _populateDemoRole('Field Agent', 'agent', 'agent123'),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 18),
         Center(
           child: InkWell(
             onTap: _showServerSettings,
@@ -876,75 +759,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildRoleTile({
-    required RippleSkin skin,
-    required String title,
-    required String subtitle,
-    required IconData icon,
-    required Color accent,
-    required VoidCallback onTap,
-    bool fullWidth = false,
-  }) {
-    return Material(
-      color: skin.surface,
-      borderRadius: BorderRadius.circular(16),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
-        child: Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: skin.hairline),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: accent.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(icon, size: 18, color: accent),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                        color: skin.ink,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    Text(
-                      subtitle,
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w600,
-                        color: skin.muted,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
-              ),
-              if (fullWidth)
-                Icon(Icons.chevron_right_rounded, size: 18, color: skin.muted),
-            ],
-          ),
-        ),
       ),
     );
   }

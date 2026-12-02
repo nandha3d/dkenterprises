@@ -4,11 +4,7 @@ abstract final class ApiEndpoints {
   static const String defaultBaseUrl = cloudBaseUrl;
 
   static const List<String> fallbackBaseUrls = [
-    'https://dkenterprises.animazon.in/api/v1',
-    'http://dk-track.test/api/v1',
-    'https://dk-track.test/api/v1',
-    'http://127.0.0.1:8000/api/v1',
-    'http://localhost:8000/api/v1',
+    cloudBaseUrl,
   ];
 
   static const String baseUrl = String.fromEnvironment(
@@ -92,7 +88,6 @@ abstract final class ApiEndpoints {
   static const String expensesBatch = '/expenses/batch';
   static const String expensesAccountsSummary = '/expenses/accounts-summary';
   static const String expenseCategories = '/expenses/categories';
-  static const String adminResetDemoData = '/admin/reset-demo-data';
 
   // HRM & Attendance / Staff / Drivers / Payroll
   static const String hrmMetadata = '/hrm/metadata';

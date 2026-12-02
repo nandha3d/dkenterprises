@@ -2258,19 +2258,6 @@ class _ExecutiveDashboardScreenState
                     ),
                     onPressed: () => context.push('/expenses/new'),
                   ),
-                  const SizedBox(width: 8),
-                  ActionChip(
-                    avatar: const Icon(Icons.cleaning_services_rounded, size: 16, color: AppColors.danger),
-                    label: const Text(
-                      'Go-Live Clean Reset',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.danger,
-                      ),
-                    ),
-                    onPressed: _showGoLiveResetDialog,
-                  ),
                 ],
               ),
             ),
@@ -2278,107 +2265,6 @@ class _ExecutiveDashboardScreenState
         ),
       ],
     );
-  }
-
-  Future<void> _showGoLiveResetDialog() async {
-    final confirmCtrl = TextEditingController();
-    var isSubmitting = false;
-    String? errorMsg;
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Row(
-            children: [
-              Icon(Icons.warning_amber_rounded, color: AppColors.danger),
-              SizedBox(width: 8),
-              Expanded(child: Text('Go-Live Clean Reset', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Clears demo sales, deliveries, tanker trips, POS orders & test expenses while preserving companies, ARAN1/ARAN2 branches, fleet vehicles, 8 pickup points, regular suppliers, accounts & logins.',
-                style: TextStyle(fontSize: 12),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: confirmCtrl,
-                decoration: InputDecoration(
-                  labelText: 'Type RESET-FOR-LIVE to confirm',
-                  hintText: 'RESET-FOR-LIVE',
-                  errorText: errorMsg,
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: isSubmitting ? null : () => Navigator.of(ctx).pop(),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.danger,
-                foregroundColor: Colors.white,
-              ),
-              onPressed: isSubmitting
-                  ? null
-                  : () async {
-                      if (confirmCtrl.text.trim() != 'RESET-FOR-LIVE') {
-                        setDialogState(() {
-                          errorMsg = 'Enter exact text RESET-FOR-LIVE';
-                        });
-                        return;
-                      }
-                      setDialogState(() {
-                        isSubmitting = true;
-                        errorMsg = null;
-                      });
-                      final res = await ref.read(apiClientProvider).post(
-                            ApiEndpoints.adminResetDemoData,
-                            data: const {
-                              'confirmation': 'RESET-FOR-LIVE',
-                              'confirm': 'RESET-FOR-LIVE',
-                              'seed_masters': true,
-                            },
-                            fromJson: (d) => d,
-                          );
-                      if (!ctx.mounted) return;
-                      if (res.isSuccess) {
-                        Navigator.of(ctx).pop();
-                        if (!mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Demo data wiped cleanly! System ready for live trial.'),
-                            backgroundColor: AppColors.success,
-                          ),
-                        );
-                        _loadDashboardData();
-                      } else {
-                        setDialogState(() {
-                          isSubmitting = false;
-                          errorMsg = res.failureOrNull?.message ?? 'Reset failed. Check permissions.';
-                        });
-                      }
-                    },
-              child: isSubmitting
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                    )
-                  : const Text('Wipe Demo Data'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    confirmCtrl.dispose();
   }
 
   Widget _buildQuickModuleTile(

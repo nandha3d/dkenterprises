@@ -58,6 +58,9 @@ class SettingController extends Controller
     /** Wipes all business data of every company. POST only, Owner/Admin only, typed confirmation required. */
     public function emptyDatabase(Request $request)
     {
+        if (app()->environment('production')) {
+            abort(403, 'Empty database is disabled in production.');
+        }
         $user = Auth::user();
         abort_unless($user && $user->is_active && in_array((int) $user->role_id, [1, 2], true),
             403, 'Only an Owner or Admin can empty the database.');

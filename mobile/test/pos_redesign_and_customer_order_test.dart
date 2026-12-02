@@ -15,6 +15,7 @@ import 'package:dk_track_mobile/core/storage/local_database.dart';
 import 'package:dk_track_mobile/core/storage/secure_storage_service.dart';
 import 'package:dk_track_mobile/core/theme/app_theme.dart';
 import 'package:dk_track_mobile/core/ui/pos_print_preview_sheet.dart';
+import 'package:dk_track_mobile/features/auth/presentation/login_screen.dart';
 import 'package:dk_track_mobile/features/operations/presentation/cafe_pos_screen.dart';
 import 'package:dk_track_mobile/features/operations/presentation/can_order_screen.dart';
 import 'package:dk_track_mobile/features/pos/data/pos_repository.dart';
@@ -252,6 +253,32 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(calls.any((c) => c.method == 'printSystemHtml'), isTrue);
+    },
+  );
+
+  testWidgets(
+    'LoginScreen hides all demo credentials and localhost shortcuts for production APK',
+    (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            sharedPreferencesProvider.overrideWithValue(prefs),
+            apiClientProvider.overrideWithValue(client),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.themeForRole(RippleRole.admin, Brightness.light),
+            home: const LoginScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Sign In to Account'), findsOneWidget);
+      expect(find.text('Demo Role Fast-Login Options'), findsNothing);
+      expect(find.text('1-Tap Fill'), findsNothing);
+      expect(find.textContaining('driver123'), findsNothing);
+      expect(find.textContaining('cashier123'), findsNothing);
+      expect(find.textContaining('agent123'), findsNothing);
     },
   );
 }

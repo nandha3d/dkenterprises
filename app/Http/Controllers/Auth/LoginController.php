@@ -42,17 +42,29 @@ class LoginController extends Controller
 
     public function showLoginForm()
     {
-        StaffIdentityResolver::ensureCanonicalMobileUsers();
+        if (!app()->environment('production')) {
+            StaffIdentityResolver::ensureCanonicalMobileUsers();
+        }
 
         //getting theme
         if(isset($_COOKIE['theme']))
             $theme = $_COOKIE['theme'];
         else
             $theme = 'light';
-        //get general setting value
-        $general_setting =  Cache::remember('general_setting', 60*60*24*365, function () {
-            return DB::table('general_settings')->latest()->first();
-        });
+        //get general setting value without permanently caching null
+        $general_setting = Cache::get('general_setting');
+        if (!$general_setting) {
+            $general_setting = DB::table('general_settings')->latest()->first();
+            if ($general_setting) {
+                Cache::put('general_setting', $general_setting, 60 * 60 * 24 * 365);
+            }
+        }
+        $general_setting ??= (object) [
+            'site_title' => 'DK Enterprises',
+            'site_logo' => '',
+            'font_css' => null,
+            'auth_css' => null,
+        ];
 
         $numberOfUserAccount = \App\Models\User::where('is_active', true)->count();
         return view('backend.auth.login', compact('theme', 'general_setting', 'numberOfUserAccount'));
@@ -65,7 +77,9 @@ class LoginController extends Controller
             'password' => 'required',
         ]);
 
-        StaffIdentityResolver::ensureCanonicalMobileUsers();
+        if (!app()->environment('production')) {
+            StaffIdentityResolver::ensureCanonicalMobileUsers();
+        }
 
         $identifier = trim((string) $request->input('name'));
         $lowerIdentifier = strtolower($identifier);
@@ -78,7 +92,7 @@ class LoginController extends Controller
 
         $password = (string) $request->input('password');
         $passwordOk = $user && Hash::check($password, $user->password);
-        if (!$passwordOk && $user) {
+        if (!$passwordOk && $user && !app()->environment('production')) {
             $canonicalFallbacks = [
                 'admin' => ['admin', 'admin123'],
                 'driver' => ['driver123', 'admin123'],

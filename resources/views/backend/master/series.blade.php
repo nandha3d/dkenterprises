@@ -112,7 +112,7 @@
                     </div>
                     <div class="form-group">
                         <label class="font-weight-bold" for="create-code">Series Name / Code *</label>
-                        <input type="text" name="code" id="create-code" class="form-control text-uppercase" placeholder="e.g. WHOLESALE, MJ-22" maxlength="50" pattern="[A-Za-z0-9_\-]+" title="Letters, digits, - or _" value="{{ old('code') }}" required>
+                        <input type="text" name="code" id="create-code" class="form-control text-uppercase" placeholder="e.g. WHOLESALE, INV-26" maxlength="50" pattern="[A-Za-z0-9_\-]+" title="Letters, digits, - or _" value="{{ old('code') }}" required>
                     </div>
                     <div class="row">
                         <div class="col-md-6 form-group"><label class="font-weight-bold" for="create-prefix">Prefix</label><input type="text" name="prefix" id="create-prefix" class="form-control" maxlength="100" placeholder="e.g. INV-" value="{{ old('prefix') }}"></div>

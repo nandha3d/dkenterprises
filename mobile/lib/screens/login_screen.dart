@@ -11,8 +11,8 @@ class LoginScreen extends StatefulWidget {
   final VoidCallback onToggleLanguage;
   final Function(UserRole role, String userName, String token) onLoginSuccess;
 
-  /// Set to false before final production deployment to remove demo access from the initial screen
-  static const bool showDemoLoginRibbon = true;
+  /// Demo access disabled for production builds.
+  static const bool showDemoLoginRibbon = false;
 
   const LoginScreen({
     super.key,
@@ -28,8 +28,8 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStateMixin {
-  final _usernameController = TextEditingController(text: 'admin');
-  final _passwordController = TextEditingController(text: 'admin');
+  final _usernameController = TextEditingController();
+  final _passwordController = TextEditingController();
   bool _obscurePassword = true;
   bool _isLoading = false;
   UserRole _selectedRole = UserRole.superAdmin;
@@ -57,40 +57,10 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
     super.dispose();
   }
 
-  void _selectRoleShortcut(UserRole role, {bool autoLogin = false}) {
+  void _selectRoleShortcut(UserRole role) {
     setState(() {
       _selectedRole = role;
-      switch (role) {
-        case UserRole.superAdmin:
-          _usernameController.text = 'admin';
-          _passwordController.text = 'admin';
-          break;
-        case UserRole.admin:
-          _usernameController.text = 'dkadmin';
-          _passwordController.text = 'admin';
-          break;
-        case UserRole.fieldAgent:
-          _usernameController.text = 'agent';
-          _passwordController.text = 'agent123';
-          break;
-        case UserRole.deliveryDriver:
-          _usernameController.text = 'driver';
-          _passwordController.text = 'driver123';
-          break;
-        case UserRole.tankerDriver:
-          _usernameController.text = 'tanker_driver';
-          _passwordController.text = 'driver123';
-          break;
-        case UserRole.cashier:
-          _usernameController.text = 'cashier';
-          _passwordController.text = 'cashier123';
-          break;
-      }
     });
-
-    if (autoLogin) {
-      _handleLogin();
-    }
   }
 
   Future<void> _handleLogin() async {

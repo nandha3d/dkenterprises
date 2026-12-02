@@ -117,7 +117,7 @@
                     <!-- Compact Row 1: Bill No, Customer PO, Dates, Party & Inline Info -->
                     <div class="fields-compact-row doc-row-a">
                         <div class="field-compact-item u-w-140px u-shrink-0">
-                            <label for="reference_no" data-help="Your invoice number for this sale, given by the Series. Leave blank to auto-number.|MJ-00004">Our Bill No</label>
+                            <label for="reference_no" data-help="Your invoice number for this sale, given by the Series. Leave blank to auto-number.|INV-00004">Our Bill No</label>
                             <input type="text" id="reference_no" name="reference_no" class="form-control" placeholder="Auto series" autocomplete="off">
                         </div>
                         <div class="field-compact-item u-w-165px u-shrink-0">
@@ -194,7 +194,7 @@
                             </select>
                         </div>
                         <div class="field-compact-item u-w-145px u-shrink-0">
-                            <label for="series_id" data-help="Numbering series that gives Our Bill No. Use separate series to keep e.g. exports apart.|Sale → MJ-00001, MJ-00002">Series</label>
+                            <label for="series_id" data-help="Numbering series that gives Our Bill No. Use separate series to keep e.g. exports apart.|Sale → INV-00001, INV-00002">Series</label>
                             <select id="series_id" name="series_id" class="form-control">
                                 <option value="0">Sale</option>
                                 @foreach($documentSeries as $ds)
