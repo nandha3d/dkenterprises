@@ -28,8 +28,9 @@
                                     <div class="form-group">
                                         <label>{{__('db.Change Password')}}</label>
                                         <div class="input-group">
-                                            <input type="password" name="password" class="form-control">
+                                            <input type="password" id="user-password-input" name="password" class="form-control" autocomplete="new-password" placeholder="Leave blank to keep current password">
                                             <div class="input-group-append">
+                                                <button id="toggle-password-btn" type="button" class="btn btn-outline-secondary" title="Show / Hide Password"><i class="fa fa-eye"></i></button>
                                                 <button id="genbutton" type="button" class="btn btn-default">{{__('db.Generate')}}</button>
                                             </div>
                                         </div>
@@ -159,9 +160,22 @@
         }
     });
 
+    function toggleUserPasswordVisibility(forceShow) {
+      var $input = $('#user-password-input');
+      var $icon = $('#toggle-password-btn i');
+      var show = typeof forceShow === 'boolean' ? forceShow : ($input.attr('type') === 'password');
+      $input.attr('type', show ? 'text' : 'password');
+      $icon.toggleClass('fa-eye', !show).toggleClass('fa-eye-slash', show);
+    }
+
+    $('#toggle-password-btn').on("click", function(){
+      toggleUserPasswordVisibility();
+    });
+
     $('#genbutton').on("click", function(){
       $.get('../genpass', function(data){
-        $("input[name='password']").val(data);
+        $('#user-password-input').val(data);
+        toggleUserPasswordVisibility(true);
       });
     });
 
