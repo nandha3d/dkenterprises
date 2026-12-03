@@ -6,6 +6,7 @@ use App\Models\Attendance;
 use App\Models\Employee;
 use App\Models\Leave;
 use App\Models\LeaveType;
+use App\Models\User;
 use App\Services\Notifications\ActivityNotificationService;
 use App\Support\StaffIdentityResolver;
 use Carbon\Carbon;
@@ -887,6 +888,80 @@ class HrmApiController extends BaseApiController
         ]));
 
         return $this->sendResponse($employee->load(['user', 'department', 'designation', 'shift']), 'Staff member created and connected to HRM', 201);
+    }
+
+    /**
+     * Update an existing employee in the active company and sync linked user account.
+     */
+    public function updateEmployee(Request $request, int $id): JsonResponse
+    {
+        $companyId = $this->resolveActiveCompanyId($request);
+        $employee = Employee::withoutGlobalScopes()
+            ->where('company_id', $companyId)
+            ->findOrFail($id);
+
+        $validator = Validator::make($request->all(), [
+            'name' => 'sometimes|required|string|max:150',
+            'phone' => 'sometimes|required|string|max:50',
+            'email' => 'nullable|email|max:150',
+            'role_id' => 'nullable|integer',
+            'department_id' => 'nullable|integer',
+            'designation_id' => 'nullable|integer',
+            'shift_id' => 'nullable|integer',
+            'basic_salary' => 'nullable|numeric|min:0',
+            'is_active' => 'nullable|boolean',
+            'assigned_vehicle_type' => 'nullable|string|max:50',
+            'license_number' => 'nullable|string|max:64',
+            'license_expiry_date' => 'nullable|date',
+            'default_vehicle_id' => 'nullable|integer',
+            'driver_allowance_rate' => 'nullable|numeric|min:0',
+            'driver_allowance_type' => 'nullable|in:per_trip,daily',
+        ]);
+        if ($validator->fails()) {
+            return $this->sendError('Validation error', $validator->errors(), 422);
+        }
+
+        $user = $employee->user;
+        if ($user) {
+            StaffIdentityResolver::syncEmployeeUser($employee, $companyId, [
+                'user_id' => $user->id,
+                'name' => $request->input('name', $employee->name),
+                'email' => $request->input('email', $employee->email),
+                'phone' => $request->input('phone', $employee->phone_number),
+                'role_id' => $request->input('role_id', $employee->role_id),
+            ]);
+        }
+
+        $updates = array_filter([
+            'name' => $request->has('name') ? $request->input('name') : null,
+            'email' => $request->has('email') ? $request->input('email') : null,
+            'phone_number' => $request->has('phone') ? $request->input('phone') : null,
+            'role_id' => $request->has('role_id') ? $request->input('role_id') : null,
+            'department_id' => $request->has('department_id') ? $request->input('department_id') : null,
+            'designation_id' => $request->has('designation_id') ? $request->input('designation_id') : null,
+            'shift_id' => $request->has('shift_id') ? $request->input('shift_id') : null,
+            'basic_salary' => $request->has('basic_salary') ? $request->input('basic_salary') : null,
+            'assigned_vehicle_type' => $request->has('assigned_vehicle_type') ? $request->input('assigned_vehicle_type') : null,
+            'license_number' => $request->has('license_number') ? $request->input('license_number') : null,
+            'license_expiry_date' => $request->has('license_expiry_date') ? $request->input('license_expiry_date') : null,
+            'default_vehicle_id' => $request->has('default_vehicle_id') ? $request->input('default_vehicle_id') : null,
+            'driver_allowance_rate' => $request->has('driver_allowance_rate') ? $request->input('driver_allowance_rate') : null,
+            'driver_allowance_type' => $request->has('driver_allowance_type') ? $request->input('driver_allowance_type') : null,
+        ], fn ($v) => $v !== null);
+
+        if ($request->has('is_active')) {
+            $updates['is_active'] = $request->boolean('is_active');
+        }
+
+        if (!empty($updates)) {
+            $employee->fill($updates);
+            $employee->save();
+        }
+
+        return $this->sendResponse(
+            $employee->fresh(['user', 'department', 'designation', 'shift', 'defaultVehicle']),
+            'Employee updated successfully'
+        );
     }
 
     /**

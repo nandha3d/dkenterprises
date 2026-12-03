@@ -169,6 +169,110 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     );
   }
 
+  void _showForgotPasswordDialog() {
+    final resetController = TextEditingController(
+      text: _usernameController.text.trim(),
+    );
+    bool isSubmitting = false;
+    bool didSucceed = false;
+    String? feedback;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setModalState) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.lock_reset_rounded, size: 22),
+              SizedBox(width: 8),
+              Text('Forgot Password', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Enter your registered email, username, or phone to receive a password reset link.',
+                style: TextStyle(fontSize: 12.5, color: Colors.grey),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: resetController,
+                keyboardType: TextInputType.emailAddress,
+                textInputAction: TextInputAction.done,
+                decoration: const InputDecoration(
+                  labelText: 'Email / Username / Phone',
+                  hintText: 'Enter registered email or username',
+                  prefixIcon: Icon(Icons.mail_outline_rounded),
+                ),
+              ),
+              if (feedback != null) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: (didSucceed ? Colors.green : Colors.red).withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: (didSucceed ? Colors.green : Colors.red).withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Text(
+                    feedback!,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: didSucceed ? Colors.green.shade800 : Colors.red.shade800,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              const Text(
+                'Need immediate access? Ask your ERP Administrator to reset your password in Settings -> Users.',
+                style: TextStyle(fontSize: 11, color: Colors.grey),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: isSubmitting ? null : () => Navigator.of(ctx).pop(),
+              child: const Text('Close'),
+            ),
+            FilledButton.icon(
+              onPressed: isSubmitting
+                  ? null
+                  : () async {
+                      setModalState(() {
+                        isSubmitting = true;
+                        feedback = null;
+                      });
+                      final res = await ref
+                          .read(authNotifierProvider.notifier)
+                          .requestPasswordReset(resetController.text);
+                      if (!ctx.mounted) return;
+                      setModalState(() {
+                        isSubmitting = false;
+                        didSucceed = res.success;
+                        feedback = res.message;
+                      });
+                    },
+              icon: isSubmitting
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.send_rounded, size: 16),
+              label: const Text('Send Reset Link'),
+            ),
+          ],
+        ),
+      ),
+    ).whenComplete(resetController.dispose);
+  }
+
   Future<void> _handleLogin() async {
     if (!_formKey.currentState!.validate()) return;
 
@@ -587,7 +691,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 controller: _usernameController,
                 textInputAction: TextInputAction.next,
                 decoration: InputDecoration(
-                  hintText: 'e.g. admin or +91 98421...',
+                  hintText: 'Enter username, email or phone',
                   prefixIcon: Icon(
                     Icons.person_outline_rounded,
                     color: skin.muted,
@@ -604,13 +708,34 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     : null,
               ),
               const SizedBox(height: 14),
-              Text(
-                'Password',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: skin.ink,
-                ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Password',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: skin.ink,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _showForgotPasswordDialog,
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: Text(
+                      'Forgot Password?',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: skin.primary,
+                      ),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 6),
               TextFormField(

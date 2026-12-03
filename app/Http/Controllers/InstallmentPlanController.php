@@ -34,6 +34,11 @@ class InstallmentPlanController extends Controller
         return view('backend.installment_plans.index', compact('installmentPlans', 'customers', 'sales'));
     }
 
+    public function store(Request $request)
+    {
+        return $this->storePlan($request);
+    }
+
     public function storePlan(Request $request)
     {
         $request->validate([

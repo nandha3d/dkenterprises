@@ -218,6 +218,10 @@ class UserController extends Controller
 
     public function profile($id)
     {
+        if ((int) Auth::id() !== (int) $id && (int) (Auth::user()->role_id ?? 99) > 2) {
+            return redirect()->back()->with('not_permitted', __('db.Sorry! You are not allowed to access this module'));
+        }
+
         $lims_user_data = User::findOrFail($id);
         $this->guardDeveloper($lims_user_data);
         return view('backend.user.profile', compact('lims_user_data'));
@@ -225,36 +229,73 @@ class UserController extends Controller
 
     public function profileUpdate(Request $request, $id)
     {
-        if(!config('app.user_verified'))
+        if (!config('app.user_verified')) {
             return redirect()->back()->with('not_permitted', __('db.This feature is disable for demo!'));
+        }
 
-        $input = $request->all();
+        if ((int) Auth::id() !== (int) $id && (int) (Auth::user()->role_id ?? 99) > 2) {
+            return redirect()->back()->with('not_permitted', __('db.Sorry! You are not allowed to access this module'));
+        }
+
         $lims_user_data = User::findOrFail($id);
         $this->guardDeveloper($lims_user_data);
-        $lims_user_data->update($input);
+
+        $validated = $this->validate($request, [
+            'name' => [
+                'required',
+                'string',
+                'max:255',
+                Rule::unique('users')->ignore($lims_user_data->id)->where(fn ($q) => $q->where('is_deleted', false)),
+            ],
+            'email' => [
+                'required',
+                'email',
+                'max:255',
+                Rule::unique('users')->ignore($lims_user_data->id)->where(fn ($q) => $q->where('is_deleted', false)),
+            ],
+            'phone' => 'required|string|max:50',
+            'company_name' => 'nullable|string|max:255',
+        ]);
+
+        $lims_user_data->update($validated);
         return redirect()->back()->with('message3', __('db.Data updated successfullly'));
     }
 
     public function changePassword(Request $request, $id)
     {
-        if(!config('app.user_verified'))
+        if (!config('app.user_verified')) {
             return redirect()->back()->with('not_permitted', __('db.This feature is disable for demo!'));
+        }
 
-        $input = $request->all();
+        if ((int) Auth::id() !== (int) $id) {
+            return redirect()->back()->with('not_permitted', __('db.Sorry! You are not allowed to access this module'));
+        }
+
+        $this->validate($request, [
+            'current_pass' => 'required|string',
+            'new_pass' => 'required|string|min:6',
+            'confirm_pass' => 'required|same:new_pass',
+        ]);
+
         $lims_user_data = User::findOrFail($id);
         $this->guardDeveloper($lims_user_data);
-        if($input['new_pass'] != $input['confirm_pass'])
-            return redirect("user/" .  "profile/" . $id )->with('message2', __("db.Please Confirm your new password"));
 
-        if (Hash::check($input['current_pass'], $lims_user_data->password)) {
-            $lims_user_data->password = bcrypt($input['new_pass']);
-            $lims_user_data->save();
+        if (!Hash::check((string) $request->input('current_pass'), $lims_user_data->password)) {
+            return redirect('user/profile/' . $id)->with('message1', __('db.Current Password does not match'));
         }
-        else {
-            return redirect("user/" .  "profile/" . $id )->with('message1', __("db.Current Password does not match"));
+
+        $lims_user_data->password = Hash::make((string) $request->input('new_pass'));
+        $lims_user_data->save();
+
+        if (method_exists($lims_user_data, 'tokens')) {
+            $lims_user_data->tokens()->delete();
         }
+
         auth()->logout();
-        return redirect('/');
+        $request->session()->invalidate();
+        $request->session()->regenerateToken();
+
+        return redirect()->route('login')->with('message', 'Password updated successfully. Please sign in with your new password.');
     }
 
     public function deleteBySelection(Request $request)

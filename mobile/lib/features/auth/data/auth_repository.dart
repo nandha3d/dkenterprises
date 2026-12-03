@@ -573,6 +573,80 @@ class AuthNotifier extends StateNotifier<AuthState> {
     return updatedBranch;
   }
 
+  Future<({bool success, String message})> requestPasswordReset(String identifier) async {
+    final trimmed = identifier.trim();
+    if (trimmed.isEmpty) {
+      return (success: false, message: 'Please enter your email or username.');
+    }
+
+    final result = await _apiClient.post(
+      ApiEndpoints.forgotPassword,
+      data: {
+        'identifier': trimmed,
+        'email': trimmed,
+      },
+      fromJson: (data) => data is Map<String, dynamic>
+          ? data
+          : (data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{}),
+    );
+
+    if (result.isFailure) {
+      final msg = result.failureOrNull?.message ??
+          'Unable to send reset link. Contact your ERP Administrator.';
+      return (success: false, message: msg);
+    }
+
+    final raw = result.dataOrNull ?? <String, dynamic>{};
+    if (raw['success'] == false) {
+      return (
+        success: false,
+        message: raw['message']?.toString() ?? 'Password reset request failed.',
+      );
+    }
+
+    return (
+      success: true,
+      message: raw['message']?.toString() ??
+          'Password reset link has been sent to your registered email address.',
+    );
+  }
+
+  Future<({bool success, String message})> changePassword({
+    required String currentPassword,
+    required String newPassword,
+    required String confirmPassword,
+  }) async {
+    final result = await _apiClient.post(
+      ApiEndpoints.changePassword,
+      data: {
+        'current_password': currentPassword,
+        'password': newPassword,
+        'password_confirmation': confirmPassword,
+      },
+      fromJson: (data) => data is Map<String, dynamic>
+          ? data
+          : (data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{}),
+    );
+
+    if (result.isFailure) {
+      final msg = result.failureOrNull?.message ?? 'Failed to change password.';
+      return (success: false, message: msg);
+    }
+
+    final raw = result.dataOrNull ?? <String, dynamic>{};
+    if (raw['success'] == false) {
+      return (
+        success: false,
+        message: raw['message']?.toString() ?? 'Failed to change password.',
+      );
+    }
+
+    return (
+      success: true,
+      message: raw['message']?.toString() ?? 'Password changed successfully.',
+    );
+  }
+
   Future<void> logout() async {
     await _storage.clearSession();
     await _localDb?.clearAll();

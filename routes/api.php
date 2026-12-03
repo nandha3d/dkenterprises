@@ -53,11 +53,13 @@ Route::prefix('v1')->group(function () {
     // Public Authentication Endpoints
     Route::prefix('auth')->group(function () {
         Route::post('login', [AuthController::class, 'login'])->middleware('throttle:api-login')->name('api.v1.auth.login');
+        Route::post('forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:api-login')->name('api.v1.auth.forgot-password');
     });
 
     // Public Mobile Authentication & Bootstrap
     Route::prefix('mobile')->group(function () {
         Route::post('login', [WaterLogisticsApiController::class, 'mobileLogin'])->middleware('throttle:api-login')->name('api.v1.mobile.login');
+        Route::post('forgot-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:api-login')->name('api.v1.mobile.forgot-password');
         Route::get('bootstrap', [WaterLogisticsApiController::class, 'mobileBootstrap'])->name('api.v1.mobile.bootstrap');
     });
 
@@ -98,11 +100,13 @@ Route::prefix('v1')->group(function () {
         // User & Session
         Route::prefix('auth')->group(function () {
             Route::get('me', [MeApiController::class, 'me'])->name('api.v1.auth.me');
+            Route::post('change-password', [AuthController::class, 'changePassword'])->name('api.v1.auth.change-password');
             Route::post('logout', [AuthController::class, 'logout'])->name('api.v1.auth.logout');
         });
 
         // Protected Mobile API Endpoints (Sanctum Required)
         Route::prefix('mobile')->group(function () {
+            Route::post('change-password', [AuthController::class, 'changePassword'])->name('api.v1.mobile.change-password');
             Route::get('dashboard/{role}', [WaterLogisticsApiController::class, 'roleDashboard'])->name('api.v1.mobile.dashboard');
             Route::get('workspace', [WaterLogisticsApiController::class, 'groupWorkspaceInsights'])->name('api.v1.mobile.workspace');
             Route::get('customers', [WaterLogisticsApiController::class, 'customersList'])->name('api.v1.mobile.customers');

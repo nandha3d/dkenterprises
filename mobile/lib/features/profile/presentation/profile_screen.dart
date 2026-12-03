@@ -94,16 +94,21 @@ class ProfileScreen extends ConsumerWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'Active Organization',
-                style: AppTypography.section.copyWith(fontSize: 15, color: skin.ink),
+              Expanded(
+                child: Text(
+                  'Active Organization',
+                  style: AppTypography.section.copyWith(fontSize: 15, color: skin.ink),
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
-              if (canSwitchCompany)
+              if (canSwitchCompany) ...[
+                const SizedBox(width: 8),
                 TextButton.icon(
                   onPressed: () => CompanySwitcherSheet.show(context),
                   icon: const Icon(Icons.swap_horiz_rounded, size: 16),
                   label: const Text('Switch / Add'),
                 ),
+              ],
             ],
           ),
           Divider(height: 16, color: skin.hairline),
@@ -122,10 +127,14 @@ class ProfileScreen extends ConsumerWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'Offline Sync Centre',
-                style: AppTypography.section.copyWith(fontSize: 15, color: skin.ink),
+              Expanded(
+                child: Text(
+                  'Offline Sync Centre',
+                  style: AppTypography.section.copyWith(fontSize: 15, color: skin.ink),
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
+              const SizedBox(width: 8),
               StatusChip(
                 status: syncState.status == SyncStatus.synced
                     ? DocumentStatus.synced
@@ -240,6 +249,15 @@ class ProfileScreen extends ConsumerWidget {
                     );
               },
             ),
+          ),
+          Divider(height: 16, color: skin.hairline),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.lock_reset_rounded, color: skin.primary),
+            title: Text('Change Password', style: TextStyle(fontSize: 14, color: skin.ink)),
+            subtitle: Text('Update your account sign-in password', style: TextStyle(fontSize: 12, color: skin.muted)),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => _showChangePasswordDialog(context, ref),
           ),
           Divider(height: 16, color: skin.hairline),
           ListTile(
@@ -377,6 +395,22 @@ class ProfileScreen extends ConsumerWidget {
     );
   }
 
+  Future<void> _showChangePasswordDialog(BuildContext context, WidgetRef ref) async {
+    final resultMsg = await showDialog<String>(
+      context: context,
+      builder: (_) => const _ChangePasswordDialog(),
+    );
+
+    if (resultMsg != null && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(resultMsg),
+          backgroundColor: AppColors.success,
+        ),
+      );
+    }
+  }
+
   Widget _buildDetailRow(String label, String value, RippleSkin skin) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
@@ -391,6 +425,152 @@ class ProfileScreen extends ConsumerWidget {
   }
 }
 
+class _ChangePasswordDialog extends ConsumerStatefulWidget {
+  const _ChangePasswordDialog();
+
+  @override
+  ConsumerState<_ChangePasswordDialog> createState() => _ChangePasswordDialogState();
+}
+
+class _ChangePasswordDialogState extends ConsumerState<_ChangePasswordDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _currentCtrl = TextEditingController();
+  final _newCtrl = TextEditingController();
+  final _confirmCtrl = TextEditingController();
+  bool _obscureCurrent = true;
+  bool _obscureNew = true;
+  bool _obscureConfirm = true;
+  bool _isSaving = false;
+  String? _errorMsg;
+
+  @override
+  void dispose() {
+    _currentCtrl.dispose();
+    _newCtrl.dispose();
+    _confirmCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _isSaving = true;
+      _errorMsg = null;
+    });
+    final res = await ref.read(authNotifierProvider.notifier).changePassword(
+          currentPassword: _currentCtrl.text,
+          newPassword: _newCtrl.text,
+          confirmPassword: _confirmCtrl.text,
+        );
+    if (!mounted) return;
+    if (res.success) {
+      Navigator.of(context).pop(res.message);
+    } else {
+      setState(() {
+        _isSaving = false;
+        _errorMsg = res.message;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Row(
+        children: [
+          Icon(Icons.lock_reset_rounded, size: 22),
+          SizedBox(width: 8),
+          Text('Change Password', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+        ],
+      ),
+      content: Form(
+        key: _formKey,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_errorMsg != null) ...[
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppColors.danger.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: AppColors.danger.withValues(alpha: 0.35)),
+                  ),
+                  child: Text(
+                    _errorMsg!,
+                    style: const TextStyle(fontSize: 12, color: AppColors.danger, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              TextFormField(
+                controller: _currentCtrl,
+                obscureText: _obscureCurrent,
+                decoration: InputDecoration(
+                  labelText: 'Current Password',
+                  prefixIcon: const Icon(Icons.key_outlined),
+                  suffixIcon: IconButton(
+                    icon: Icon(_obscureCurrent ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                    onPressed: () => setState(() => _obscureCurrent = !_obscureCurrent),
+                  ),
+                ),
+                validator: (v) => (v == null || v.isEmpty) ? 'Enter current password' : null,
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: _newCtrl,
+                obscureText: _obscureNew,
+                decoration: InputDecoration(
+                  labelText: 'New Password',
+                  hintText: 'Minimum 6 characters',
+                  prefixIcon: const Icon(Icons.lock_outline_rounded),
+                  suffixIcon: IconButton(
+                    icon: Icon(_obscureNew ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                    onPressed: () => setState(() => _obscureNew = !_obscureNew),
+                  ),
+                ),
+                validator: (v) => (v == null || v.length < 6) ? 'Minimum 6 characters required' : null,
+              ),
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: _confirmCtrl,
+                obscureText: _obscureConfirm,
+                decoration: InputDecoration(
+                  labelText: 'Confirm New Password',
+                  prefixIcon: const Icon(Icons.lock_outline_rounded),
+                  suffixIcon: IconButton(
+                    icon: Icon(_obscureConfirm ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                    onPressed: () => setState(() => _obscureConfirm = !_obscureConfirm),
+                  ),
+                ),
+                validator: (v) => v != _newCtrl.text ? 'Passwords do not match' : null,
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isSaving ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _isSaving ? null : _submit,
+          child: _isSaving
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                )
+              : const Text('Update Password'),
+        ),
+      ],
+    );
+  }
+}
+
 class _ProfileSurface extends StatelessWidget {
   final Widget child;
 
@@ -399,14 +579,17 @@ class _ProfileSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final skin = RippleSkin.of(context);
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: skin.surface,
+    return Material(
+      color: skin.surface,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: skin.hairline),
+        side: BorderSide(color: skin.hairline),
       ),
-      child: child,
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: child,
+      ),
     );
   }
 }

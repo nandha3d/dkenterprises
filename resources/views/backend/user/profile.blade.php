@@ -67,15 +67,39 @@
                             <div class="col-md-12">
                                 <div class="form-group">
                                     <label>{{__('db.Current Password')}} *</strong> </label>
-                                    <input type="password" name="current_pass" required class="form-control" />
+                                    <div class="input-group">
+                                        <input type="password" name="current_pass" id="current_pass" required autocomplete="current-password" class="form-control" />
+                                        <div class="input-group-append">
+                                            <button type="button" class="btn btn-outline-secondary toggle-profile-pass" data-target="#current_pass" title="Show/hide password"><i class="fa fa-eye-slash"></i></button>
+                                        </div>
+                                    </div>
+                                    @if($errors->has('current_pass'))
+                                        <small class="text-danger">{{ $errors->first('current_pass') }}</small>
+                                    @endif
                                 </div>
                                 <div class="form-group">
                                     <label>{{__('db.New Password')}} *</strong> </label>
-                                    <input type="password" name="new_pass" required class="form-control">
+                                    <div class="input-group">
+                                        <input type="password" name="new_pass" id="new_pass" required minlength="6" autocomplete="new-password" class="form-control">
+                                        <div class="input-group-append">
+                                            <button type="button" class="btn btn-outline-secondary toggle-profile-pass" data-target="#new_pass" title="Show/hide password"><i class="fa fa-eye-slash"></i></button>
+                                        </div>
+                                    </div>
+                                    @if($errors->has('new_pass'))
+                                        <small class="text-danger">{{ $errors->first('new_pass') }}</small>
+                                    @endif
                                 </div>
                                 <div class="form-group">
                                     <label>{{__('db.Confirm Password')}} *</strong> </label>
-                                    <input type="password" name="confirm_pass" id="confirm_pass" required class="form-control">
+                                    <div class="input-group">
+                                        <input type="password" name="confirm_pass" id="confirm_pass" required minlength="6" autocomplete="new-password" class="form-control">
+                                        <div class="input-group-append">
+                                            <button type="button" class="btn btn-outline-secondary toggle-profile-pass" data-target="#confirm_pass" title="Show/hide password"><i class="fa fa-eye-slash"></i></button>
+                                        </div>
+                                    </div>
+                                    @if($errors->has('confirm_pass'))
+                                        <small class="text-danger">{{ $errors->first('confirm_pass') }}</small>
+                                    @endif
                                 </div>
                                 <div class="form-group">
                                     <div class="registrationFormAlert" id="divCheckPasswordMatch">
@@ -103,7 +127,17 @@
     $("ul#setting").addClass("show");
     $("ul#setting #user-menu").addClass("active");
 
-
+    $('.toggle-profile-pass').on('click', function(){
+        var target = $($(this).data('target'));
+        var icon = $(this).find('i');
+        if (target.attr('type') === 'password') {
+            target.attr('type', 'text');
+            icon.removeClass('fa-eye-slash').addClass('fa-eye');
+        } else {
+            target.attr('type', 'password');
+            icon.removeClass('fa-eye').addClass('fa-eye-slash');
+        }
+    });
 
     $('#confirm_pass').on('input', function(){
 

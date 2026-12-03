@@ -20,6 +20,8 @@ abstract final class ApiEndpoints {
   static const String login = '/mobile/login';
   static const String authLogin = '/auth/login';
   static const String authLogout = '/auth/logout';
+  static const String forgotPassword = '/auth/forgot-password';
+  static const String changePassword = '/auth/change-password';
   static const String me = '/me';
   static const String companies = '/companies';
   static const String meCompanies = '/me/companies';

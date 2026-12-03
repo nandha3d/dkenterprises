@@ -118,14 +118,14 @@
                 <label for="login-username" class="modern-label">{{__('db.UserName')}} or Email</label>
                 <div class="input-icon-wrapper">
                   <i class="fa fa-user input-icon"></i>
-                  <input id="login-username" type="text" name="name" required class="form-control modern-input" placeholder="e.g. admin or admin@gmail.com" value="{{ old('name') }}" autocomplete="username" autofocus>
+                  <input id="login-username" type="text" name="name" required class="form-control modern-input" placeholder="Enter username, email or phone" value="{{ old('name') }}" autocomplete="username" autofocus>
                 </div>
               </div>
 
               <div class="form-group-modern">
                 <div class="d-flex justify-content-between align-items-center mb-1">
                   <label for="login-password" class="modern-label mb-0">{{__('db.Password')}}</label>
-                  @if($general_setting->disable_forgot_password == 0)
+                  @if(($general_setting->disable_forgot_password ?? 0) == 0)
                   <a href="{{ route('password.request') }}" class="forgot-pass-inline">{{__('db.Forgot Password?')}}</a>
                   @endif
                 </div>
@@ -144,7 +144,7 @@
               </button>
             </form>
 
-            @if($general_setting->disable_signup == 0)
+            @if(($general_setting->disable_signup ?? 1) == 0)
             <p class="register-section">
               {{__('db.Do not have an account?')}}
               <a href="{{url('register')}}" class="signup">{{__('db.Register')}}</a>

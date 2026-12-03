@@ -64,6 +64,8 @@ class LoginController extends Controller
             'site_logo' => '',
             'font_css' => null,
             'auth_css' => null,
+            'disable_forgot_password' => 0,
+            'disable_signup' => 1,
         ];
 
         $numberOfUserAccount = \App\Models\User::where('is_active', true)->count();

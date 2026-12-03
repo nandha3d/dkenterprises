@@ -92,13 +92,14 @@
         </nav>
     </header>
 
-    @if (in_array('restaurant', explode(',', cache()->get('general_setting')->modules)))
+    @if (in_array('restaurant', explode(',', (string) ($general_setting->modules ?? ''))))
         @if (Auth::user()->role_id > 2 && isset(Auth::user()->service_staff))
             @php
                 $cooked = DB::table('sales')
                     ->where('waiter_id', Auth::user()->id)
-                    ->where('sale_status', 5)
-                    ->orWhere('sale_status', 6)
+                    ->where(function ($q) {
+                        $q->where('sale_status', 5)->orWhere('sale_status', 6);
+                    })
                     ->where('sales.created_at', '>=', now()->subDay())
                     ->count();
             @endphp
@@ -111,7 +112,11 @@
             @endphp
         @endif
         @isset($cooked)
-            <a href="{{ route('kitchen.dashboard') }}" class="alert alert-warning mb-0">{{ $cooked }} {{ __('db.Orders to serve') }}</a>
+            @if (Route::has('kitchen.dashboard'))
+                <a href="{{ route('kitchen.dashboard') }}" class="alert alert-warning mb-0">{{ $cooked }} {{ __('db.Orders to serve') }}</a>
+            @elseif (Route::has('cafe.kitchen'))
+                <a href="{{ route('cafe.kitchen') }}" class="alert alert-warning mb-0">{{ $cooked }} {{ __('db.Orders to serve') }}</a>
+            @endif
         @endisset
     @endif
 
