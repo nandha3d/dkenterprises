@@ -16,33 +16,6 @@ use Illuminate\Support\Facades\Validator;
 
 class ExpenseApiController extends BaseApiController
 {
-    private const LEDGER_ACCOUNTS = [
-        'Kavin Axis',
-        'Sasi',
-        'Axis OD LOAN',
-        'DeekTex',
-        'Kavin KVB',
-        'Kavin Canara',
-        'CASH',
-    ];
-
-    private const COMPANY_TAGS = [
-        'TM WATER SUPPLY',
-        'DRINKAA',
-        'ARAN1',
-        'ARAN2',
-        'ARAN',
-        'FAMILY',
-        'COMMON',
-    ];
-
-    private const DEFAULT_STAFF_VEHICLE_TAGS = [
-        'platina',
-        'SURESH',
-        'TN 47 M 4585',
-        'RAJA',
-    ];
-
     protected AccountingService $accountingService;
 
     public function __construct(AccountingService $accountingService)
@@ -97,6 +70,7 @@ class ExpenseApiController extends BaseApiController
             'entry_type' => 'nullable|in:IN,OUT,in,out',
             'company_tag' => 'nullable|string|max:100',
             'payment_account' => 'nullable|string|max:120',
+            'payment_mode' => 'nullable|string|max:50',
             'vehicle_or_staff_tag' => 'nullable|string|max:120',
             'bill_no' => 'nullable|string|max:100',
             'entry_date' => 'nullable|date',
@@ -139,6 +113,7 @@ class ExpenseApiController extends BaseApiController
             'rows.*.entry_date' => 'nullable|date',
             'rows.*.company_tag' => 'nullable|string|max:100',
             'rows.*.payment_account' => 'nullable|string|max:120',
+            'rows.*.payment_mode' => 'nullable|string|max:50',
             'rows.*.vehicle_or_staff_tag' => 'nullable|string|max:120',
             'rows.*.bill_no' => 'nullable|string|max:100',
             'rows.*.category' => 'nullable|string|max:120',
@@ -194,25 +169,41 @@ class ExpenseApiController extends BaseApiController
         $hasVehicleStaffTag = Schema::hasColumn('expenses', 'vehicle_or_staff_tag');
 
         $accountsMap = [];
-        foreach (self::LEDGER_ACCOUNTS as $accName) {
-            $accountsMap[$accName] = [
-                'name' => $accName,
+        $companyAccounts = DB::table('accounts')
+            ->where('company_id', $companyId)
+            ->where('is_active', 1)
+            ->orderBy('id')
+            ->get(['id', 'name', 'initial_balance']);
+        foreach ($companyAccounts as $ca) {
+            $rawName = trim((string) ($ca->name ?? ''));
+            if ($rawName === '') {
+                continue;
+            }
+            $norm = $this->normalizeAccountLabel($rawName);
+            if (!isset($accountsMap[$norm])) {
+                $accountsMap[$norm] = [
+                    'id' => (int) $ca->id,
+                    'name' => $norm,
+                    'opening' => 0.0,
+                    'total_in' => 0.0,
+                    'total_out' => 0.0,
+                    'current' => 0.0,
+                ];
+            } elseif (empty($accountsMap[$norm]['id'])) {
+                $accountsMap[$norm]['id'] = (int) $ca->id;
+            }
+            $accountsMap[$norm]['opening'] += (float) ($ca->initial_balance ?? 0);
+        }
+
+        if (empty($accountsMap)) {
+            $accountsMap['CASH'] = [
+                'id' => null,
+                'name' => 'CASH',
                 'opening' => 0.0,
                 'total_in' => 0.0,
                 'total_out' => 0.0,
                 'current' => 0.0,
             ];
-        }
-
-        $companyAccounts = DB::table('accounts')
-            ->where('company_id', $companyId)
-            ->where('is_active', 1)
-            ->get(['name', 'initial_balance']);
-        foreach ($companyAccounts as $ca) {
-            $norm = $this->normalizeAccountLabel((string) $ca->name);
-            if (isset($accountsMap[$norm])) {
-                $accountsMap[$norm]['opening'] += (float) ($ca->initial_balance ?? 0);
-            }
         }
 
         $selectCols = ['amount'];
@@ -297,19 +288,36 @@ class ExpenseApiController extends BaseApiController
             : [];
 
         $vehicleStaffTags = array_values(array_unique(array_filter(array_merge(
-            self::DEFAULT_STAFF_VEHICLE_TAGS,
             $observedTags,
             $liveVehicles,
             $liveEmployees
         ))));
+
+        $companyTags = DB::table('companies')
+            ->where('status', 'active')
+            ->orderBy('id')
+            ->pluck('trade_name')
+            ->map(fn ($n) => strtoupper(trim((string) $n)))
+            ->filter()
+            ->values()
+            ->all();
+        if (empty($companyTags)) {
+            $companyTags = ['COMMON'];
+        }
+
+        $expenseCategories = ExpenseCategory::where('is_active', true)
+            ->select('id', 'code', 'name')
+            ->orderBy('name')
+            ->get();
 
         return $this->sendResponse([
             'accounts' => array_values($accountsMap),
             'total_in' => round($totalIn, 2),
             'total_out' => round($totalOut, 2),
             'net_balance' => round($totalIn - $totalOut, 2),
-            'company_tags' => self::COMPANY_TAGS,
+            'company_tags' => $companyTags,
             'vehicle_staff_tags' => $vehicleStaffTags,
+            'expense_categories' => $expenseCategories,
             'by_company_tag' => array_values($byCompanyTag),
         ], 'Expense accounts summary retrieved successfully');
     }
@@ -383,6 +391,7 @@ class ExpenseApiController extends BaseApiController
         if ($paymentAccount === '') {
             $paymentAccount = 'CASH';
         }
+        $paymentMode = trim((string) ($row['payment_mode'] ?? ''));
         $entryDate = !empty($row['entry_date']) ? substr((string) $row['entry_date'], 0, 10) : date('Y-m-d');
 
         $warehouseId = $this->resolveCompanyWarehouseId(
@@ -393,7 +402,9 @@ class ExpenseApiController extends BaseApiController
         $accountId = $row['account_id'] ?? $this->resolveLedgerAccountId($companyId, $paymentAccount);
 
         $rawDesc = $row['note'] ?? $row['description'] ?? 'Mobile Field Expense';
-        $noteText = trim((!empty($row['category']) ? "[{$row['category']}] " : '') . $rawDesc);
+        $modePrefix = ($paymentMode !== '' && stripos($rawDesc, $paymentMode) === false) ? "[{$paymentMode}] " : '';
+        $catPrefix = !empty($row['category']) ? "[{$row['category']}] " : '';
+        $noteText = trim($catPrefix . $modePrefix . $rawDesc);
         if (!empty($row['latitude'])) {
             $noteText .= " [GPS: {$row['latitude']}, {$row['longitude']}]";
         }
@@ -414,6 +425,7 @@ class ExpenseApiController extends BaseApiController
             'entry_type' => $entryType,
             'company_tag' => !empty($row['company_tag']) ? trim((string) $row['company_tag']) : null,
             'payment_account' => $paymentAccount,
+            'payment_mode' => $paymentMode !== '' ? $paymentMode : null,
             'vehicle_or_staff_tag' => !empty($row['vehicle_or_staff_tag']) ? trim((string) $row['vehicle_or_staff_tag']) : null,
             'bill_no' => !empty($row['bill_no']) ? trim((string) $row['bill_no']) : null,
             'entry_date' => $entryDate,
@@ -430,7 +442,11 @@ class ExpenseApiController extends BaseApiController
 
         if ($context) {
             try {
-                $isBank = stripos($paymentAccount, 'cash') === false;
+                if ($paymentMode !== '') {
+                    $isBank = stripos($paymentMode, 'cash') === false;
+                } else {
+                    $isBank = stripos($paymentAccount, 'cash') === false;
+                }
                 $cashOrBankAcc = $this->accountingService->getAccount($isBank ? 'bank' : 'cash', $context)?->id
                     ?? \App\Models\Accounting\ChartOfAccount::forCompany($context)->where('is_active', true)->whereDoesntHave('children')
                         ->where(fn ($q) => $isBank

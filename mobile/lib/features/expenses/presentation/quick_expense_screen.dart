@@ -22,208 +22,235 @@ class QuickExpenseScreen extends ConsumerStatefulWidget {
   ConsumerState<QuickExpenseScreen> createState() => _QuickExpenseScreenState();
 }
 
-class _BatchLedgerRow {
-  DateTime date;
-  String entryType; // 'OUT' | 'IN'
-  String companyTag;
-  String paymentAccount;
-  final TextEditingController amountCtrl;
-  final TextEditingController vehicleStaffCtrl;
-  final TextEditingController billNoCtrl;
-  final TextEditingController descriptionCtrl;
+enum _ExpenseEntryMode {
+  quickRows,
+  fullDetailed,
+}
 
-  _BatchLedgerRow({
-    required this.date,
-    this.entryType = 'OUT',
-    this.companyTag = 'TM WATER SUPPLY',
-    this.paymentAccount = 'GPAY - KAVIN AXIS',
+class _ExpenseAccountOption {
+  final int? id;
+  final String name;
+  final double currentBalance;
+
+  const _ExpenseAccountOption({
+    this.id,
+    required this.name,
+    this.currentBalance = 0.0,
+  });
+}
+
+class _ExpenseCategoryOption {
+  final int? id;
+  final String name;
+
+  const _ExpenseCategoryOption({
+    this.id,
+    required this.name,
+  });
+}
+
+class _QuickExpenseRow {
+  final TextEditingController itemCtrl;
+  final TextEditingController amountCtrl;
+  String category;
+  String paymentMode;
+
+  _QuickExpenseRow({
+    String item = '',
     String amount = '',
-    String vehicleStaff = '',
-    String billNo = '',
-    String description = '',
-  })  : amountCtrl = TextEditingController(text: amount),
-        vehicleStaffCtrl = TextEditingController(text: vehicleStaff),
-        billNoCtrl = TextEditingController(text: billNo),
-        descriptionCtrl = TextEditingController(text: description);
+    required this.category,
+    required this.paymentMode,
+  })  : itemCtrl = TextEditingController(text: item),
+        amountCtrl = TextEditingController(text: amount);
 
   double get amount => double.tryParse(amountCtrl.text.trim()) ?? 0.0;
 
   void dispose() {
+    itemCtrl.dispose();
     amountCtrl.dispose();
-    vehicleStaffCtrl.dispose();
-    billNoCtrl.dispose();
-    descriptionCtrl.dispose();
   }
 }
 
-class _AccountSummaryItem {
-  final String name;
-  final double opening;
-  final double current;
-
-  const _AccountSummaryItem({
-    required this.name,
-    this.opening = 0.0,
-    this.current = 0.0,
-  });
-}
-
-class _QuickSessionEntry {
+class _SavedSessionEntry {
   final String entryType;
   final double amount;
+  final String itemTitle;
   final String category;
+  final String paymentMode;
   final String paymentAccount;
-  final String companyTag;
-  final String? vehicleOrStaff;
-  final String? note;
   final DateTime createdAt;
   final bool queuedOffline;
 
-  const _QuickSessionEntry({
+  const _SavedSessionEntry({
     required this.entryType,
     required this.amount,
+    required this.itemTitle,
     required this.category,
+    required this.paymentMode,
     required this.paymentAccount,
-    required this.companyTag,
-    this.vehicleOrStaff,
-    this.note,
     required this.createdAt,
     this.queuedOffline = false,
   });
 }
 
 class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
-  static const List<String> _companyTags = [
-    'TM WATER SUPPLY',
-    'DRINKAA',
-    'ARAN1',
-    'ARAN2',
-    'ARAN',
-    'FAMILY',
-    'COMMON',
+  static const List<String> _paymentModes = [
+    'Cash',
+    'UPI / GPay',
+    'Card',
+    'Bank Transfer',
+    'Cheque',
   ];
 
-  static const List<String> _paymentAccounts = [
-    'CASH',
-    'GPAY - KAVIN AXIS',
-    'KAVIN KVB',
-    'KAVIN CANARA',
-    'SASI',
-    'AXIS OD LOAN',
-    'DEEKTEX',
+  static const List<String> _defaultOutCategories = [
+    'Operational Expense',
+    'Fuel / Diesel',
+    'Food & Tea',
+    'Supplies',
+    'Staff / Bata',
+    'Maintenance',
+    'Utilities / Rent',
+    'Misc Expense',
   ];
 
-  static const List<String> _defaultVehicleStaff = [
-    'platina',
-    'SURESH',
-    'TN 47 M 4585',
-    'RAJA',
-  ];
-
-  static const List<_AccountSummaryItem> _defaultAccounts = [
-    _AccountSummaryItem(name: 'CASH'),
-    _AccountSummaryItem(name: 'Kavin Axis'),
-    _AccountSummaryItem(name: 'Sasi'),
-    _AccountSummaryItem(name: 'Axis OD LOAN'),
-    _AccountSummaryItem(name: 'DeekTex'),
-    _AccountSummaryItem(name: 'Kavin KVB'),
-    _AccountSummaryItem(name: 'Kavin Canara'),
-  ];
-
-  static const List<({String label, IconData icon})> _expenseCategories = [
-    (label: 'Fuel / Diesel', icon: Icons.local_gas_station_rounded),
-    (label: 'Food & Tea', icon: Icons.local_cafe_rounded),
-    (label: 'Milk / Supplies', icon: Icons.shopping_bag_rounded),
-    (label: 'Staff / Bata', icon: Icons.badge_rounded),
-    (label: 'Vehicle Maint.', icon: Icons.build_rounded),
-    (label: 'Toll / Parking', icon: Icons.local_parking_rounded),
-    (label: 'EB / Rent', icon: Icons.bolt_rounded),
-    (label: 'Misc Expense', icon: Icons.receipt_long_rounded),
-  ];
-
-  static const List<({String label, IconData icon})> _inflowCategories = [
-    (label: 'Cash Inflow', icon: Icons.south_west_rounded),
-    (label: 'Counter Deposit', icon: Icons.storefront_rounded),
-    (label: 'Owner Capital', icon: Icons.account_balance_rounded),
-    (label: 'Other Receipt', icon: Icons.receipt_rounded),
+  static const List<String> _defaultInCategories = [
+    'Cash Inflow',
+    'Counter Deposit',
+    'Owner Capital',
+    'Other Receipt',
   ];
 
   static const List<int> _quickAmounts = [50, 100, 200, 500, 1000];
 
-  // Quick Single Entry state & controllers
-  final _amountController = TextEditingController();
-  final _amountFocusNode = FocusNode();
-  final _vehicleStaffController = TextEditingController();
-  final _billNoController = TextEditingController();
-  final _noteController = TextEditingController();
-  DateTime _singleDate = DateTime.now();
-  String _singleEntryType = 'OUT';
-  String _singleCompanyTag = 'TM WATER SUPPLY';
-  String _singlePaymentAccount = 'CASH';
-  String _category = 'Fuel / Diesel';
-  bool _showMoreDetails = false;
-  final List<_QuickSessionEntry> _sessionEntries = [];
-
-  // Mode & Sheet Batch state
-  late bool _isBatchMode;
+  late _ExpenseEntryMode _mode;
+  DateTime _entryDate = DateTime.now();
+  String _entryType = 'OUT'; // 'OUT' | 'IN'
   bool _isSubmitting = false;
-  bool _isLoadingSummary = false;
-  final List<_BatchLedgerRow> _rows = [];
-  List<_AccountSummaryItem> _accountBalances = _defaultAccounts;
-  List<String> _vehicleStaffSuggestions = List<String>.from(_defaultVehicleStaff);
-  double _serverTotalIn = 0.0;
-  double _serverTotalOut = 0.0;
+  bool _isLoadingMeta = false;
+
+  // Shared Top Expense Account state
+  List<_ExpenseAccountOption> _accounts = const [
+    _ExpenseAccountOption(name: 'CASH'),
+    _ExpenseAccountOption(name: 'Bank / UPI'),
+  ];
+  String _selectedAccount = 'CASH';
+
+  // Categories & optional tags loaded from API
+  List<_ExpenseCategoryOption> _apiCategories = const [];
+  List<String> _companyTags = const ['GENERAL'];
+  List<String> _vehicleStaffSuggestions = const [];
+
+  // Default Multi-Row Quick mode state
+  final List<_QuickExpenseRow> _quickRows = [];
+
+  // Full Detailed mode state
+  final _detailedAmountCtrl = TextEditingController();
+  final _detailedAmountFocus = FocusNode();
+  final _detailedItemCtrl = TextEditingController();
+  final _detailedCompanyTagCtrl = TextEditingController();
+  final _detailedBillNoCtrl = TextEditingController();
+  final _detailedVehicleStaffCtrl = TextEditingController();
+  final _detailedNoteCtrl = TextEditingController();
+  late String _detailedCategory;
+  String _detailedPaymentMode = 'Cash';
+  String _detailedCompanyTag = 'GENERAL';
+
+  final List<_SavedSessionEntry> _sessionEntries = [];
 
   @override
   void initState() {
     super.initState();
-    // Always open in fast one-by-one Quick Expense mode unless caller explicitly requests Sheet Batch.
-    _isBatchMode = widget.initialBatchMode ?? false;
-    _singleCompanyTag = _defaultCompanyTagFromContext();
-    _rows.add(
-      _BatchLedgerRow(
-        date: DateTime.now(),
-        entryType: 'OUT',
-        companyTag: _singleCompanyTag,
-        paymentAccount: 'GPAY - KAVIN AXIS',
+    // Multi-Row Quick is the default; passing initialBatchMode: false opens Full Detailed.
+    _mode = widget.initialBatchMode == false
+        ? _ExpenseEntryMode.fullDetailed
+        : _ExpenseEntryMode.quickRows;
+    _initContextDefaults();
+    _detailedCategory = _activeCategoryNames.first;
+    _quickRows.add(
+      _QuickExpenseRow(
+        category: _activeCategoryNames.first,
+        paymentMode: _defaultModeForAccount(_selectedAccount),
       ),
     );
-    _fetchAccountsSummary();
+    _fetchExpenseMetadata();
   }
 
-  String _defaultCompanyTagFromContext() {
-    final activeCompany = ref.read(authNotifierProvider).activeCompany;
-    final activeBranch = ref.read(authNotifierProvider).activeBranch;
-    final branchCode = (activeBranch?.code ?? '').trim().toUpperCase();
-    if (branchCode == 'ARAN1' || branchCode == 'ARAN2') {
-      return branchCode;
-    }
-    final industry = (activeCompany?.industry ?? '').toLowerCase();
-    final code = (activeCompany?.code ?? '').toUpperCase();
-    if (industry == 'bulk_water' || code == 'TMWS') return 'TM WATER SUPPLY';
-    if (industry == 'packaged_water' || code.contains('DKW')) return 'DRINKAA';
-    if (industry == 'cafe_bakery' || code.contains('ARAN')) return 'ARAN1';
-    return 'TM WATER SUPPLY';
+  void _initContextDefaults() {
+    final auth = ref.read(authNotifierProvider);
+    final activeCompany = auth.activeCompany;
+    final companyTag = (activeCompany?.name ?? '').trim().toUpperCase();
+    final tags = <String>{
+      if (companyTag.isNotEmpty) companyTag,
+      for (final c in auth.companies)
+        if (c.name.trim().isNotEmpty) c.name.trim().toUpperCase(),
+      'GENERAL',
+    };
+    _companyTags = tags.toList();
+    _detailedCompanyTag = _companyTags.first;
   }
 
   @override
   void dispose() {
-    _amountController.dispose();
-    _amountFocusNode.dispose();
-    _vehicleStaffController.dispose();
-    _billNoController.dispose();
-    _noteController.dispose();
-    for (final row in _rows) {
+    for (final row in _quickRows) {
       row.dispose();
     }
+    _detailedAmountCtrl.dispose();
+    _detailedAmountFocus.dispose();
+    _detailedItemCtrl.dispose();
+    _detailedCompanyTagCtrl.dispose();
+    _detailedBillNoCtrl.dispose();
+    _detailedVehicleStaffCtrl.dispose();
+    _detailedNoteCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _fetchAccountsSummary() async {
-    setState(() => _isLoadingSummary = true);
+  List<String> get _activeCategoryNames {
+    if (_entryType == 'IN') {
+      return _defaultInCategories;
+    }
+    final names = <String>{};
+    for (final c in _apiCategories) {
+      if (c.name.trim().isNotEmpty) {
+        names.add(c.name.trim());
+      }
+    }
+    for (final d in _defaultOutCategories) {
+      names.add(d);
+    }
+    return names.toList();
+  }
+
+  int? _categoryIdForName(String name) {
+    final lower = name.trim().toLowerCase();
+    for (final c in _apiCategories) {
+      if (c.name.trim().toLowerCase() == lower) {
+        return c.id;
+      }
+    }
+    return null;
+  }
+
+  _ExpenseAccountOption? get _selectedAccountOption {
+    for (final a in _accounts) {
+      if (a.name == _selectedAccount) return a;
+    }
+    return _accounts.isNotEmpty ? _accounts.first : null;
+  }
+
+  String _defaultModeForAccount(String accountName) {
+    return accountName.toLowerCase().contains('cash') ? 'Cash' : 'UPI / GPay';
+  }
+
+  String _backendPaymentModeValue(String uiMode) {
+    return uiMode == 'UPI / GPay' ? 'UPI' : uiMode;
+  }
+
+  Future<void> _fetchExpenseMetadata() async {
+    setState(() => _isLoadingMeta = true);
+    final client = ref.read(apiClientProvider);
+
     try {
-      final res = await ref
-          .read(apiClientProvider)
+      final summaryRes = await client
           .get<Map<String, dynamic>>(
             ApiEndpoints.expensesAccountsSummary,
             fromJson: (data) => data is Map
@@ -233,150 +260,371 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
           .timeout(const Duration(seconds: 6));
 
       if (!mounted) return;
-      if (res.isSuccess) {
-        final raw = res.dataOrNull ?? const <String, dynamic>{};
+
+      if (summaryRes.isSuccess) {
+        final raw = summaryRes.dataOrNull ?? const <String, dynamic>{};
         final payload = raw['data'] is Map
             ? Map<String, dynamic>.from(raw['data'] as Map)
             : raw;
 
+        final parsedAccounts = <_ExpenseAccountOption>[];
         final rawAccounts = payload['accounts'];
-        final parsedAccounts = <_AccountSummaryItem>[];
         if (rawAccounts is List) {
           for (final item in rawAccounts.whereType<Map>()) {
             final name = (item['name'] ?? item['account'] ?? '').toString().trim();
             if (name.isEmpty) continue;
+            if (parsedAccounts.any((a) => a.name == name)) continue;
+            final rawId = item['id'];
             parsedAccounts.add(
-              _AccountSummaryItem(
+              _ExpenseAccountOption(
+                id: rawId is int ? rawId : int.tryParse(rawId?.toString() ?? ''),
                 name: name,
-                opening: double.tryParse((item['opening'] ?? item['opening_balance'] ?? 0).toString()) ?? 0.0,
-                current: double.tryParse((item['current'] ?? item['current_balance'] ?? item['balance'] ?? 0).toString()) ?? 0.0,
+                currentBalance:
+                    double.tryParse((item['current'] ?? item['balance'] ?? 0).toString()) ?? 0.0,
               ),
             );
           }
         }
 
-        final rawTags = payload['vehicle_staff_tags'] ?? payload['staff_vehicle_tags'];
-        final parsedTags = <String>{..._defaultVehicleStaff};
-        if (rawTags is List) {
-          for (final t in rawTags) {
+        final parsedCategories = <_ExpenseCategoryOption>[];
+        final rawCategories = payload['expense_categories'];
+        if (rawCategories is List) {
+          for (final item in rawCategories.whereType<Map>()) {
+            final name = (item['name'] ?? '').toString().trim();
+            if (name.isEmpty) continue;
+            final rawId = item['id'];
+            parsedCategories.add(
+              _ExpenseCategoryOption(
+                id: rawId is int ? rawId : int.tryParse(rawId?.toString() ?? ''),
+                name: name,
+              ),
+            );
+          }
+        }
+
+        final parsedCompanyTags = <String>{..._companyTags};
+        final rawCompanyTags = payload['company_tags'];
+        if (rawCompanyTags is List) {
+          for (final t in rawCompanyTags) {
+            final s = t.toString().trim().toUpperCase();
+            if (s.isNotEmpty) parsedCompanyTags.add(s);
+          }
+        }
+
+        final parsedStaffTags = <String>[];
+        final rawStaffTags = payload['vehicle_staff_tags'] ?? payload['staff_vehicle_tags'];
+        if (rawStaffTags is List) {
+          for (final t in rawStaffTags) {
             final s = t.toString().trim();
-            if (s.isNotEmpty) parsedTags.add(s);
+            if (s.isNotEmpty && !parsedStaffTags.contains(s)) {
+              parsedStaffTags.add(s);
+            }
           }
         }
 
         setState(() {
           if (parsedAccounts.isNotEmpty) {
-            _accountBalances = parsedAccounts;
+            _accounts = parsedAccounts;
+            if (!_accounts.any((a) => a.name == _selectedAccount)) {
+              _selectedAccount = _accounts.first.name;
+            }
           }
-          _vehicleStaffSuggestions = parsedTags.toList();
-          _serverTotalIn = double.tryParse((payload['total_in'] ?? 0).toString()) ?? 0.0;
-          _serverTotalOut = double.tryParse((payload['total_out'] ?? 0).toString()) ?? 0.0;
-          _isLoadingSummary = false;
+          if (parsedCategories.isNotEmpty) {
+            _apiCategories = parsedCategories;
+          }
+          _companyTags = parsedCompanyTags.toList();
+          if (!_companyTags.contains(_detailedCompanyTag) && _companyTags.isNotEmpty) {
+            _detailedCompanyTag = _companyTags.first;
+          }
+          _vehicleStaffSuggestions = parsedStaffTags;
+          _isLoadingMeta = false;
         });
+
+        // If summary did not embed categories, fetch /expenses/categories once cleanly.
+        if (parsedCategories.isEmpty) {
+          await _fetchCategoriesFallback();
+        }
         return;
       }
     } catch (_) {
-      // Graceful fallback to defaults when offline or 404
+      // Offline / network error falls back cleanly to local options.
     }
+
     if (mounted) {
-      setState(() => _isLoadingSummary = false);
+      setState(() => _isLoadingMeta = false);
     }
   }
 
-  double get _batchTotalIn => _rows
-      .where((r) => r.entryType == 'IN')
-      .fold<double>(0.0, (sum, r) => sum + r.amount);
-
-  double get _batchTotalOut => _rows
-      .where((r) => r.entryType == 'OUT')
-      .fold<double>(0.0, (sum, r) => sum + r.amount);
-
-  double get _sessionTotalOut => _sessionEntries
-      .where((e) => e.entryType == 'OUT')
-      .fold<double>(0.0, (sum, e) => sum + e.amount);
-
-  double get _sessionTotalIn => _sessionEntries
-      .where((e) => e.entryType == 'IN')
-      .fold<double>(0.0, (sum, e) => sum + e.amount);
-
-  double? _balanceForAccount(String paymentAccount) {
-    final normTarget = paymentAccount.toLowerCase().replaceAll('gpay - ', '').trim();
-    for (final acc in _accountBalances) {
-      final normAcc = acc.name.toLowerCase().trim();
-      if (normAcc == normTarget || normTarget.contains(normAcc) || normAcc.contains(normTarget)) {
-        return acc.current;
+  Future<void> _fetchCategoriesFallback() async {
+    try {
+      final res = await ref
+          .read(apiClientProvider)
+          .get<Map<String, dynamic>>(
+            ApiEndpoints.expenseCategories,
+            fromJson: (data) => data is Map
+                ? Map<String, dynamic>.from(data)
+                : <String, dynamic>{},
+          )
+          .timeout(const Duration(seconds: 5));
+      if (!mounted || !res.isSuccess) return;
+      final raw = res.dataOrNull ?? const <String, dynamic>{};
+      final list = raw['data'] is List ? raw['data'] as List : const [];
+      final parsed = <_ExpenseCategoryOption>[];
+      for (final item in list.whereType<Map>()) {
+        final name = (item['name'] ?? '').toString().trim();
+        if (name.isEmpty) continue;
+        final rawId = item['id'];
+        parsed.add(
+          _ExpenseCategoryOption(
+            id: rawId is int ? rawId : int.tryParse(rawId?.toString() ?? ''),
+            name: name,
+          ),
+        );
       }
-    }
-    return null;
+      if (parsed.isNotEmpty && mounted) {
+        setState(() => _apiCategories = parsed);
+      }
+    } catch (_) {}
   }
 
-  void _addQuickAmount(int delta) {
-    final current = double.tryParse(_amountController.text.trim()) ?? 0.0;
-    final next = current + delta;
-    _amountController.text = (next - next.roundToDouble()).abs() < 0.001
-        ? next.round().toString()
-        : next.toStringAsFixed(2);
-    _amountController.selection = TextSelection.collapsed(offset: _amountController.text.length);
-    setState(() {});
-  }
+  double get _multiRowTotal =>
+      _quickRows.fold<double>(0.0, (sum, row) => sum + row.amount);
 
-  void _addBatchRow() {
-    final last = _rows.isNotEmpty ? _rows.last : null;
+  void _onAccountChanged(String? newAccount) {
+    if (newAccount == null || newAccount == _selectedAccount) return;
+    final defaultMode = _defaultModeForAccount(newAccount);
     setState(() {
-      _rows.add(
-        _BatchLedgerRow(
-          date: last?.date ?? DateTime.now(),
-          entryType: last?.entryType ?? 'OUT',
-          companyTag: last?.companyTag ?? _defaultCompanyTagFromContext(),
-          paymentAccount: last?.paymentAccount ?? 'GPAY - KAVIN AXIS',
+      _selectedAccount = newAccount;
+      _detailedPaymentMode = defaultMode;
+      // Sync untouched/all empty rows or default next entries cleanly
+      for (final row in _quickRows) {
+        if (row.amount <= 0 && row.itemCtrl.text.trim().isEmpty) {
+          row.paymentMode = defaultMode;
+        }
+      }
+    });
+  }
+
+  void _onEntryTypeChanged(String nextType) {
+    if (_entryType == nextType) return;
+    setState(() {
+      _entryType = nextType;
+      final cats = _activeCategoryNames;
+      if (!cats.contains(_detailedCategory)) {
+        _detailedCategory = cats.first;
+      }
+      for (final row in _quickRows) {
+        if (!cats.contains(row.category)) {
+          row.category = cats.first;
+        }
+      }
+    });
+  }
+
+  Future<void> _pickEntryDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _entryDate,
+      firstDate: DateTime(2024, 1, 1),
+      lastDate: DateTime.now().add(const Duration(days: 30)),
+    );
+    if (picked != null && mounted) {
+      setState(() => _entryDate = picked);
+    }
+  }
+
+  void _addQuickRow() {
+    final last = _quickRows.isNotEmpty ? _quickRows.last : null;
+    final cats = _activeCategoryNames;
+    final nextCat = (last != null && cats.contains(last.category)) ? last.category : cats.first;
+    final nextMode = last?.paymentMode ?? _defaultModeForAccount(_selectedAccount);
+    setState(() {
+      _quickRows.add(
+        _QuickExpenseRow(
+          category: nextCat,
+          paymentMode: nextMode,
         ),
       );
     });
   }
 
-  void _removeBatchRow(int index) {
-    if (_rows.length <= 1 || index < 0 || index >= _rows.length) return;
+  void _removeQuickRow(int index) {
+    if (_quickRows.length <= 1 || index < 0 || index >= _quickRows.length) return;
     setState(() {
-      final removed = _rows.removeAt(index);
+      final removed = _quickRows.removeAt(index);
       removed.dispose();
     });
   }
 
-  Future<void> _pickSingleDate() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _singleDate,
-      firstDate: DateTime(2024, 1, 1),
-      lastDate: DateTime.now().add(const Duration(days: 30)),
+  void _addQuickAmount(int delta) {
+    final current = double.tryParse(_detailedAmountCtrl.text.trim()) ?? 0.0;
+    final next = current + delta;
+    _detailedAmountCtrl.text = (next - next.roundToDouble()).abs() < 0.001
+        ? next.round().toString()
+        : next.toStringAsFixed(2);
+    _detailedAmountCtrl.selection =
+        TextSelection.collapsed(offset: _detailedAmountCtrl.text.length);
+    setState(() {});
+  }
+
+  Future<void> _submitMultiRows() async {
+    final rowsToPost = <Map<String, dynamic>>[];
+    final sessionRecords = <_SavedSessionEntry>[];
+    final accountOpt = _selectedAccountOption;
+    final dateIso = DateFormat('yyyy-MM-dd').format(_entryDate);
+
+    for (var i = 0; i < _quickRows.length; i++) {
+      final row = _quickRows[i];
+      final amt = row.amount;
+      if (amt <= 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Row #${i + 1}: Please enter an Amount greater than 0.'),
+            backgroundColor: AppColors.warning,
+          ),
+        );
+        return;
+      }
+
+      final itemText = row.itemCtrl.text.trim();
+      final catId = _categoryIdForName(row.category);
+      final modeValue = _backendPaymentModeValue(row.paymentMode);
+      final desc = itemText.isNotEmpty ? itemText : row.category;
+
+      rowsToPost.add({
+        'entry_date': dateIso,
+        'entry_type': _entryType,
+        'company_tag': _detailedCompanyTag,
+        'payment_account': _selectedAccount,
+        if (accountOpt?.id != null) 'account_id': accountOpt!.id,
+        'payment_mode': modeValue,
+        'category': row.category,
+        if (catId != null) 'expense_category_id': catId,
+        'amount': amt,
+        'description': desc,
+        'note': desc,
+      });
+
+      sessionRecords.add(
+        _SavedSessionEntry(
+          entryType: _entryType,
+          amount: amt,
+          itemTitle: desc,
+          category: row.category,
+          paymentMode: row.paymentMode,
+          paymentAccount: _selectedAccount,
+          createdAt: DateTime.now(),
+        ),
+      );
+    }
+
+    if (rowsToPost.isEmpty) return;
+
+    setState(() => _isSubmitting = true);
+
+    final client = ref.read(apiClientProvider);
+    final db = ref.read(localDatabaseProvider);
+    final syncWorker = ref.read(syncWorkerProvider);
+    final idempotencyKey = const Uuid().v4();
+
+    final payload = {
+      'rows': rowsToPost,
+      'client_timestamp': DateTime.now().toIso8601String(),
+    };
+
+    final res = await client.post(
+      ApiEndpoints.expensesBatch,
+      data: payload,
+      idempotencyKey: idempotencyKey,
+      fromJson: (data) => data,
     );
-    if (picked != null && mounted) {
-      setState(() => _singleDate = picked);
+
+    if (!mounted) return;
+
+    final statusCode = res.failureOrNull?.statusCode;
+    if (!res.isSuccess && (statusCode == 422 || statusCode == 403)) {
+      setState(() => _isSubmitting = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res.failureOrNull?.message ?? 'Validation failed on expense batch.'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+      return;
+    }
+
+    final queuedOffline = !res.isSuccess;
+    if (queuedOffline) {
+      await db.queueMutation(
+        id: const Uuid().v4(),
+        endpoint: ApiEndpoints.expensesBatch,
+        method: 'POST',
+        payload: payload,
+        idempotencyKey: idempotencyKey,
+      );
+      await syncWorker.refreshPendingCount();
+      if (!mounted) return;
+    } else {
+      ref.read(dashboardRefreshSignalProvider.notifier).state++;
+    }
+
+    final lastCat = _quickRows.last.category;
+    final lastMode = _quickRows.last.paymentMode;
+    for (final r in _quickRows) {
+      r.dispose();
+    }
+    _quickRows
+      ..clear()
+      ..add(_QuickExpenseRow(category: lastCat, paymentMode: lastMode));
+
+    setState(() {
+      _isSubmitting = false;
+      for (final entry in sessionRecords.reversed) {
+        _sessionEntries.insert(
+          0,
+          _SavedSessionEntry(
+            entryType: entry.entryType,
+            amount: entry.amount,
+            itemTitle: entry.itemTitle,
+            category: entry.category,
+            paymentMode: entry.paymentMode,
+            paymentAccount: entry.paymentAccount,
+            createdAt: entry.createdAt,
+            queuedOffline: queuedOffline,
+          ),
+        );
+      }
+    });
+
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            queuedOffline
+                ? '${rowsToPost.length} expense row(s) queued offline for sync.'
+                : 'Saved ${rowsToPost.length} expense row(s) from $_selectedAccount!',
+          ),
+          backgroundColor: queuedOffline ? AppColors.warning : AppColors.success,
+          duration: const Duration(seconds: 2),
+        ),
+      );
+
+    if (!queuedOffline) {
+      _fetchExpenseMetadata();
     }
   }
 
-  Future<void> _pickRowDate(int index) async {
-    final current = _rows[index].date;
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: current,
-      firstDate: DateTime(2024, 1, 1),
-      lastDate: DateTime.now().add(const Duration(days: 30)),
-    );
-    if (picked != null && mounted) {
-      setState(() => _rows[index].date = picked);
-    }
-  }
-
-  Future<void> _submitSingleExpense({bool closeAfter = false}) async {
-    final amount = double.tryParse(_amountController.text.trim()) ?? 0;
+  Future<void> _submitDetailedExpense({bool closeAfter = false}) async {
+    final amount = double.tryParse(_detailedAmountCtrl.text.trim()) ?? 0.0;
     if (amount <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Enter an amount (₹) or tap a quick amount chip first.'),
+          content: Text('Enter an amount (₹) greater than 0 first.'),
           backgroundColor: AppColors.warning,
         ),
       );
-      _amountFocusNode.requestFocus();
+      _detailedAmountFocus.requestFocus();
       return;
     }
 
@@ -386,30 +634,37 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
     final db = ref.read(localDatabaseProvider);
     final syncWorker = ref.read(syncWorkerProvider);
 
-    final vehStaff = _vehicleStaffController.text.trim();
-    final billNo = _billNoController.text.trim();
-    final note = _noteController.text.trim();
-    final entryDateIso = DateFormat('yyyy-MM-dd').format(_singleDate);
-    final paymentMode = _singlePaymentAccount == 'CASH' ? 'Cash' : 'UPI';
+    final itemText = _detailedItemCtrl.text.trim();
+    final vehStaff = _detailedVehicleStaffCtrl.text.trim();
+    final billNo = _detailedBillNoCtrl.text.trim();
+    final noteText = _detailedNoteCtrl.text.trim();
+    final combinedDesc = [
+      if (itemText.isNotEmpty) itemText,
+      if (noteText.isNotEmpty) noteText,
+    ].join(' — ');
+    final accountOpt = _selectedAccountOption;
+    final catId = _categoryIdForName(_detailedCategory);
+    final modeValue = _backendPaymentModeValue(_detailedPaymentMode);
 
     final payload = {
-      'entry_type': _singleEntryType,
-      'entry_date': entryDateIso,
-      'company_tag': _singleCompanyTag,
-      'payment_account': _singlePaymentAccount,
-      'payment_mode': paymentMode,
-      'category': _category,
+      'entry_type': _entryType,
+      'entry_date': DateFormat('yyyy-MM-dd').format(_entryDate),
+      'company_tag': _detailedCompanyTag,
+      'payment_account': _selectedAccount,
+      if (accountOpt?.id != null) 'account_id': accountOpt!.id,
+      'payment_mode': modeValue,
+      'category': _detailedCategory,
+      if (catId != null) 'expense_category_id': catId,
       'amount': amount,
       if (vehStaff.isNotEmpty) 'vehicle_or_staff_tag': vehStaff,
       if (billNo.isNotEmpty) 'bill_no': billNo,
-      if (note.isNotEmpty) 'note': note,
-      if (note.isNotEmpty) 'description': note,
+      if (combinedDesc.isNotEmpty) 'note': combinedDesc,
+      if (combinedDesc.isNotEmpty) 'description': combinedDesc,
       'client_timestamp': DateTime.now().toIso8601String(),
     };
 
     final idempotencyKey = const Uuid().v4();
-
-    final result = await client.post(
+    final res = await client.post(
       ApiEndpoints.expenses,
       data: payload,
       idempotencyKey: idempotencyKey,
@@ -418,19 +673,19 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
 
     if (!mounted) return;
 
-    final statusCode = result.failureOrNull?.statusCode;
-    if (!result.isSuccess && (statusCode == 422 || statusCode == 403)) {
+    final statusCode = res.failureOrNull?.statusCode;
+    if (!res.isSuccess && (statusCode == 422 || statusCode == 403)) {
       setState(() => _isSubmitting = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(result.failureOrNull?.message ?? 'Validation failed on expense entry.'),
+          content: Text(res.failureOrNull?.message ?? 'Validation failed on expense entry.'),
           backgroundColor: AppColors.danger,
         ),
       );
       return;
     }
 
-    final queuedOffline = !result.isSuccess;
+    final queuedOffline = !res.isSuccess;
     if (queuedOffline) {
       await db.queueMutation(
         id: const Uuid().v4(),
@@ -445,17 +700,9 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
       ref.read(dashboardRefreshSignalProvider.notifier).state++;
     }
 
-    final savedRecord = _QuickSessionEntry(
-      entryType: _singleEntryType,
-      amount: amount,
-      category: _category,
-      paymentAccount: _singlePaymentAccount,
-      companyTag: _singleCompanyTag,
-      vehicleOrStaff: vehStaff.isEmpty ? null : vehStaff,
-      note: note.isEmpty ? null : note,
-      createdAt: DateTime.now(),
-      queuedOffline: queuedOffline,
-    );
+    final displayTitle = itemText.isNotEmpty
+        ? itemText
+        : (noteText.isNotEmpty ? noteText : _detailedCategory);
 
     ScaffoldMessenger.of(context)
       ..clearSnackBars()
@@ -463,156 +710,45 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
         SnackBar(
           content: Text(
             queuedOffline
-                ? 'Queued ₹${amount.toStringAsFixed(0)} ($_category) offline · Ready for next entry'
-                : 'Saved ₹${amount.toStringAsFixed(0)} ($_category · $_singlePaymentAccount) · Ready for next entry',
+                ? 'Queued ₹${amount.toStringAsFixed(0)} ($displayTitle) offline.'
+                : 'Saved ₹${amount.toStringAsFixed(0)} ($displayTitle · $_detailedPaymentMode)',
           ),
           backgroundColor: queuedOffline ? AppColors.warning : AppColors.success,
           duration: const Duration(seconds: 2),
         ),
       );
 
-    _amountController.clear();
-    _billNoController.clear();
-    _noteController.clear();
+    _detailedAmountCtrl.clear();
+    _detailedItemCtrl.clear();
+    _detailedBillNoCtrl.clear();
+    _detailedNoteCtrl.clear();
 
     setState(() {
-      _sessionEntries.insert(0, savedRecord);
       _isSubmitting = false;
+      _sessionEntries.insert(
+        0,
+        _SavedSessionEntry(
+          entryType: _entryType,
+          amount: amount,
+          itemTitle: displayTitle,
+          category: _detailedCategory,
+          paymentMode: _detailedPaymentMode,
+          paymentAccount: _selectedAccount,
+          createdAt: DateTime.now(),
+          queuedOffline: queuedOffline,
+        ),
+      );
     });
 
     if (!queuedOffline) {
-      _fetchAccountsSummary();
+      _fetchExpenseMetadata();
     }
 
     if (closeAfter && !widget.embedded && mounted) {
       Navigator.of(context).pop();
-      return;
+    } else if (mounted) {
+      _detailedAmountFocus.requestFocus();
     }
-
-    if (mounted) {
-      _amountFocusNode.requestFocus();
-    }
-  }
-
-  Future<void> _submitBatchRows() async {
-    final validRows = <Map<String, dynamic>>[];
-    for (var i = 0; i < _rows.length; i++) {
-      final r = _rows[i];
-      if (r.amount <= 0) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Row #${i + 1}: Please enter an Amount greater than 0.'),
-            backgroundColor: AppColors.warning,
-          ),
-        );
-        return;
-      }
-      final dateIso = DateFormat('yyyy-MM-dd').format(r.date);
-      final desc = r.descriptionCtrl.text.trim();
-      final vehStaff = r.vehicleStaffCtrl.text.trim();
-      final billNo = r.billNoCtrl.text.trim();
-      validRows.add({
-        'entry_date': dateIso,
-        'entry_type': r.entryType,
-        'company_tag': r.companyTag,
-        'payment_account': r.paymentAccount,
-        'amount': r.amount,
-        if (vehStaff.isNotEmpty) 'vehicle_or_staff_tag': vehStaff,
-        if (billNo.isNotEmpty) 'bill_no': billNo,
-        'category': r.entryType == 'IN' ? 'Cash Inflow' : 'Operational Expense',
-        'description': desc,
-        'note': desc,
-      });
-    }
-
-    if (validRows.isEmpty) return;
-
-    setState(() => _isSubmitting = true);
-
-    final client = ref.read(apiClientProvider);
-    final db = ref.read(localDatabaseProvider);
-    final syncWorker = ref.read(syncWorkerProvider);
-    final idempotencyKey = const Uuid().v4();
-
-    final payload = {
-      'rows': validRows,
-      'client_timestamp': DateTime.now().toIso8601String(),
-    };
-
-    final result = await client.post(
-      ApiEndpoints.expensesBatch,
-      data: payload,
-      idempotencyKey: idempotencyKey,
-      fromJson: (data) => data,
-    );
-
-    if (!mounted) return;
-
-    final statusCode = result.failureOrNull?.statusCode;
-    if (result.isSuccess) {
-      ref.read(dashboardRefreshSignalProvider.notifier).state++;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Posted ${validRows.length} ledger rows to 2026 Accounts!'),
-          backgroundColor: AppColors.success,
-        ),
-      );
-      _resetBatchRowsAfterSubmit();
-      await _fetchAccountsSummary();
-      if (mounted) {
-        setState(() => _isSubmitting = false);
-      }
-      if (!widget.embedded && mounted) {
-        Navigator.of(context).pop();
-      }
-    } else if (statusCode == 422 || statusCode == 403) {
-      setState(() => _isSubmitting = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(result.failureOrNull?.message ?? 'Validation failed on batch ledger.'),
-          backgroundColor: AppColors.danger,
-        ),
-      );
-    } else {
-      await db.queueMutation(
-        id: const Uuid().v4(),
-        endpoint: ApiEndpoints.expensesBatch,
-        method: 'POST',
-        payload: payload,
-        idempotencyKey: idempotencyKey,
-      );
-      await syncWorker.refreshPendingCount();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('${validRows.length} rows queued offline in Outbox! Will sync automatically.'),
-          backgroundColor: AppColors.warning,
-        ),
-      );
-      _resetBatchRowsAfterSubmit();
-      setState(() => _isSubmitting = false);
-      if (!widget.embedded) {
-        Navigator.of(context).pop();
-      }
-    }
-  }
-
-  void _resetBatchRowsAfterSubmit() {
-    final lastCompany = _rows.isNotEmpty ? _rows.last.companyTag : _defaultCompanyTagFromContext();
-    final lastAccount = _rows.isNotEmpty ? _rows.last.paymentAccount : 'GPAY - KAVIN AXIS';
-    for (final r in _rows) {
-      r.dispose();
-    }
-    _rows
-      ..clear()
-      ..add(
-        _BatchLedgerRow(
-          date: DateTime.now(),
-          entryType: 'OUT',
-          companyTag: lastCompany,
-          paymentAccount: lastAccount,
-        ),
-      );
   }
 
   @override
@@ -622,16 +758,22 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
     final mutedCol = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
     final borderCol = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final skin = RippleSkin.of(context);
+    final viewportWidth = MediaQuery.sizeOf(context).width;
+    final isWide = viewportWidth >= 640;
 
     return Scaffold(
       appBar: widget.embedded
           ? null
           : AppBar(
-              title: Text(_isBatchMode ? '2026 Accounts Sheet Batch' : 'Quick Expense'),
+              title: Text(
+                _mode == _ExpenseEntryMode.quickRows
+                    ? 'Quick Multi-Row Expense'
+                    : 'Full Detailed Expense',
+              ),
               actions: [
                 IconButton(
-                  tooltip: 'Refresh Account Balances',
-                  onPressed: _isLoadingSummary ? null : _fetchAccountsSummary,
+                  tooltip: 'Refresh Accounts & Categories',
+                  onPressed: _isLoadingMeta ? null : _fetchExpenseMetadata,
                   icon: const Icon(Icons.refresh_rounded),
                 ),
               ],
@@ -639,52 +781,844 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
             child: SizedBox(
               width: double.infinity,
-              child: SegmentedButton<bool>(
+              child: SegmentedButton<_ExpenseEntryMode>(
                 showSelectedIcon: false,
                 segments: const [
-                  ButtonSegment<bool>(
-                    value: false,
-                    icon: Icon(Icons.bolt_rounded, size: 16),
-                    label: Text('Quick Expense (1-by-1)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                  ButtonSegment<_ExpenseEntryMode>(
+                    value: _ExpenseEntryMode.quickRows,
+                    icon: Icon(Icons.playlist_add_rounded, size: 16),
+                    label: Text(
+                      'Multi-Row Quick',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                  ButtonSegment<bool>(
-                    value: true,
-                    icon: Icon(Icons.table_chart_rounded, size: 16),
-                    label: Text('Sheet Batch', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                  ButtonSegment<_ExpenseEntryMode>(
+                    value: _ExpenseEntryMode.fullDetailed,
+                    icon: Icon(Icons.article_outlined, size: 16),
+                    label: Text(
+                      'Full Detailed',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ],
-                selected: {_isBatchMode},
-                onSelectionChanged: (sel) {
-                  setState(() => _isBatchMode = sel.first);
-                },
+                selected: {_mode},
+                onSelectionChanged: (sel) => setState(() => _mode = sel.first),
               ),
             ),
           ),
           Expanded(
-            child: _isBatchMode
-                ? _buildBatchModeBody(textCol, mutedCol, borderCol, skin, isDark)
-                : _buildSingleModeBody(textCol, mutedCol, borderCol, skin, isDark),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
+              children: [
+                _buildTopAccountHeaderCard(
+                  textCol: textCol,
+                  mutedCol: mutedCol,
+                  borderCol: borderCol,
+                  skin: skin,
+                  isDark: isDark,
+                  isWide: isWide,
+                ),
+                const SizedBox(height: 10),
+                if (_mode == _ExpenseEntryMode.quickRows)
+                  _buildMultiRowQuickSection(
+                    textCol: textCol,
+                    mutedCol: mutedCol,
+                    borderCol: borderCol,
+                    skin: skin,
+                    isDark: isDark,
+                    isWide: isWide,
+                  )
+                else
+                  _buildFullDetailedSection(
+                    textCol: textCol,
+                    mutedCol: mutedCol,
+                    borderCol: borderCol,
+                    skin: skin,
+                    isDark: isDark,
+                    isWide: isWide,
+                  ),
+                if (_sessionEntries.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  _buildSessionHistoryCard(
+                    textCol: textCol,
+                    mutedCol: mutedCol,
+                    borderCol: borderCol,
+                  ),
+                ],
+              ],
+            ),
           ),
         ],
       ),
-      bottomNavigationBar: _isBatchMode
-          ? _buildBatchBottomBar(mutedCol, borderCol, isDark)
-          : _buildSingleBottomBar(textCol, mutedCol, borderCol, skin, isDark),
+      bottomNavigationBar: _mode == _ExpenseEntryMode.quickRows
+          ? _buildQuickRowsBottomBar(textCol, mutedCol, borderCol, skin, isDark)
+          : _buildDetailedBottomBar(textCol, mutedCol, borderCol, skin, isDark),
     );
   }
 
-  Widget _buildSingleBottomBar(
+  Widget _buildTopAccountHeaderCard({
+    required Color textCol,
+    required Color mutedCol,
+    required Color borderCol,
+    required RippleSkin skin,
+    required bool isDark,
+    required bool isWide,
+  }) {
+    final isIn = _entryType == 'IN';
+    final isToday = DateUtils.isSameDay(_entryDate, DateTime.now());
+    final dateLabel = isToday
+        ? 'Today · ${DateFormat('dd MMM').format(_entryDate)}'
+        : DateFormat('dd MMM yyyy').format(_entryDate);
+
+    final accountField = DropdownButtonFormField<String>(
+      value: _accounts.any((a) => a.name == _selectedAccount)
+          ? _selectedAccount
+          : _accounts.first.name,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: isIn ? 'Expense / Receipt Account (Credit To)' : 'Expense Account (Paid From)',
+        prefixIcon: Icon(Icons.account_balance_wallet_rounded, size: 18, color: skin.primary),
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      ),
+      items: _accounts.map((acc) {
+        final balStr = acc.currentBalance != 0
+            ? ' · ₹${acc.currentBalance.toStringAsFixed(0)}'
+            : '';
+        return DropdownMenuItem<String>(
+          value: acc.name,
+          child: Text(
+            '${acc.name}$balStr',
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+          ),
+        );
+      }).toList(),
+      onChanged: _onAccountChanged,
+    );
+
+    final controlsRow = Row(
+      children: [
+        Container(
+          decoration: BoxDecoration(
+            color: isDark ? AppColors.darkSurface : const Color(0xFFF1F5F9),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: borderCol),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _entryTypeTogglePill('OUT', Icons.arrow_upward_rounded, AppColors.danger, isDark),
+              _entryTypeTogglePill('IN', Icons.arrow_downward_rounded, AppColors.success, isDark),
+            ],
+          ),
+        ),
+        const SizedBox(width: 6),
+        Flexible(
+          child: InkWell(
+            onTap: _pickEntryDate,
+            borderRadius: BorderRadius.circular(999),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: borderCol),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.calendar_today_rounded, size: 12, color: mutedCol),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      dateLabel,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: textCol),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 4),
+        if (_isLoadingMeta)
+          const SizedBox(
+            width: 16,
+            height: 16,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        else
+          IconButton(
+            tooltip: 'Sync Accounts & Categories',
+            onPressed: _fetchExpenseMetadata,
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            icon: Icon(Icons.sync_rounded, size: 18, color: mutedCol),
+          ),
+      ],
+    );
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: isWide
+            ? Row(
+                children: [
+                  Expanded(flex: 3, child: accountField),
+                  const SizedBox(width: 12),
+                  Expanded(flex: 3, child: controlsRow),
+                ],
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  accountField,
+                  const SizedBox(height: 10),
+                  controlsRow,
+                ],
+              ),
+      ),
+    );
+  }
+
+  Widget _buildMultiRowQuickSection({
+    required Color textCol,
+    required Color mutedCol,
+    required Color borderCol,
+    required RippleSkin skin,
+    required bool isDark,
+    required bool isWide,
+  }) {
+    final categoryNames = _activeCategoryNames;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.table_rows_rounded, size: 17, color: skin.primary),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Single-Row Expenses (${_quickRows.length})',
+                    style: AppTypography.label.copyWith(fontSize: 13.5, color: textCol),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: skin.primary.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    'Total ₹${_multiRowTotal.toStringAsFixed(0)}',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: skin.primary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (isWide)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                margin: const EdgeInsets.only(bottom: 8),
+                decoration: BoxDecoration(
+                  color: isDark ? AppColors.darkSurface : const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: borderCol),
+                ),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 30,
+                      child: Text('#', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: mutedCol)),
+                    ),
+                    Expanded(
+                      flex: 3,
+                      child: Text('Item / Expense', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: mutedCol)),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      flex: 2,
+                      child: Text('Category', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: mutedCol)),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      flex: 2,
+                      child: Text('Mode of Payment', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: mutedCol)),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      flex: 2,
+                      child: Text('Amount (₹)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: mutedCol)),
+                    ),
+                    const SizedBox(width: 36),
+                  ],
+                ),
+              ),
+            ...List.generate(_quickRows.length, (index) {
+              final row = _quickRows[index];
+              final safeCategory = categoryNames.contains(row.category)
+                  ? row.category
+                  : categoryNames.first;
+              final safeMode = _paymentModes.contains(row.paymentMode)
+                  ? row.paymentMode
+                  : _paymentModes.first;
+
+              final itemField = TextFormField(
+                controller: row.itemCtrl,
+                textInputAction: TextInputAction.next,
+                decoration: InputDecoration(
+                  labelText: isWide ? null : 'Item / Expense',
+                  hintText: 'e.g. Diesel, Milk, Tea',
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                ),
+              );
+
+              final amountField = TextFormField(
+                controller: row.amountCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  labelText: isWide ? null : 'Amount',
+                  hintText: '0',
+                  prefixText: '₹ ',
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                ),
+              );
+
+              final categoryDropdown = DropdownButtonFormField<String>(
+                value: safeCategory,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: isWide ? null : 'Category',
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                ),
+                items: categoryNames
+                    .map(
+                      (c) => DropdownMenuItem<String>(
+                        value: c,
+                        child: Text(
+                          c,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (val) {
+                  if (val != null) setState(() => row.category = val);
+                },
+              );
+
+              final modeDropdown = DropdownButtonFormField<String>(
+                value: safeMode,
+                isExpanded: true,
+                decoration: InputDecoration(
+                  labelText: isWide ? null : 'Mode',
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                ),
+                items: _paymentModes
+                    .map(
+                      (m) => DropdownMenuItem<String>(
+                        value: m,
+                        child: Text(
+                          m,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (val) {
+                  if (val != null) setState(() => row.paymentMode = val);
+                },
+              );
+
+              final removeBtn = _quickRows.length > 1
+                  ? IconButton(
+                      tooltip: 'Remove Row #${index + 1}',
+                      onPressed: () => _removeQuickRow(index),
+                      visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                      icon: const Icon(Icons.close_rounded, size: 18, color: AppColors.danger),
+                    )
+                  : const SizedBox(width: 32);
+
+              return Container(
+                key: ValueKey('quick_expense_row_$index'),
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: EdgeInsets.symmetric(horizontal: 8, vertical: isWide ? 6 : 9),
+                decoration: BoxDecoration(
+                  color: isDark ? AppColors.darkSurface : const Color(0xFFFCFDFD),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: borderCol),
+                ),
+                child: isWide
+                    ? Row(
+                        children: [
+                          Container(
+                            width: 24,
+                            height: 24,
+                            margin: const EdgeInsets.only(right: 6),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: skin.primary.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              '${index + 1}',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: skin.primary,
+                              ),
+                            ),
+                          ),
+                          Expanded(flex: 3, child: itemField),
+                          const SizedBox(width: 8),
+                          Expanded(flex: 2, child: categoryDropdown),
+                          const SizedBox(width: 8),
+                          Expanded(flex: 2, child: modeDropdown),
+                          const SizedBox(width: 8),
+                          Expanded(flex: 2, child: amountField),
+                          const SizedBox(width: 4),
+                          removeBtn,
+                        ],
+                      )
+                    : Column(
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: skin.primary.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  '#${index + 1}',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: skin.primary,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(flex: 3, child: itemField),
+                              const SizedBox(width: 6),
+                              Expanded(flex: 2, child: amountField),
+                              if (_quickRows.length > 1) ...[
+                                const SizedBox(width: 2),
+                                removeBtn,
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 7),
+                          Row(
+                            children: [
+                              Expanded(child: categoryDropdown),
+                              const SizedBox(width: 8),
+                              Expanded(child: modeDropdown),
+                            ],
+                          ),
+                        ],
+                      ),
+              );
+            }),
+            const SizedBox(height: 4),
+            OutlinedButton.icon(
+              onPressed: _addQuickRow,
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(double.infinity, 42),
+                side: BorderSide(color: skin.primary),
+              ),
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: const Text(
+                'Add Row',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFullDetailedSection({
+    required Color textCol,
+    required Color mutedCol,
+    required Color borderCol,
+    required RippleSkin skin,
+    required bool isDark,
+    required bool isWide,
+  }) {
+    final isIn = _entryType == 'IN';
+    final categoryNames = _activeCategoryNames;
+    final safeCategory = categoryNames.contains(_detailedCategory)
+        ? _detailedCategory
+        : categoryNames.first;
+    final safeMode = _paymentModes.contains(_detailedPaymentMode)
+        ? _detailedPaymentMode
+        : _paymentModes.first;
+    final safeCompany = _companyTags.contains(_detailedCompanyTag)
+        ? _detailedCompanyTag
+        : _companyTags.first;
+
+    final categoryDropdown = DropdownButtonFormField<String>(
+      value: safeCategory,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: isIn ? 'Receipt Category' : 'Expense Category',
+        prefixIcon: const Icon(Icons.category_outlined, size: 18),
+        isDense: true,
+      ),
+      items: categoryNames
+          .map(
+            (c) => DropdownMenuItem<String>(
+              value: c,
+              child: Text(c, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+            ),
+          )
+          .toList(),
+      onChanged: (val) {
+        if (val != null) setState(() => _detailedCategory = val);
+      },
+    );
+
+    final paymentModeDropdown = DropdownButtonFormField<String>(
+      value: safeMode,
+      isExpanded: true,
+      decoration: const InputDecoration(
+        labelText: 'Mode of Payment',
+        prefixIcon: Icon(Icons.payments_outlined, size: 18),
+        isDense: true,
+      ),
+      items: _paymentModes
+          .map(
+            (m) => DropdownMenuItem<String>(
+              value: m,
+              child: Text(m, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+            ),
+          )
+          .toList(),
+      onChanged: (val) {
+        if (val != null) setState(() => _detailedPaymentMode = val);
+      },
+    );
+
+    final companyTagDropdown = DropdownButtonFormField<String>(
+      value: safeCompany,
+      isExpanded: true,
+      decoration: const InputDecoration(
+        labelText: 'Company / Unit Tag',
+        prefixIcon: Icon(Icons.business_rounded, size: 18),
+        isDense: true,
+      ),
+      items: _companyTags
+          .map(
+            (c) => DropdownMenuItem<String>(
+              value: c,
+              child: Text(c, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+            ),
+          )
+          .toList(),
+      onChanged: (val) {
+        if (val != null) setState(() => _detailedCompanyTag = val);
+      },
+    );
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Detailed Expense Voucher',
+              style: AppTypography.section.copyWith(fontSize: 15, color: textCol),
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _detailedAmountCtrl,
+              focusNode: _detailedAmountFocus,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              style: AppTypography.title.copyWith(
+                fontSize: 28,
+                color: isIn ? AppColors.success : textCol,
+              ),
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                labelText: isIn ? 'Receipt Amount (₹)' : 'Expense Amount (₹)',
+                prefixIcon: const Icon(Icons.currency_rupee_rounded, size: 24),
+                hintText: '0',
+                suffixIcon: _detailedAmountCtrl.text.isNotEmpty
+                    ? IconButton(
+                        tooltip: 'Clear amount',
+                        icon: const Icon(Icons.clear_rounded, size: 20),
+                        onPressed: () {
+                          _detailedAmountCtrl.clear();
+                          setState(() {});
+                        },
+                      )
+                    : null,
+              ),
+            ),
+            const SizedBox(height: 8),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: _quickAmounts.map((amt) {
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      label: Text(
+                        '+₹$amt',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: isIn ? AppColors.success : skin.primary,
+                        ),
+                      ),
+                      onPressed: () => _addQuickAmount(amt),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _detailedItemCtrl,
+              textInputAction: TextInputAction.next,
+              decoration: const InputDecoration(
+                labelText: 'Item / Expense Name',
+                hintText: 'e.g. Delivery Van Diesel, Packaging Tape',
+                prefixIcon: Icon(Icons.shopping_bag_outlined, size: 18),
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 10),
+            if (isWide)
+              Row(
+                children: [
+                  Expanded(child: categoryDropdown),
+                  const SizedBox(width: 10),
+                  Expanded(child: paymentModeDropdown),
+                ],
+              )
+            else ...[
+              categoryDropdown,
+              const SizedBox(height: 10),
+              paymentModeDropdown,
+            ],
+            const SizedBox(height: 10),
+            if (isWide)
+              Row(
+                children: [
+                  Expanded(child: companyTagDropdown),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextFormField(
+                      controller: _detailedBillNoCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Bill / Voucher No',
+                        hintText: 'e.g. INV-1024',
+                        prefixIcon: Icon(Icons.receipt_long_outlined, size: 18),
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                ],
+              )
+            else ...[
+              companyTagDropdown,
+              const SizedBox(height: 10),
+              TextFormField(
+                controller: _detailedBillNoCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Bill / Voucher No',
+                  hintText: 'e.g. INV-1024',
+                  prefixIcon: Icon(Icons.receipt_long_outlined, size: 18),
+                  isDense: true,
+                ),
+              ),
+            ],
+            const SizedBox(height: 10),
+            TextFormField(
+              controller: _detailedVehicleStaffCtrl,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(
+                labelText: 'Vehicle / Staff (Optional)',
+                hintText: 'Enter vehicle no or staff name',
+                prefixIcon: Icon(Icons.badge_outlined, size: 18),
+                isDense: true,
+              ),
+            ),
+            if (_vehicleStaffSuggestions.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: _vehicleStaffSuggestions.map((tag) {
+                    final selected =
+                        _detailedVehicleStaffCtrl.text.trim().toLowerCase() == tag.toLowerCase();
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        selected: selected,
+                        visualDensity: VisualDensity.compact,
+                        label: Text(
+                          tag,
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                        ),
+                        onSelected: (_) {
+                          setState(() {
+                            _detailedVehicleStaffCtrl.text = selected ? '' : tag;
+                          });
+                        },
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ],
+            const SizedBox(height: 10),
+            TextFormField(
+              controller: _detailedNoteCtrl,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: 'Full Remarks / Description',
+                hintText: 'Add vendor details, quantity, or justification...',
+                prefixIcon: Icon(Icons.notes_rounded, size: 18),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSessionHistoryCard({
+    required Color textCol,
+    required Color mutedCol,
+    required Color borderCol,
+  }) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Flexible(
+                  child: Text(
+                    'Saved This Session (${_sessionEntries.length})',
+                    style: AppTypography.label.copyWith(color: textCol),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                Text(
+                  DateFormat('dd MMM').format(_entryDate),
+                  style: AppTypography.caption.copyWith(color: mutedCol),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            ..._sessionEntries.take(8).map((entry) {
+              final entryIsIn = entry.entryType == 'IN';
+              final col = entryIsIn ? AppColors.success : AppColors.danger;
+              return Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: borderCol),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      entryIsIn ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded,
+                      size: 16,
+                      color: col,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            entry.itemTitle,
+                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: textCol),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            '${entry.category} · ${entry.paymentMode} · ${entry.paymentAccount}',
+                            style: AppTypography.caption.copyWith(color: mutedCol, fontSize: 10.5),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          '${entryIsIn ? '+' : '-'}₹${entry.amount.toStringAsFixed(0)}',
+                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: col),
+                        ),
+                        Text(
+                          entry.queuedOffline ? 'Offline' : 'Saved',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: entry.queuedOffline ? AppColors.warning : AppColors.success,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildQuickRowsBottomBar(
     Color textCol,
     Color mutedCol,
     Color borderCol,
     RippleSkin skin,
     bool isDark,
   ) {
-    final currentAmt = double.tryParse(_amountController.text.trim()) ?? 0.0;
-    final isIn = _singleEntryType == 'IN';
+    final isIn = _entryType == 'IN';
     final accentColor = isIn ? AppColors.success : skin.action;
     final accentInk = isIn ? Colors.white : skin.actionInk;
 
@@ -704,19 +1638,15 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    _sessionEntries.isEmpty
-                        ? '${_singleEntryType == 'OUT' ? 'Expense' : 'Receipt'} · $_singlePaymentAccount'
-                        : 'Session: ${_sessionEntries.length} saved',
+                    '${_quickRows.length} ${_quickRows.length == 1 ? 'Row' : 'Rows'} · $_selectedAccount',
                     style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: mutedCol),
                     overflow: TextOverflow.ellipsis,
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    _sessionEntries.isEmpty
-                        ? (currentAmt > 0 ? '₹${currentAmt.toStringAsFixed(0)} ready' : 'Enter amount & tap Save')
-                        : 'OUT ₹${_sessionTotalOut.toStringAsFixed(0)}${_sessionTotalIn > 0 ? ' · IN ₹${_sessionTotalIn.toStringAsFixed(0)}' : ''}',
+                    'Total ₹${_multiRowTotal.toStringAsFixed(0)}',
                     style: TextStyle(
-                      fontSize: 13,
+                      fontSize: 14,
                       fontWeight: FontWeight.w800,
                       color: isIn ? AppColors.success : textCol,
                     ),
@@ -725,40 +1655,24 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
                 ],
               ),
             ),
-            if (!widget.embedded) ...[
-              OutlinedButton(
-                onPressed: _isSubmitting
-                    ? null
-                    : () {
-                        if (currentAmt > 0) {
-                          _submitSingleExpense(closeAfter: true);
-                        } else {
-                          Navigator.of(context).pop();
-                        }
-                      },
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(68, 48),
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                ),
-                child: Text(currentAmt > 0 ? 'Save & Exit' : 'Done'),
-              ),
-              const SizedBox(width: 8),
-            ],
+            const SizedBox(width: 10),
             ElevatedButton.icon(
-              onPressed: _isSubmitting ? null : () => _submitSingleExpense(closeAfter: false),
+              onPressed: _isSubmitting ? null : _submitMultiRows,
               style: ElevatedButton.styleFrom(
                 backgroundColor: accentColor,
                 foregroundColor: accentInk,
-                minimumSize: const Size(148, 48),
+                minimumSize: const Size(148, 46),
               ),
               icon: _isSubmitting
                   ? SizedBox(
                       width: 18,
                       height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2.2, color: accentInk),
+                      child: CircularProgressIndicator(strokeWidth: 2, color: accentInk),
                     )
-                  : const Icon(Icons.bolt_rounded, size: 18),
-              label: Text(_isSubmitting ? 'Saving...' : 'Save & Next'),
+                  : const Icon(Icons.check_circle_outline_rounded, size: 18),
+              label: Text(
+                _isSubmitting ? 'Saving...' : 'Save All (${_quickRows.length})',
+              ),
             ),
           ],
         ),
@@ -766,7 +1680,18 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
     );
   }
 
-  Widget _buildBatchBottomBar(Color mutedCol, Color borderCol, bool isDark) {
+  Widget _buildDetailedBottomBar(
+    Color textCol,
+    Color mutedCol,
+    Color borderCol,
+    RippleSkin skin,
+    bool isDark,
+  ) {
+    final currentAmt = double.tryParse(_detailedAmountCtrl.text.trim()) ?? 0.0;
+    final isIn = _entryType == 'IN';
+    final accentColor = isIn ? AppColors.success : skin.action;
+    final accentInk = isIn ? Colors.white : skin.actionInk;
+
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
       decoration: BoxDecoration(
@@ -783,48 +1708,59 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '${_rows.length} ${_rows.length == 1 ? 'Row' : 'Rows'} Ready',
+                    '$_selectedAccount · $_detailedPaymentMode',
                     style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: mutedCol),
+                    overflow: TextOverflow.ellipsis,
                   ),
                   const SizedBox(height: 2),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      Text(
-                        'IN ₹${_batchTotalIn.toStringAsFixed(0)}',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.success,
-                        ),
-                      ),
-                      Text(
-                        'OUT ₹${_batchTotalOut.toStringAsFixed(0)}',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.danger,
-                        ),
-                      ),
-                    ],
+                  Text(
+                    currentAmt > 0
+                        ? '₹${currentAmt.toStringAsFixed(0)} ready'
+                        : 'Session: ${_sessionEntries.length} saved',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                      color: isIn ? AppColors.success : textCol,
+                    ),
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ],
               ),
             ),
-            const SizedBox(width: 10),
+            if (!widget.embedded) ...[
+              OutlinedButton(
+                onPressed: _isSubmitting
+                    ? null
+                    : () {
+                        if (currentAmt > 0) {
+                          _submitDetailedExpense(closeAfter: true);
+                        } else {
+                          Navigator.of(context).pop();
+                        }
+                      },
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(64, 46),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
+                child: Text(currentAmt > 0 ? 'Save & Exit' : 'Done'),
+              ),
+              const SizedBox(width: 8),
+            ],
             ElevatedButton.icon(
-              onPressed: _isSubmitting ? null : _submitBatchRows,
+              onPressed: _isSubmitting ? null : () => _submitDetailedExpense(closeAfter: false),
               style: ElevatedButton.styleFrom(
-                minimumSize: const Size(168, 48),
+                backgroundColor: accentColor,
+                foregroundColor: accentInk,
+                minimumSize: const Size(138, 46),
               ),
               icon: _isSubmitting
-                  ? const SizedBox(
+                  ? SizedBox(
                       width: 18,
                       height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      child: CircularProgressIndicator(strokeWidth: 2, color: accentInk),
                     )
-                  : const Icon(Icons.check_circle_outline_rounded, size: 18),
-              label: Text('Submit All (${_rows.length} Rows)'),
+                  : const Icon(Icons.bolt_rounded, size: 18),
+              label: Text(_isSubmitting ? 'Saving...' : 'Save & Next'),
             ),
           ],
         ),
@@ -832,451 +1768,13 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
     );
   }
 
-  Widget _buildSingleModeBody(
-    Color textCol,
-    Color mutedCol,
-    Color borderCol,
-    RippleSkin skin,
-    bool isDark,
-  ) {
-    final isIn = _singleEntryType == 'IN';
-    final categories = isIn ? _inflowCategories : _expenseCategories;
-    final isToday = DateUtils.isSameDay(_singleDate, DateTime.now());
-    final dateLabel = isToday ? 'Today · ${DateFormat('dd MMM').format(_singleDate)}' : DateFormat('dd MMM yyyy').format(_singleDate);
-    final selectedBalance = _balanceForAccount(_singlePaymentAccount);
-
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
-      children: [
-        // Hero Quick Amount Card
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Top Row: OUT/IN toggle + Date + Company Tag
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    // OUT / IN Toggle
-                    Container(
-                      decoration: BoxDecoration(
-                        color: isDark ? AppColors.darkSurface : const Color(0xFFF1F5F9),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: borderCol),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _entryTypeTogglePill('OUT', Icons.arrow_upward_rounded, AppColors.danger, isDark),
-                          _entryTypeTogglePill('IN', Icons.arrow_downward_rounded, AppColors.success, isDark),
-                        ],
-                      ),
-                    ),
-                    // Date Chip
-                    InkWell(
-                      onTap: _pickSingleDate,
-                      borderRadius: BorderRadius.circular(999),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(color: borderCol),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.calendar_today_rounded, size: 12, color: mutedCol),
-                            const SizedBox(width: 5),
-                            Text(
-                              dateLabel,
-                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: textCol),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    // Compact Company Tag Selector
-                    PopupMenuButton<String>(
-                      tooltip: 'Switch Company Tag',
-                      initialValue: _singleCompanyTag,
-                      onSelected: (val) => setState(() => _singleCompanyTag = val),
-                      itemBuilder: (_) => _companyTags
-                          .map((c) => PopupMenuItem<String>(value: c, child: Text(c)))
-                          .toList(),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: skin.primary.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.business_rounded, size: 12, color: skin.primary),
-                            const SizedBox(width: 4),
-                            Text(
-                              _singleCompanyTag,
-                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: skin.primary),
-                            ),
-                            Icon(Icons.arrow_drop_down_rounded, size: 15, color: skin.primary),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-
-                // Big Amount Field
-                TextFormField(
-                  controller: _amountController,
-                  focusNode: _amountFocusNode,
-                  autofocus: true,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  style: AppTypography.title.copyWith(
-                    fontSize: 30,
-                    color: isIn ? AppColors.success : textCol,
-                  ),
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    labelText: isIn ? 'Receipt Amount (₹)' : 'Expense Amount (₹)',
-                    prefixIcon: const Icon(Icons.currency_rupee_rounded, size: 26),
-                    hintText: '0',
-                    suffixIcon: _amountController.text.isNotEmpty
-                        ? IconButton(
-                            tooltip: 'Clear amount',
-                            icon: const Icon(Icons.clear_rounded, size: 20),
-                            onPressed: () {
-                              _amountController.clear();
-                              setState(() {});
-                            },
-                          )
-                        : null,
-                  ),
-                ),
-                const SizedBox(height: 10),
-
-                // Quick Amount Add Chips
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: _quickAmounts.map((amt) {
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: ActionChip(
-                          visualDensity: VisualDensity.compact,
-                          label: Text(
-                            '+₹$amt',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w800,
-                              color: isIn ? AppColors.success : skin.primary,
-                            ),
-                          ),
-                          onPressed: () => _addQuickAmount(amt),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-
-        // 1-Tap Category Chips Card
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  isIn ? 'Receipt Source' : 'Expense Category (1-Tap)',
-                  style: AppTypography.label.copyWith(color: textCol),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: categories.map((cat) {
-                    final selected = _category == cat.label;
-                    return ChoiceChip(
-                      selected: selected,
-                      avatar: Icon(
-                        cat.icon,
-                        size: 16,
-                        color: selected ? skin.primary : mutedCol,
-                      ),
-                      label: Text(
-                        cat.label,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                        ),
-                      ),
-                      onSelected: (_) => setState(() => _category = cat.label),
-                    );
-                  }).toList(),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-
-        // Payment Account 1-Tap Chips + Vehicle/Staff Quick Chips
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        isIn ? 'Credit To Account' : 'Paid From Account',
-                        style: AppTypography.label.copyWith(color: textCol),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    if (selectedBalance != null)
-                      Text(
-                        'Bal: ₹${selectedBalance.toStringAsFixed(0)}',
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: mutedCol),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: _paymentAccounts.map((acc) {
-                      final selected = _singlePaymentAccount == acc;
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: ChoiceChip(
-                          selected: selected,
-                          visualDensity: VisualDensity.compact,
-                          label: Text(
-                            acc,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                            ),
-                          ),
-                          onSelected: (_) => setState(() => _singlePaymentAccount = acc),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text('Vehicle / Staff (Optional)', style: AppTypography.label.copyWith(color: textCol)),
-                const SizedBox(height: 8),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: _vehicleStaffSuggestions.map((tag) {
-                      final selected = _vehicleStaffController.text.trim().toLowerCase() == tag.toLowerCase();
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: ChoiceChip(
-                          selected: selected,
-                          visualDensity: VisualDensity.compact,
-                          label: Text(tag, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
-                          onSelected: (_) {
-                            setState(() {
-                              _vehicleStaffController.text = selected ? '' : tag;
-                            });
-                          },
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextFormField(
-                        controller: _noteController,
-                        decoration: const InputDecoration(
-                          hintText: 'Note / Remarks (optional)',
-                          prefixIcon: Icon(Icons.edit_note_rounded, size: 19),
-                          isDense: true,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    IconButton.filledTonal(
-                      tooltip: _showMoreDetails ? 'Hide Bill No & Vehicle input' : 'Add Bill No / Custom Vehicle',
-                      onPressed: () => setState(() => _showMoreDetails = !_showMoreDetails),
-                      icon: Icon(
-                        _showMoreDetails ? Icons.expand_less_rounded : Icons.tune_rounded,
-                        size: 19,
-                      ),
-                    ),
-                  ],
-                ),
-                if (_showMoreDetails) ...[
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        flex: 3,
-                        child: TextFormField(
-                          controller: _vehicleStaffController,
-                          onChanged: (_) => setState(() {}),
-                          decoration: const InputDecoration(
-                            labelText: 'Vehicle / Staff',
-                            hintText: 'e.g. SURESH',
-                            isDense: true,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        flex: 2,
-                        child: TextFormField(
-                          controller: _billNoController,
-                          decoration: const InputDecoration(
-                            labelText: 'Bill No',
-                            hintText: 'WL9554',
-                            isDense: true,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-
-        // Recent One-by-One Entries Added in This Session
-        if (_sessionEntries.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          'Recent Entries (${_sessionEntries.length})',
-                          style: AppTypography.label.copyWith(color: textCol),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          'Save & Next adds more',
-                          style: AppTypography.caption.copyWith(color: mutedCol),
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.right,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  ..._sessionEntries.take(8).map((entry) {
-                    final entryIsIn = entry.entryType == 'IN';
-                    final col = entryIsIn ? AppColors.success : AppColors.danger;
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: 6),
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: borderCol),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            entryIsIn ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded,
-                            size: 16,
-                            color: col,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  '${entry.category} · ${entry.paymentAccount}',
-                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: textCol),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                Text(
-                                  [
-                                    entry.companyTag,
-                                    if (entry.vehicleOrStaff != null) entry.vehicleOrStaff!,
-                                    if (entry.note != null) entry.note!,
-                                    DateFormat('h:mm a').format(entry.createdAt),
-                                  ].join(' · '),
-                                  style: AppTypography.caption.copyWith(color: mutedCol, fontSize: 10.5),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Text(
-                                '${entryIsIn ? '+' : '-'}₹${entry.amount.toStringAsFixed(0)}',
-                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: col),
-                              ),
-                              Text(
-                                entry.queuedOffline ? 'Offline' : 'Saved ✓',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                  color: entry.queuedOffline ? AppColors.warning : AppColors.success,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    );
-                  }),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-
   Widget _entryTypeTogglePill(String type, IconData icon, Color color, bool isDark) {
-    final selected = _singleEntryType == type;
+    final selected = _entryType == type;
     return InkWell(
-      onTap: () {
-        if (_singleEntryType == type) return;
-        setState(() {
-          _singleEntryType = type;
-          _category = type == 'IN' ? _inflowCategories.first.label : _expenseCategories.first.label;
-        });
-      },
+      onTap: () => _onEntryTypeChanged(type),
       borderRadius: BorderRadius.circular(999),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
           color: selected ? color : Colors.transparent,
           borderRadius: BorderRadius.circular(999),
@@ -1291,364 +1789,14 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
               style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w800,
-                color: selected ? Colors.white : (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary),
+                color: selected
+                    ? Colors.white
+                    : (isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary),
               ),
             ),
           ],
         ),
       ),
-    );
-  }
-
-  Widget _buildBatchModeBody(
-    Color textCol,
-    Color mutedCol,
-    Color borderCol,
-    RippleSkin skin,
-    bool isDark,
-  ) {
-    final totalInDisplay = _serverTotalIn + _batchTotalIn;
-    final totalOutDisplay = _serverTotalOut + _batchTotalOut;
-    final wide = MediaQuery.sizeOf(context).width >= 600;
-
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 80),
-      children: [
-        // Account Balances Strip + Total IN / Total OUT
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.account_balance_wallet_rounded, size: 16, color: skin.primary),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        '2026 Accounts Strip',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: textCol),
-                      ),
-                    ),
-                    if (_isLoadingSummary)
-                      const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    const SizedBox(width: 6),
-                    _summaryTotalPill('Total IN', totalInDisplay, AppColors.success),
-                    const SizedBox(width: 6),
-                    _summaryTotalPill('Total OUT', totalOutDisplay, AppColors.danger),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: _accountBalances.map((acc) {
-                      return Container(
-                        margin: const EdgeInsets.only(right: 8),
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: isDark ? AppColors.darkSurface : const Color(0xFFF8FAFC),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: borderCol),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              acc.name,
-                              style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: mutedCol),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              '₹${acc.current.toStringAsFixed(0)}',
-                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: textCol),
-                            ),
-                          ],
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-
-        // Editable Batch Rows
-        ...List.generate(_rows.length, (index) {
-          final row = _rows[index];
-          final isIn = row.entryType == 'IN';
-          final dateLabel = DateFormat('dd.MM.yyyy').format(row.date);
-
-          return Card(
-            key: ValueKey('batch_row_$index'),
-            margin: const EdgeInsets.only(bottom: 12),
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: skin.primary.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          'S.NO #${index + 1}',
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: skin.primary),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      InkWell(
-                        onTap: () => setState(() {
-                          row.entryType = isIn ? 'OUT' : 'IN';
-                        }),
-                        borderRadius: BorderRadius.circular(999),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: (isIn ? AppColors.success : AppColors.danger).withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(
-                              color: isIn ? AppColors.success : AppColors.danger,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                isIn ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded,
-                                size: 13,
-                                color: isIn ? AppColors.success : AppColors.danger,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                row.entryType,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                  color: isIn ? AppColors.success : AppColors.danger,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      InkWell(
-                        onTap: () => _pickRowDate(index),
-                        borderRadius: BorderRadius.circular(8),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: borderCol),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.calendar_today_rounded, size: 12, color: mutedCol),
-                              const SizedBox(width: 4),
-                              Text(
-                                dateLabel,
-                                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: textCol),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const Spacer(),
-                      if (_rows.length > 1)
-                        IconButton(
-                          tooltip: 'Remove Row',
-                          onPressed: () => _removeBatchRow(index),
-                          icon: const Icon(Icons.delete_outline_rounded, color: AppColors.danger, size: 20),
-                          constraints: const BoxConstraints(),
-                          padding: const EdgeInsets.all(4),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-
-                  // Company & Payment Account Dropdowns
-                  if (wide)
-                    Row(
-                      children: [
-                        Expanded(child: _buildCompanyDropdown(row)),
-                        const SizedBox(width: 10),
-                        Expanded(child: _buildAccountDropdown(row)),
-                      ],
-                    )
-                  else ...[
-                    _buildCompanyDropdown(row),
-                    const SizedBox(height: 8),
-                    _buildAccountDropdown(row),
-                  ],
-                  const SizedBox(height: 8),
-
-                  // Amount & Bill No
-                  Row(
-                    children: [
-                      Expanded(
-                        flex: 3,
-                        child: TextFormField(
-                          controller: row.amountCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          onChanged: (_) => setState(() {}),
-                          decoration: const InputDecoration(
-                            labelText: 'Amount (₹)',
-                            hintText: '0',
-                            prefixIcon: Icon(Icons.currency_rupee_rounded, size: 18),
-                            isDense: true,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        flex: 2,
-                        child: TextFormField(
-                          controller: row.billNoCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'Bill No',
-                            hintText: 'WL9554',
-                            isDense: true,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-
-                  // Vehicle / Staff Tag + Suggestion Chips
-                  TextFormField(
-                    controller: row.vehicleStaffCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Vehicle / Staff',
-                      hintText: 'e.g. platina, SURESH, TN 47 M 4585',
-                      prefixIcon: Icon(Icons.badge_outlined, size: 18),
-                      isDense: true,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: _vehicleStaffSuggestions.map((tag) {
-                        final selected = row.vehicleStaffCtrl.text.trim().toLowerCase() == tag.toLowerCase();
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: ChoiceChip(
-                            selected: selected,
-                            visualDensity: VisualDensity.compact,
-                            label: Text(tag, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
-                            onSelected: (_) {
-                              setState(() {
-                                row.vehicleStaffCtrl.text = selected ? '' : tag;
-                              });
-                            },
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-
-                  // Description
-                  TextFormField(
-                    controller: row.descriptionCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Description',
-                      hintText: 'e.g. suresh went to amirtha / Chendhur gas agency',
-                      prefixIcon: Icon(Icons.notes_rounded, size: 18),
-                      isDense: true,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        }),
-
-        // Add Row Button
-        OutlinedButton.icon(
-          onPressed: _addBatchRow,
-          style: OutlinedButton.styleFrom(
-            minimumSize: const Size(double.infinity, 46),
-            side: BorderSide(color: skin.primary),
-          ),
-          icon: const Icon(Icons.add_rounded, size: 18),
-          label: const Text(
-            'Add Row',
-            style: TextStyle(fontWeight: FontWeight.w800),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _summaryTotalPill(String label, double amount, Color color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Text(
-        '$label ₹${amount.toStringAsFixed(0)}',
-        style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: color),
-      ),
-    );
-  }
-
-  Widget _buildCompanyDropdown(_BatchLedgerRow row) {
-    return DropdownButtonFormField<String>(
-      value: _companyTags.contains(row.companyTag) ? row.companyTag : _companyTags.first,
-      isExpanded: true,
-      decoration: const InputDecoration(
-        labelText: 'Company',
-        isDense: true,
-        prefixIcon: Icon(Icons.business_rounded, size: 18),
-      ),
-      items: _companyTags
-          .map((c) => DropdownMenuItem<String>(
-                value: c,
-                child: Text(c, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
-              ))
-          .toList(),
-      onChanged: (val) {
-        if (val != null) setState(() => row.companyTag = val);
-      },
-    );
-  }
-
-  Widget _buildAccountDropdown(_BatchLedgerRow row) {
-    return DropdownButtonFormField<String>(
-      value: _paymentAccounts.contains(row.paymentAccount) ? row.paymentAccount : _paymentAccounts.first,
-      isExpanded: true,
-      decoration: const InputDecoration(
-        labelText: 'Payment Account',
-        isDense: true,
-        prefixIcon: Icon(Icons.account_balance_rounded, size: 18),
-      ),
-      items: _paymentAccounts
-          .map((a) => DropdownMenuItem<String>(
-                value: a,
-                child: Text(a, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
-              ))
-          .toList(),
-      onChanged: (val) {
-        if (val != null) setState(() => row.paymentAccount = val);
-      },
     );
   }
 }

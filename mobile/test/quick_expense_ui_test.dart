@@ -33,12 +33,30 @@ class _ExpenseFakeApiClient implements ApiClient {
         fromJson({
           'data': {
             'accounts': [
-              {'name': 'CASH', 'opening': 0, 'current': 4200},
-              {'name': 'Kavin Axis', 'opening': 0, 'current': 12500},
+              {'id': 1, 'name': 'CASH', 'opening': 0, 'current': 4200},
+              {'id': 2, 'name': 'Main Bank', 'opening': 0, 'current': 12500},
             ],
+            'expense_categories': [
+              {'id': 10, 'name': 'Fuel / Diesel'},
+              {'id': 11, 'name': 'Food & Tea'},
+              {'id': 12, 'name': 'Supplies'},
+            ],
+            'company_tags': ['MAIN BRANCH', 'DEPOT'],
+            'vehicle_staff_tags': ['Van 01', 'Route Staff'],
             'total_in': 0,
             'total_out': 0,
           },
+        }),
+      );
+    }
+    if (path == ApiEndpoints.expenseCategories) {
+      return ApiSuccess(
+        fromJson({
+          'data': [
+            {'id': 10, 'name': 'Fuel / Diesel'},
+            {'id': 11, 'name': 'Food & Tea'},
+            {'id': 12, 'name': 'Supplies'},
+          ],
         }),
       );
     }
@@ -99,6 +117,50 @@ class _ExpenseFakeAuthNotifier extends StateNotifier<AuthState> implements AuthN
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+Future<void> _pumpExpenseScreen(
+  WidgetTester tester, {
+  required Size size,
+  required _ExpenseFakeApiClient fakeApi,
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+
+  final prefs = await SharedPreferences.getInstance();
+  final fakeDb = _ExpenseFakeLocalDatabase();
+
+  const company = CompanyInfo(id: 1, name: 'Main Branch', code: 'MAIN', industry: 'general');
+  const user = UserProfile(id: 1, name: 'Admin', username: 'admin', role: 'admin', roleLabel: 'Owner');
+  const authState = AuthState(
+    isAuthenticated: true,
+    token: 'test-token',
+    user: user,
+    roles: ['Admin'],
+    companies: [company],
+    activeCompany: company,
+  );
+
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
+        secureStorageProvider.overrideWithValue(
+          SecureStorageService(const FlutterSecureStorage(), prefs),
+        ),
+        localDatabaseProvider.overrideWithValue(fakeDb),
+        apiClientProvider.overrideWithValue(fakeApi),
+        syncWorkerProvider.overrideWith((_) => _ExpenseFakeSyncWorker()),
+        authNotifierProvider.overrideWith((_) => _ExpenseFakeAuthNotifier(authState)),
+      ],
+      child: MaterialApp(
+        theme: AppTheme.themeForRole(RippleRole.admin, Brightness.light),
+        home: const QuickExpenseScreen(),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   GoogleFonts.config.allowRuntimeFetching = false;
@@ -107,88 +169,92 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  testWidgets('QuickExpenseScreen defaults to 1-by-1 mode and supports rapid Save & Next', (tester) async {
-    tester.view.physicalSize = const Size(500, 1000);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-
-    final prefs = await SharedPreferences.getInstance();
-    final fakeDb = _ExpenseFakeLocalDatabase();
+  testWidgets(
+      'Phone: QuickExpenseScreen defaults to Multi-Row Quick with top Expense Account and submits multiple single-row expenses',
+      (tester) async {
     final fakeApi = _ExpenseFakeApiClient();
+    await _pumpExpenseScreen(tester, size: const Size(390, 844), fakeApi: fakeApi);
 
-    const company = CompanyInfo(id: 1, name: 'Aran Cafe', code: 'AC1', industry: 'cafe_bakery');
-    const user = UserProfile(id: 1, name: 'Admin', username: 'admin', role: 'admin', roleLabel: 'Owner');
-    const authState = AuthState(
-      isAuthenticated: true,
-      token: 'test-token',
-      user: user,
-      roles: ['Admin'],
-      companies: [company],
-      activeCompany: company,
-    );
+    // Default mode is Multi-Row Quick, with Expense Account at top
+    expect(find.text('Multi-Row Quick'), findsOneWidget);
+    expect(find.text('Full Detailed'), findsOneWidget);
+    expect(find.text('Expense Account (Paid From)'), findsOneWidget);
+    expect(find.text('Add Row'), findsOneWidget);
+    expect(find.text('Save All (1)'), findsOneWidget);
 
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          sharedPreferencesProvider.overrideWithValue(prefs),
-          secureStorageProvider.overrideWithValue(
-            SecureStorageService(const FlutterSecureStorage(), prefs),
-          ),
-          localDatabaseProvider.overrideWithValue(fakeDb),
-          apiClientProvider.overrideWithValue(fakeApi),
-          syncWorkerProvider.overrideWith((_) => _ExpenseFakeSyncWorker()),
-          authNotifierProvider.overrideWith((_) => _ExpenseFakeAuthNotifier(authState)),
-        ],
-        child: MaterialApp(
-          theme: AppTheme.themeForRole(RippleRole.admin, Brightness.light),
-          home: const QuickExpenseScreen(),
-        ),
-      ),
-    );
+    // Select Expense Account at top -> Main Bank
+    await tester.tap(find.text('CASH · ₹4200'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Main Bank · ₹12500').last);
     await tester.pumpAndSettle();
 
-    // Opens in Quick Expense (1-by-1) mode by default even for Admin
-    expect(find.text('Quick Expense'), findsOneWidget);
+    // Fill Row #1 (Item + Amount)
+    await tester.enterText(find.widgetWithText(TextFormField, 'Item / Expense').first, 'Van Diesel');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Amount').first, '850');
+    await tester.pump();
+
+    // Add Row #2 and fill it cleanly
+    await tester.tap(find.text('Add Row'));
+    await tester.pumpAndSettle();
+    expect(find.text('Save All (2)'), findsOneWidget);
+
+    await tester.enterText(find.widgetWithText(TextFormField, 'Item / Expense').last, 'Staff Tea');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Amount').last, '150');
+    await tester.pump();
+    expect(find.text('Total ₹1000'), findsWidgets);
+
+    // Submit batch of 2 single-row expenses
+    await tester.tap(find.text('Save All (2)'));
+    await tester.pumpAndSettle();
+
+    expect(fakeApi.posts, hasLength(1));
+    expect(fakeApi.posts.single.path, ApiEndpoints.expensesBatch);
+    final postedRows = fakeApi.posts.single.data['rows'] as List<dynamic>;
+    expect(postedRows, hasLength(2));
+    expect(postedRows[0]['payment_account'], 'Main Bank');
+    expect(postedRows[0]['account_id'], 2);
+    expect(postedRows[0]['description'], 'Van Diesel');
+    expect(postedRows[0]['amount'], 850.0);
+    expect(postedRows[0]['payment_mode'], 'UPI');
+    expect(postedRows[1]['payment_account'], 'Main Bank');
+    expect(postedRows[1]['description'], 'Staff Tea');
+    expect(postedRows[1]['amount'], 150.0);
+  });
+
+  testWidgets(
+      'Tablet: Renders horizontal table rows cleanly and allows switching to Full Detailed mode',
+      (tester) async {
+    final fakeApi = _ExpenseFakeApiClient();
+    await _pumpExpenseScreen(tester, size: const Size(900, 700), fakeApi: fakeApi);
+
+    // Wide screen displays horizontal table column headers
+    expect(find.text('Item / Expense'), findsOneWidget);
+    expect(find.text('Category'), findsOneWidget);
+    expect(find.text('Mode of Payment'), findsOneWidget);
+    expect(find.text('Amount (₹)'), findsOneWidget);
+
+    // Switch to Full Detailed mode
+    await tester.tap(find.text('Full Detailed'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Detailed Expense Voucher'), findsOneWidget);
     expect(find.text('Save & Next'), findsOneWidget);
 
-    // Quick amount chips accumulate amount cleanly
+    // Quick amount chips + item + detailed submit
     await tester.tap(find.text('+₹500'));
     await tester.tap(find.text('+₹200'));
     await tester.pump();
-    expect(find.widgetWithText(TextFormField, '700'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextFormField, 'Item / Expense Name'), 'Filter Spare');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Bill / Voucher No'), 'BILL-88');
 
-    // 1-tap category, account & staff selection
-    await tester.tap(find.text('Food & Tea'));
-    await tester.pump();
-
-    await tester.dragUntilVisible(
-      find.text('GPAY - KAVIN AXIS'),
-      find.byType(ListView).first,
-      const Offset(0, -150),
-    );
-    await tester.tap(find.text('GPAY - KAVIN AXIS'));
-    await tester.tap(find.text('SURESH'));
-    await tester.pump();
-
-    // Save & Next submits immediately and clears amount for next rapid entry
     await tester.tap(find.text('Save & Next'));
     await tester.pumpAndSettle();
 
     expect(fakeApi.posts, hasLength(1));
     expect(fakeApi.posts.single.path, ApiEndpoints.expenses);
-    expect(fakeApi.posts.single.data['entry_type'], 'OUT');
     expect(fakeApi.posts.single.data['amount'], 700.0);
-    expect(fakeApi.posts.single.data['category'], 'Food & Tea');
-    expect(fakeApi.posts.single.data['payment_account'], 'GPAY - KAVIN AXIS');
-    expect(fakeApi.posts.single.data['vehicle_or_staff_tag'], 'SURESH');
-    expect(find.text('Session: 1 saved'), findsOneWidget);
-    expect(find.text('-₹700'), findsOneWidget);
-
-    // Switch to Sheet Batch mode cleanly and check Add Row button text
-    await tester.tap(find.text('Sheet Batch'));
-    await tester.pumpAndSettle();
-    expect(find.text('2026 Accounts Sheet Batch'), findsOneWidget);
-    expect(find.text('+ + Add Row'), findsNothing);
-    expect(find.text('Add Row'), findsOneWidget);
+    expect(fakeApi.posts.single.data['payment_account'], 'CASH');
+    expect(fakeApi.posts.single.data['payment_mode'], 'Cash');
+    expect(fakeApi.posts.single.data['bill_no'], 'BILL-88');
   });
 }
