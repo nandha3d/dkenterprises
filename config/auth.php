@@ -96,7 +96,7 @@ return [
         'users' => [
             'provider' => 'users',
             'table' => 'password_resets',
-            'expire' => 60,
+            'expire' => (int) env('PASSWORD_RESET_EXPIRE', 1440),
             'throttle' => 60,
         ],
     ],
