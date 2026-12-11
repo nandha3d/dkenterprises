@@ -14,6 +14,7 @@ use App\Services\Accounting\AccountingService;
 use App\Services\ERP\VerticalSaleSyncService;
 use App\Services\Notifications\ActivityNotificationService;
 use App\Services\Water\DeliveryScheduleService;
+use App\Services\Water\VehicleTrackAuditService;
 use App\Support\StaffIdentityResolver;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -2973,6 +2974,10 @@ class WaterLogisticsApiController extends BaseApiController
                 && !StaffIdentityResolver::isSuperAdmin($authUser)
                 && StaffIdentityResolver::resolveRoleSlug($authUser) === 'deliveryDriver';
 
+            $companySettings = json_decode((string) (DB::table('companies')->where('id', $companyId)->value('settings_json') ?? '{}'), true) ?: [];
+            $requireOrderFirst = filter_var($companySettings['require_order_first'] ?? false, FILTER_VALIDATE_BOOLEAN)
+                || filter_var($request->input('enforce_order_first', false), FILTER_VALIDATE_BOOLEAN);
+
             $clientOrderRef = trim((string) ($request->input('client_order_ref') ?? ''));
             if ($clientOrderRef !== '' && str_starts_with(strtoupper($clientOrderRef), 'ORD-')) {
                 $matchedByRef = WaterCanDelivery::where('delivery_no', $clientOrderRef)->first();
@@ -2987,7 +2992,7 @@ class WaterLogisticsApiController extends BaseApiController
                     }
                     $existingOrder = $matchedByRef;
                 }
-            } elseif ($isNonAdminDeliveryDriver) {
+            } elseif ($isNonAdminDeliveryDriver && $requireOrderFirst) {
                 $this->emitFraudNotification(
                     $companyId,
                     'Unordered Can Delivery Attempt Blocked',
@@ -3012,7 +3017,10 @@ class WaterLogisticsApiController extends BaseApiController
     private function completeCanDeliveryInternal(Request $request, ?WaterCanDelivery $existingOrder = null, int $successStatus = 201): JsonResponse
     {
         $companyId = $this->resolvePackagedWaterCompanyId($request);
-        $routeId = (int) ($request->input('route_id') ?? $existingOrder?->route_id ?? 1);
+        $resolvedRoute = (!$request->filled('route_id') && !$existingOrder?->route_id)
+            ? $this->resolveDriverCanRoute($request, Auth::user())
+            : null;
+        $routeId = (int) ($request->input('route_id') ?? $existingOrder?->route_id ?? $resolvedRoute?->id ?? 1);
         $deliveryDate = $request->input('delivery_date') ?? $existingOrder?->delivery_date ?? now()->toDateString();
         $cansDelivered = (int) ($request->input('cans_delivered') ?? $request->input('delivered_cans') ?? $existingOrder?->ordered_cans ?? 0);
         $emptyReturned = (int) ($request->input('empty_cans_returned') ?? $request->input('empty_cans_collected') ?? $request->input('returned_empties') ?? 0);
@@ -3203,7 +3211,7 @@ class WaterLogisticsApiController extends BaseApiController
         $rateQuery = DB::table('water_can_deliveries')->where('customer_id', $customerId);
         $this->applyCompletedCanDeliveryScope($rateQuery);
         $lastCustomerRate = $rateQuery->orderByDesc('id')->value('can_rate');
-        $masterRate = (float) ($request->input('master_rate') ?? ($lastCustomerRate ?: 35.0));
+        $masterRate = (float) ($request->input('master_rate') ?? $request->input('master_can_rate') ?? ($lastCustomerRate ?: 35.0));
         $overridePin = trim((string) ($request->input('override_pin') ?? $request->input('manager_pin') ?? ''));
         $configuredManagerPin = (string) ($companySettings['manager_override_pin'] ?? config('erp.manager_override_pin', ''));
         $allowedOverridePins = array_values(array_filter(array_unique([
@@ -3293,7 +3301,7 @@ class WaterLogisticsApiController extends BaseApiController
         if (!$geofenceVerified) {
             $auditFlags[] = 'OUTSIDE_GEOFENCE_' . (int) $distanceMeters . 'M';
         }
-        if ($rateDiscounted || $request->boolean('rate_override_used')) {
+        if (($enforceAntiCheat && $rateDiscounted) || $request->boolean('rate_override_used')) {
             $auditFlags[] = 'RATE_DISCOUNT_OVERRIDE';
         }
         if ($vanStockExceeded) {
@@ -3355,7 +3363,13 @@ class WaterLogisticsApiController extends BaseApiController
                     'ordered_at' => now(),
                     'en_route_at' => now(),
                     'completed_at' => now(),
-                    'order_source' => $clientOrderRef !== '' ? 'mobile_offline_order' : 'direct_admin_pos',
+                    'order_source' => $clientOrderRef !== ''
+                        ? 'mobile_offline_order'
+                        : ($request->filled('order_source')
+                            ? substr((string) $request->input('order_source'), 0, 40)
+                            : ((Auth::user() && !StaffIdentityResolver::isSuperAdmin(Auth::user()) && StaffIdentityResolver::resolveRoleSlug(Auth::user()) === 'deliveryDriver')
+                                ? 'mobile_spot_sale'
+                                : 'direct_admin_pos')),
                     'cans_delivered' => $cansDelivered,
                     'empty_cans_returned' => $emptyReturned,
                     'can_rate' => $unitPrice,
@@ -3486,7 +3500,7 @@ class WaterLogisticsApiController extends BaseApiController
                 ['delivery_no' => $deliveryNumber, 'customer_id' => $customerId, 'flag' => 'CREDIT_SALE_ALERT']
             );
         }
-        if ($rateDiscounted || $request->boolean('rate_override_used')) {
+        if (($enforceAntiCheat && $rateDiscounted) || $request->boolean('rate_override_used')) {
             $this->emitFraudNotification(
                 $companyId,
                 "Rate Override Used: ₹{$unitPrice}/can ({$deliveryNumber})",
@@ -8299,6 +8313,8 @@ class WaterLogisticsApiController extends BaseApiController
                 'gstin' => $companyGstin,
                 'upi_vpa' => $companySettings['upi_vpa'] ?? ($companySettings['invoice_print']['upi_vpa'] ?? null),
                 'manager_override_pin' => $companySettings['manager_override_pin'] ?? config('erp.manager_override_pin'),
+                'strict_anti_cheat' => filter_var($companySettings['strict_anti_cheat'] ?? false, FILTER_VALIDATE_BOOLEAN),
+                'require_order_first' => filter_var($companySettings['require_order_first'] ?? false, FILTER_VALIDATE_BOOLEAN),
                 'products' => $routeProducts,
                 'vehicle' => [
                     'id' => $route?->id,
@@ -8530,11 +8546,16 @@ class WaterLogisticsApiController extends BaseApiController
             'latitude' => 'required_unless:gps_enabled,false,0|nullable|numeric',
             'longitude' => 'required_unless:gps_enabled,false,0|nullable|numeric',
             'speed' => 'nullable|numeric',
+            'heading' => 'nullable|numeric',
             'odometer' => 'nullable|numeric',
             'gps_enabled' => 'nullable|boolean',
+            'background_gps_enabled' => 'nullable|boolean',
+            'gps_status' => 'nullable|string|max:40',
             'is_mocked' => 'nullable|boolean',
             'battery_level' => 'nullable|numeric',
             'accuracy' => 'nullable|numeric',
+            'recorded_at' => 'nullable|date',
+            'trip_id' => 'nullable|integer',
         ]);
 
         if ($validator->fails()) {
@@ -8544,41 +8565,20 @@ class WaterLogisticsApiController extends BaseApiController
         $lat = $request->filled('latitude') ? (float) $request->latitude : null;
         $lng = $request->filled('longitude') ? (float) $request->longitude : null;
         $speed = (float) ($request->speed ?? 0);
-        $odometer = $request->odometer ? (float) $request->odometer : null;
         $gpsEnabled = $request->has('gps_enabled') ? filter_var($request->input('gps_enabled'), FILTER_VALIDATE_BOOLEAN) : true;
         $isMocked = $request->has('is_mocked') ? filter_var($request->input('is_mocked'), FILTER_VALIDATE_BOOLEAN) : false;
 
-        $hasValidCoords = $gpsEnabled && $lat !== null && $lng !== null && (abs($lat) > 0.0001 || abs($lng) > 0.0001);
-
-        if ($hasValidCoords) {
-            if ($request->vehicle_type === 'tanker') {
-                $update = [
-                    'latitude' => $lat,
-                    'longitude' => $lng,
-                    'current_speed' => $speed,
-                    'last_ping_at' => now(),
-                ];
-                if ($odometer) {
-                    $update['current_odometer_km'] = $odometer;
-                }
-                DB::table('water_tankers')->where('id', $request->vehicle_id)->update($update);
-            } else {
-                $update = [
-                    'latitude' => $lat,
-                    'longitude' => $lng,
-                    'current_speed' => $speed,
-                    'last_ping_at' => now(),
-                ];
-                DB::table('water_can_routes')->where('id', $request->vehicle_id)->update($update);
-            }
-        }
+        $companyId = $this->resolveFleetCompanyId($request);
+        $track = app(VehicleTrackAuditService::class)->recordPoint(
+            $request->all(),
+            Auth::user(),
+            $companyId,
+            'mobile'
+        );
 
         // Emit rate-limited Admin security alerts when driver disables GPS or uses mock location
         $user = Auth::user();
-        $alertCompanyId = (int) ($request->header('X-Company-ID')
-            ?? ($request->vehicle_type === 'tanker'
-                ? (DB::table('companies')->where('code', 'TMWS')->value('id') ?? 2)
-                : (DB::table('companies')->where('code', 'DKWATERS')->value('id') ?? 3)));
+        $alertCompanyId = $track->company_id ?: $companyId;
         $driverLabel = $user?->name ?? ('Vehicle #' . $request->vehicle_id);
 
         if (!$gpsEnabled || $isMocked) {
@@ -8603,14 +8603,97 @@ class WaterLogisticsApiController extends BaseApiController
         }
 
         return $this->sendResponse([
-            'recorded_at' => now()->toIso8601String(),
+            'track_id' => $track->id,
+            'recorded_at' => $track->recorded_at?->toIso8601String() ?? now()->toIso8601String(),
             'latitude' => $lat,
             'longitude' => $lng,
             'speed' => $speed,
+            'distance_from_prev_meters' => $track->distance_from_prev_meters,
+            'movement_state' => $track->movement_state,
+            'customer_id' => $track->customer_id,
+            'customer_name' => $track->customer_name,
             'gps_enabled' => $gpsEnabled,
+            'background_gps_enabled' => $track->background_gps_enabled,
             'is_mocked' => $isMocked,
             'gps_alert_raised' => (!$gpsEnabled || $isMocked),
         ], $gpsEnabled ? 'Telemetry ping recorded successfully' : 'GPS off status logged and supervisor alerted');
+    }
+
+    /**
+     * Ingest offline buffered GPS track points chronologically for zero-loss route auditing.
+     */
+    public function fleetPingBatch(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'points' => 'required|array|min:1|max:500',
+            'points.*.vehicle_type' => 'required|in:tanker,route',
+            'points.*.vehicle_id' => 'required',
+            'points.*.latitude' => 'nullable|numeric',
+            'points.*.longitude' => 'nullable|numeric',
+            'points.*.speed' => 'nullable|numeric',
+            'points.*.heading' => 'nullable|numeric',
+            'points.*.recorded_at' => 'nullable|date',
+        ]);
+
+        if ($validator->fails()) {
+            return $this->sendError('Validation error', $validator->errors()->toArray(), 422);
+        }
+
+        $companyId = $this->resolveFleetCompanyId($request);
+        $result = app(VehicleTrackAuditService::class)->recordBatch(
+            $request->input('points', []),
+            Auth::user(),
+            $companyId
+        );
+
+        return $this->sendResponse($result, 'Offline vehicle track points synced successfully');
+    }
+
+    /**
+     * Retrieve full recorded route trail, detected stops, polyline, and distance metrics for audit.
+     */
+    public function fleetTracks(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'vehicle_type' => 'required|in:tanker,route',
+            'vehicle_id' => 'required|integer|min:1',
+            'date' => 'nullable|date',
+            'from' => 'nullable|date',
+            'to' => 'nullable|date',
+            'trip_id' => 'nullable|integer',
+        ]);
+
+        if ($validator->fails()) {
+            return $this->sendError('Validation error', $validator->errors()->toArray(), 422);
+        }
+
+        $companyId = $this->resolveFleetCompanyId($request);
+        $audit = app(VehicleTrackAuditService::class)->getVehicleAuditTrack(
+            $companyId,
+            (string) $request->input('vehicle_type'),
+            (int) $request->input('vehicle_id'),
+            $request->input('date'),
+            $request->input('from'),
+            $request->input('to'),
+            $request->filled('trip_id') ? (int) $request->input('trip_id') : null
+        );
+
+        return $this->sendResponse($audit, 'Vehicle route audit trail retrieved');
+    }
+
+    /**
+     * Aggregate daily movement & compliance stats across company vehicles.
+     */
+    public function fleetTracksSummary(Request $request): JsonResponse
+    {
+        $companyId = $this->resolveFleetCompanyId($request);
+        $summary = app(VehicleTrackAuditService::class)->getFleetAuditSummary(
+            $companyId,
+            $request->input('date'),
+            $request->input('vertical') ?? $request->input('industry')
+        );
+
+        return $this->sendResponse($summary, 'Fleet movement summary retrieved');
     }
 
     /**

@@ -4,9 +4,11 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Models\Attendance;
 use App\Models\Employee;
+use App\Models\HrmSetting;
 use App\Models\Leave;
 use App\Models\LeaveType;
 use App\Models\User;
+use App\Services\Hrm\GeofenceAttendanceService;
 use App\Services\Notifications\ActivityNotificationService;
 use App\Support\StaffIdentityResolver;
 use Carbon\Carbon;
@@ -42,76 +44,9 @@ class HrmApiController extends BaseApiController
     /**
      * Resolve plant/branch geofence center and radius dynamically from branch/company records.
      */
-    private function resolveDepotGeofence(int $companyId): array
+    private function resolveDepotGeofence(int $companyId, ?int $branchId = null): array
     {
-        $company = DB::table('companies')->where('id', $companyId)->first();
-        $industrySetting = Schema::hasTable('company_industry_settings')
-            ? DB::table('company_industry_settings')->where('company_id', $companyId)->first()
-            : null;
-        $profileKey = strtolower((string) ($industrySetting->profile_key ?? ($company->industry ?? '')));
-        $rawTitle = trim((string) ($company?->trade_name ?: $company?->legal_name ?: $company?->code ?: ''));
-        $name = strtolower($rawTitle);
-
-        if ($profileKey === '') {
-            if (str_contains($name, 'cafe') || str_contains($name, 'bakery') || str_contains($name, 'aran')) {
-                $profileKey = 'cafe_bakery';
-            } elseif (str_contains($name, 'tanker') || str_contains($name, 'bulk') || str_contains($name, 'murugan') || str_contains($name, 'stmw') || str_contains($name, 'tmws')) {
-                $profileKey = 'bulk_water';
-            } elseif (str_contains($name, 'drinka') || str_contains($name, 'water')) {
-                $profileKey = 'packaged_water';
-            }
-        }
-
-        $branch = null;
-        if (Schema::hasTable('company_branches')) {
-            $branch = DB::table('company_branches')
-                ->where('company_id', $companyId)
-                ->where('is_active', true)
-                ->orderByRaw("CASE WHEN branch_type IN ('main', 'plant', 'depot') THEN 0 ELSE 1 END")
-                ->orderBy('id')
-                ->first();
-        }
-
-        $compSettings = [];
-        if (!empty($company?->settings_json)) {
-            $compSettings = is_array($company->settings_json)
-                ? $company->settings_json
-                : (json_decode((string) $company->settings_json, true) ?: []);
-        }
-
-        $branchLat = ($branch && isset($branch->latitude) && $branch->latitude !== null) ? (float) $branch->latitude : null;
-        $branchLng = ($branch && isset($branch->longitude) && $branch->longitude !== null) ? (float) $branch->longitude : null;
-        $branchRadius = ($branch && isset($branch->radius_meters) && (int) $branch->radius_meters > 0) ? (int) $branch->radius_meters : null;
-
-        $geoLat = $branchLat
-            ?? (isset($compSettings['geofence_lat']) ? (float) $compSettings['geofence_lat'] : null)
-            ?? ($profileKey === 'bulk_water' ? 11.2756 : 11.3410);
-        $geoLng = $branchLng
-            ?? (isset($compSettings['geofence_lng']) ? (float) $compSettings['geofence_lng'] : null)
-            ?? ($profileKey === 'bulk_water' ? 77.5879 : 77.7172);
-        $geoRadius = $branchRadius
-            ?? (isset($compSettings['geofence_radius_meters']) && (int) $compSettings['geofence_radius_meters'] > 0
-                ? (int) $compSettings['geofence_radius_meters']
-                : 150);
-
-        $baseLabel = $rawTitle !== '' ? $rawTitle : ($profileKey === 'packaged_water' ? 'Mineral Water Plant' : 'ERP Plant');
-        $branchSuffix = (!empty($branch?->name) && strtolower($branch->name) !== strtolower($baseLabel))
-            ? " ({$branch->name})"
-            : '';
-
-        $depotName = match ($profileKey) {
-            'cafe_bakery' => "{$baseLabel} Counter & Kitchen Hub{$branchSuffix}",
-            'bulk_water' => "{$baseLabel} Mother Plant & Depot{$branchSuffix}",
-            'packaged_water' => "{$baseLabel} RO Plant & Depot Gate{$branchSuffix}",
-            default => "{$baseLabel} Main Gate{$branchSuffix}",
-        };
-
-        return [
-            'depot_name' => $depotName,
-            'latitude' => $geoLat,
-            'longitude' => $geoLng,
-            'radius_meters' => $geoRadius,
-        ];
+        return app(GeofenceAttendanceService::class)->getConfig($companyId, $branchId);
     }
 
     /**
@@ -119,15 +54,95 @@ class HrmApiController extends BaseApiController
      */
     private function haversineDistanceMeters(float $lat1, float $lng1, float $lat2, float $lng2): int
     {
-        $earthRadius = 6371000.0;
-        $dLat = deg2rad($lat2 - $lat1);
-        $dLng = deg2rad($lng2 - $lng1);
-        $a = sin($dLat / 2) * sin($dLat / 2)
-            + cos(deg2rad($lat1)) * cos(deg2rad($lat2))
-            * sin($dLng / 2) * sin($dLng / 2);
-        $c = 2 * atan2(sqrt($a), sqrt(max(0.0, 1.0 - $a)));
+        return (int) round(app(GeofenceAttendanceService::class)->haversineDistanceMeters($lat1, $lng1, $lat2, $lng2));
+    }
 
-        return (int) round($earthRadius * $c);
+    /**
+     * Retrieve current company/branch geofence configuration and all zones.
+     */
+    public function getGeofenceConfig(Request $request): JsonResponse
+    {
+        $companyId = $this->resolveActiveCompanyId($request);
+        $branchId = $request->filled('branch_id') ? (int) $request->query('branch_id') : null;
+        $service = app(GeofenceAttendanceService::class);
+        $config = $service->getConfig($companyId, $branchId);
+        $config['can_manage'] = $service->canUserManageGeofence(Auth::user(), $companyId);
+
+        return $this->sendResponse($config, 'Geofence configuration retrieved');
+    }
+
+    /**
+     * Configure company/branch attendance geofence center, radius, and enforcement policy.
+     */
+    public function updateGeofenceConfig(Request $request): JsonResponse
+    {
+        $companyId = $this->resolveActiveCompanyId($request);
+        $service = app(GeofenceAttendanceService::class);
+
+        if (! $service->canUserManageGeofence(Auth::user(), $companyId)) {
+            return $this->sendError('Only administrators or managers can configure attendance geofencing.', [], 403);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'scope' => 'nullable|in:company,branch',
+            'branch_id' => 'nullable|integer',
+            'depot_name' => 'nullable|string|max:120',
+            'latitude' => 'required|numeric|between:-90,90',
+            'longitude' => 'required|numeric|between:-180,180',
+            'radius_meters' => 'required|integer|min:25|max:10000',
+            'geofence_enabled' => 'nullable|boolean',
+            'strict_mode' => 'nullable|boolean',
+            'block_mock_gps' => 'nullable|boolean',
+            'extra_zones' => 'nullable|array',
+            'extra_zones.*.name' => 'required_with:extra_zones|string|max:120',
+            'extra_zones.*.latitude' => 'required_with:extra_zones|numeric|between:-90,90',
+            'extra_zones.*.longitude' => 'required_with:extra_zones|numeric|between:-180,180',
+            'extra_zones.*.radius_meters' => 'nullable|integer|min:25|max:10000',
+        ]);
+
+        if ($validator->fails()) {
+            return $this->sendError('Invalid geofence configuration parameters.', $validator->errors()->toArray(), 422);
+        }
+
+        $scope = strtolower((string) $request->input('scope', 'company'));
+        if ($scope === 'branch') {
+            $branchId = (int) $request->input('branch_id', 0);
+            $branchExists = Schema::hasTable('company_branches') && DB::table('company_branches')
+                ->where('company_id', $companyId)
+                ->where('id', $branchId)
+                ->exists();
+            if (! $branchExists) {
+                return $this->sendError('Selected branch does not belong to the active company.', [], 422);
+            }
+        }
+
+        $updated = $service->saveConfig($companyId, $request->all(), Auth::id());
+        $updated['can_manage'] = true;
+
+        $actorUser = Auth::user();
+        $actorName = $actorUser
+            ? StaffIdentityResolver::resolveDisplayName($actorUser, null, $companyId)
+            : 'Administrator';
+
+        app(ActivityNotificationService::class)->notifyActivity(
+            companyId: $companyId,
+            actorUserId: (int) (Auth::id() ?? 1),
+            actorName: $actorName,
+            activityType: 'hrm_geofence_updated',
+            title: "{$actorName} updated attendance geofence",
+            body: "Set {$updated['depot_name']} center ({$updated['latitude']}, {$updated['longitude']}) with {$updated['radius_meters']}m radius"
+                . ($updated['strict_mode'] ? ' [Strict Mode]' : ' [Soft Warning]') . '.',
+            metadata: [
+                'scope' => $updated['scope'],
+                'branch_id' => $updated['branch_id'],
+                'radius_meters' => $updated['radius_meters'],
+                'strict_mode' => $updated['strict_mode'],
+            ],
+            severity: 'info',
+            route: '/hrm_setting'
+        );
+
+        return $this->sendResponse($updated, 'Geofence settings saved successfully');
     }
 
     private function resolveActiveEmployee(int $userId, int $companyId): Employee
@@ -189,16 +204,17 @@ class HrmApiController extends BaseApiController
         $employeeId = $employee?->id ?? 1;
         $today = date('Y-m-d');
 
-        $geofence = $this->resolveDepotGeofence($companyId);
+        $branchId = $request->filled('branch_id') ? (int) $request->query('branch_id') : null;
+        $isMockGps = filter_var($request->query('is_mock_gps', false), FILTER_VALIDATE_BOOLEAN);
+        $service = app(GeofenceAttendanceService::class);
+        $geofence = $service->getConfig($companyId, $branchId);
         $clientLat = $request->filled('latitude') ? (float) $request->query('latitude') : (float) ($geofence['latitude'] + 0.00028);
         $clientLng = $request->filled('longitude') ? (float) $request->query('longitude') : (float) ($geofence['longitude'] + 0.00018);
-        $distanceMeters = $this->haversineDistanceMeters(
-            $clientLat,
-            $clientLng,
-            (float) $geofence['latitude'],
-            (float) $geofence['longitude']
-        );
-        $withinGeofence = $distanceMeters <= (int) $geofence['radius_meters'];
+        $eval = $service->evaluatePosition($companyId, $clientLat, $clientLng, $branchId, $isMockGps);
+        $distanceMeters = (int) round($eval['distance_meters']);
+        $withinGeofence = (bool) $eval['within_geofence'];
+        $geofence['depot_name'] = $eval['depot_name'];
+        $geofence['radius_meters'] = $eval['allowed_radius_meters'];
 
         $todayAttendance = Attendance::withoutGlobalScopes()
             ->where('date', $today)
@@ -308,12 +324,16 @@ class HrmApiController extends BaseApiController
             'worked_seconds' => $workedSeconds,
             'shift_target_hours' => 8.0,
             'geofence' => $geofence,
+            'can_manage_geofence' => $service->canUserManageGeofence(Auth::user(), $companyId),
             'current_location' => [
                 'latitude' => $clientLat,
                 'longitude' => $clientLng,
                 'distance_meters' => $distanceMeters,
                 'within_geofence' => $withinGeofence,
-                'accuracy_meters' => 3.2,
+                'blocked' => (bool) $eval['blocked'],
+                'block_reason' => $eval['block_reason'],
+                'is_mock_gps' => $isMockGps,
+                'accuracy_meters' => $request->filled('accuracy_meters') ? (float) $request->query('accuracy_meters') : 3.2,
             ],
             'today_timeline' => $timeline,
             'weekly_hours' => $weeklyHours,
@@ -333,20 +353,56 @@ class HrmApiController extends BaseApiController
         $today = date('Y-m-d');
         $nowTime = date('H:i:s');
 
-        $geofence = $this->resolveDepotGeofence($companyId);
+        $branchId = $request->filled('branch_id') ? (int) $request->input('branch_id') : null;
+        $isMockGps = filter_var($request->input('is_mock_gps', false), FILTER_VALIDATE_BOOLEAN);
+        $service = app(GeofenceAttendanceService::class);
+        $geofence = $service->getConfig($companyId, $branchId);
+
+        if ($geofence['is_configured'] && $geofence['geofence_enabled'] && $geofence['strict_mode']
+            && (! $request->filled('latitude') || ! $request->filled('longitude'))) {
+            return $this->sendError('Live GPS coordinates are required when strict geofencing is enabled.', [
+                'strict_mode' => true,
+                'is_configured' => true,
+            ], 422);
+        }
+
         $lat = $request->filled('latitude') ? (float) $request->latitude : (float) $geofence['latitude'];
         $lng = $request->filled('longitude') ? (float) $request->longitude : (float) $geofence['longitude'];
-        $distanceMeters = $this->haversineDistanceMeters(
-            $lat,
-            $lng,
-            (float) $geofence['latitude'],
-            (float) $geofence['longitude']
-        );
-        $withinGeofence = $distanceMeters <= (int) $geofence['radius_meters'];
+        $eval = $service->evaluatePosition($companyId, $lat, $lng, $branchId, $isMockGps);
+
+        if ($eval['blocked']) {
+            return $this->sendError($eval['block_reason'] ?? 'Check-in blocked by geofence policy.', [
+                'within_geofence' => false,
+                'distance_meters' => $eval['distance_meters'],
+                'allowed_radius_meters' => $eval['allowed_radius_meters'],
+                'depot_name' => $eval['depot_name'],
+                'strict_mode' => $eval['strict_mode'],
+                'is_mock_gps' => $isMockGps,
+            ], 422);
+        }
+
+        $distanceMeters = (int) round($eval['distance_meters']);
+        $withinGeofence = (bool) $eval['within_geofence'];
+        $zoneName = $eval['depot_name'];
+
+        $hrmSetting = HrmSetting::latest()->first();
+        $isLate = false;
+        $lateMinutes = 0;
+        if ($hrmSetting && ! empty($hrmSetting->checkin)) {
+            try {
+                $scheduledIn = Carbon::parse($today . ' ' . $hrmSetting->checkin);
+                $actualIn = Carbon::parse($today . ' ' . $nowTime);
+                if ($actualIn->greaterThan($scheduledIn)) {
+                    $lateMinutes = (int) $scheduledIn->diffInMinutes($actualIn);
+                    $isLate = $lateMinutes > 0;
+                }
+            } catch (\Throwable $e) {
+            }
+        }
 
         $note = 'Mobile Check-in';
         if ($request->filled('latitude') && $request->filled('longitude')) {
-            $note .= " [GPS: {$request->latitude}, {$request->longitude} | {$distanceMeters}m from Depot]";
+            $note .= " [GPS: {$request->latitude}, {$request->longitude} | {$distanceMeters}m from {$zoneName}]";
         }
         if ($request->filled('odometer_km')) {
             $note .= " [Odo: {$request->odometer_km} KM]";
@@ -368,12 +424,21 @@ class HrmApiController extends BaseApiController
             if (isset($attCols['company_id'])) {
                 $attendance->company_id = $companyId;
             }
+            if (isset($attCols['branch_id'])) {
+                $attendance->branch_id = $eval['branch_id'];
+            }
             $attendance->user_id = $userId;
             $attendance->checkin = $nowTime;
             $attendance->checkout = null;
-            $attendance->status = 1; // Present
+            $attendance->status = $isLate ? 0 : 1;
             if (isset($attCols['attendance_status'])) {
-                $attendance->attendance_status = 'present';
+                $attendance->attendance_status = $isLate ? 'late' : 'present';
+            }
+            if (isset($attCols['is_late'])) {
+                $attendance->is_late = $isLate;
+            }
+            if (isset($attCols['late_minutes'])) {
+                $attendance->late_minutes = $lateMinutes;
             }
             if (isset($attCols['source'])) {
                 $attendance->source = 'mobile';
@@ -386,6 +451,15 @@ class HrmApiController extends BaseApiController
             }
             if (isset($attCols['within_geofence'])) {
                 $attendance->within_geofence = $withinGeofence;
+            }
+            if (isset($attCols['distance_meters'])) {
+                $attendance->distance_meters = $eval['distance_meters'];
+            }
+            if (isset($attCols['geofence_zone_name'])) {
+                $attendance->geofence_zone_name = $zoneName;
+            }
+            if (isset($attCols['is_mock_gps'])) {
+                $attendance->is_mock_gps = $isMockGps;
             }
             $attendance->note = $note;
             $attendance->save();
@@ -402,11 +476,12 @@ class HrmApiController extends BaseApiController
             actorName: $actorDisplayName,
             activityType: 'hrm_checkin',
             title: "{$actorDisplayName} checked in on shift",
-            body: "Checked in at {$geofence['depot_name']} ({$distanceMeters}m from geofence center).",
+            body: "Checked in at {$zoneName} ({$distanceMeters}m from geofence center).",
             metadata: [
                 'attendance_id' => $attendance->id,
                 'within_geofence' => $withinGeofence,
                 'distance_meters' => $distanceMeters,
+                'geofence_zone_name' => $zoneName,
             ],
             severity: $withinGeofence ? 'info' : 'warning',
             route: '/hrm/attendance'
@@ -421,7 +496,13 @@ class HrmApiController extends BaseApiController
             'checkout' => $attendance->checkout,
             'distance_meters' => $distanceMeters,
             'within_geofence' => $withinGeofence,
-            'depot_name' => $geofence['depot_name'],
+            'depot_name' => $zoneName,
+            'geofence_zone_name' => $zoneName,
+            'branch_id' => $eval['branch_id'],
+            'is_late' => $isLate,
+            'late_minutes' => $lateMinutes,
+            'strict_mode' => $eval['strict_mode'],
+            'is_configured' => $eval['is_configured'],
             'status' => 'Checked In Successfully',
         ], 'Check-in recorded', 201);
     }
@@ -439,35 +520,94 @@ class HrmApiController extends BaseApiController
         $today = date('Y-m-d');
         $nowTime = date('H:i:s');
 
-        $geofence = $this->resolveDepotGeofence($companyId);
-        $lat = $request->filled('latitude') ? (float) $request->latitude : (float) $geofence['latitude'];
-        $lng = $request->filled('longitude') ? (float) $request->longitude : (float) $geofence['longitude'];
-        $distanceMeters = $this->haversineDistanceMeters(
-            $lat,
-            $lng,
-            (float) $geofence['latitude'],
-            (float) $geofence['longitude']
-        );
-        $withinGeofence = $distanceMeters <= (int) $geofence['radius_meters'];
-
         $attCols = array_flip(Schema::getColumnListing('attendances'));
         $attendance = Attendance::withoutGlobalScopes()
             ->where('date', $today)
             ->where('employee_id', $employeeId)
             ->first();
 
+        $branchId = $request->filled('branch_id')
+            ? (int) $request->input('branch_id')
+            : ($attendance?->branch_id ? (int) $attendance->branch_id : null);
+        $isMockGps = filter_var($request->input('is_mock_gps', false), FILTER_VALIDATE_BOOLEAN);
+        $service = app(GeofenceAttendanceService::class);
+        $geofence = $service->getConfig($companyId, $branchId);
+
+        if ($geofence['is_configured'] && $geofence['geofence_enabled'] && $geofence['strict_mode']
+            && (! $request->filled('latitude') || ! $request->filled('longitude'))) {
+            return $this->sendError('Live GPS coordinates are required when strict geofencing is enabled.', [
+                'strict_mode' => true,
+                'is_configured' => true,
+            ], 422);
+        }
+
+        $lat = $request->filled('latitude') ? (float) $request->latitude : (float) $geofence['latitude'];
+        $lng = $request->filled('longitude') ? (float) $request->longitude : (float) $geofence['longitude'];
+        $eval = $service->evaluatePosition($companyId, $lat, $lng, $branchId, $isMockGps);
+
+        if ($eval['blocked']) {
+            return $this->sendError($eval['block_reason'] ?? 'Check-out blocked by geofence policy.', [
+                'within_geofence' => false,
+                'distance_meters' => $eval['distance_meters'],
+                'allowed_radius_meters' => $eval['allowed_radius_meters'],
+                'depot_name' => $eval['depot_name'],
+                'strict_mode' => $eval['strict_mode'],
+                'is_mock_gps' => $isMockGps,
+            ], 422);
+        }
+
+        $distanceMeters = (int) round($eval['distance_meters']);
+        $withinGeofence = (bool) $eval['within_geofence'];
+        $zoneName = $eval['depot_name'];
+
+        $hrmSetting = HrmSetting::latest()->first();
+        $isEarlyLeave = false;
+        if ($hrmSetting && ! empty($hrmSetting->checkout)) {
+            try {
+                $scheduledOut = Carbon::parse($today . ' ' . $hrmSetting->checkout);
+                $actualOut = Carbon::parse($today . ' ' . $nowTime);
+                $isEarlyLeave = $actualOut->lessThan($scheduledOut);
+            } catch (\Throwable $e) {
+            }
+        }
+
+        $workedMinutes = 0;
         if ($attendance) {
             if (isset($attCols['company_id'])) {
                 $attendance->company_id = $companyId;
             }
             $attendance->checkout = $nowTime;
-            if (isset($attCols['worked_minutes']) && !empty($attendance->checkin)) {
+            if (! empty($attendance->checkin)) {
                 try {
                     $cin = Carbon::parse($today . ' ' . $attendance->checkin);
                     $cout = Carbon::parse($today . ' ' . $nowTime);
-                    $attendance->worked_minutes = max(0, $cin->diffInMinutes($cout));
+                    $workedMinutes = (int) max(0, $cin->diffInMinutes($cout));
+                    if (isset($attCols['worked_minutes'])) {
+                        $attendance->worked_minutes = $workedMinutes;
+                    }
                 } catch (\Throwable $e) {
                 }
+            }
+            if (isset($attCols['is_early_leave'])) {
+                $attendance->is_early_leave = $isEarlyLeave;
+            }
+            if (isset($attCols['checkout_latitude'])) {
+                $attendance->checkout_latitude = $lat;
+            }
+            if (isset($attCols['checkout_longitude'])) {
+                $attendance->checkout_longitude = $lng;
+            }
+            if (isset($attCols['checkout_distance_meters'])) {
+                $attendance->checkout_distance_meters = $eval['distance_meters'];
+            }
+            if (isset($attCols['checkout_within_geofence'])) {
+                $attendance->checkout_within_geofence = $withinGeofence;
+            }
+            if (isset($attCols['geofence_zone_name']) && empty($attendance->geofence_zone_name)) {
+                $attendance->geofence_zone_name = $zoneName;
+            }
+            if (isset($attCols['is_mock_gps']) && $isMockGps) {
+                $attendance->is_mock_gps = true;
             }
             if ($request->filled('odometer_km')) {
                 $attendance->note .= " | Out Odo: {$request->odometer_km} KM";
@@ -489,11 +629,44 @@ class HrmApiController extends BaseApiController
             if (isset($attCols['company_id'])) {
                 $attendance->company_id = $companyId;
             }
+            if (isset($attCols['branch_id'])) {
+                $attendance->branch_id = $eval['branch_id'];
+            }
             if (isset($attCols['source'])) {
                 $attendance->source = 'mobile';
             }
             if (isset($attCols['attendance_status'])) {
                 $attendance->attendance_status = 'present';
+            }
+            if (isset($attCols['latitude'])) {
+                $attendance->latitude = $lat;
+            }
+            if (isset($attCols['longitude'])) {
+                $attendance->longitude = $lng;
+            }
+            if (isset($attCols['within_geofence'])) {
+                $attendance->within_geofence = $withinGeofence;
+            }
+            if (isset($attCols['distance_meters'])) {
+                $attendance->distance_meters = $eval['distance_meters'];
+            }
+            if (isset($attCols['checkout_latitude'])) {
+                $attendance->checkout_latitude = $lat;
+            }
+            if (isset($attCols['checkout_longitude'])) {
+                $attendance->checkout_longitude = $lng;
+            }
+            if (isset($attCols['checkout_distance_meters'])) {
+                $attendance->checkout_distance_meters = $eval['distance_meters'];
+            }
+            if (isset($attCols['checkout_within_geofence'])) {
+                $attendance->checkout_within_geofence = $withinGeofence;
+            }
+            if (isset($attCols['geofence_zone_name'])) {
+                $attendance->geofence_zone_name = $zoneName;
+            }
+            if (isset($attCols['is_mock_gps'])) {
+                $attendance->is_mock_gps = $isMockGps;
             }
             $attendance->save();
         }
@@ -509,13 +682,14 @@ class HrmApiController extends BaseApiController
             actorName: $actorDisplayName,
             activityType: 'hrm_checkout',
             title: "{$actorDisplayName} checked out from shift",
-            body: "Completed shift at {$geofence['depot_name']}. Check-in {$attendance->checkin}, Check-out {$attendance->checkout}.",
+            body: "Completed shift at {$zoneName}. Check-in {$attendance->checkin}, Check-out {$attendance->checkout}.",
             metadata: [
                 'attendance_id' => $attendance->id,
                 'within_geofence' => $withinGeofence,
                 'distance_meters' => $distanceMeters,
+                'geofence_zone_name' => $zoneName,
             ],
-            severity: 'info',
+            severity: $withinGeofence ? 'info' : 'warning',
             route: '/hrm/attendance'
         );
 
@@ -528,7 +702,13 @@ class HrmApiController extends BaseApiController
             'checkout' => $attendance->checkout,
             'distance_meters' => $distanceMeters,
             'within_geofence' => $withinGeofence,
-            'depot_name' => $geofence['depot_name'],
+            'checkout_distance_meters' => $eval['distance_meters'],
+            'checkout_within_geofence' => $withinGeofence,
+            'worked_minutes' => $workedMinutes,
+            'is_early_leave' => $isEarlyLeave,
+            'depot_name' => $zoneName,
+            'geofence_zone_name' => $zoneName,
+            'strict_mode' => $eval['strict_mode'],
             'status' => 'Checked Out Successfully',
         ], 'Check-out recorded');
     }

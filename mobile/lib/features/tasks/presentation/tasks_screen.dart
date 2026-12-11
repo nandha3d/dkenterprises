@@ -1245,7 +1245,7 @@ class _TasksScreenState extends ConsumerState<TasksScreen>
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              '$address Ã¢â‚¬Â¢ Cans Held: $cans',
+                              '$address • Cans Held: $cans',
                               style: AppTypography.caption.copyWith(
                                 color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
                               ),
@@ -1263,14 +1263,20 @@ class _TasksScreenState extends ConsumerState<TasksScreen>
                       ),
                       ElevatedButton(
                         onPressed: () async {
-                          await context.push('/operations/can-order', extra: {'customer_id': stop['id']});
+                          await context.push(
+                            '/operations/can-sales',
+                            extra: {
+                              'customer_id': stop['id'],
+                              'customer_name': stop['name'],
+                            },
+                          );
                           if (mounted) _fetchTasks();
                         },
                         style: ElevatedButton.styleFrom(
                           minimumSize: const Size(88, 38),
                           padding: const EdgeInsets.symmetric(horizontal: 12),
                         ),
-                        child: const Text('Create Order', style: TextStyle(fontSize: 12)),
+                        child: const Text('Spot Sale', style: TextStyle(fontSize: 12)),
                       ),
                     ],
                   ),

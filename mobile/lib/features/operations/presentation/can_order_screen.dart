@@ -58,6 +58,7 @@ class CanOrderScreen extends ConsumerStatefulWidget {
 class _CanOrderScreenState extends ConsumerState<CanOrderScreen> {
   final _customerController = TextEditingController();
   final _notesController = TextEditingController();
+  final _rateController = TextEditingController(text: '35');
 
   int _orderedCans = 7;
   String _selectedCanSize = '20L Can';
@@ -188,6 +189,13 @@ class _CanOrderScreenState extends ConsumerState<CanOrderScreen> {
       _canRate = rate;
     } else if (_canRate <= 0) {
       _canRate = 35.0;
+    }
+    final formattedRate = _canRate % 1 == 0 ? _canRate.toStringAsFixed(0) : _canRate.toStringAsFixed(2);
+    if (_rateController.text.trim() != formattedRate) {
+      _rateController.value = TextEditingValue(
+        text: formattedRate,
+        selection: TextSelection.collapsed(offset: formattedRate.length),
+      );
     }
   }
 
@@ -487,6 +495,7 @@ class _CanOrderScreenState extends ConsumerState<CanOrderScreen> {
   void dispose() {
     _customerController.dispose();
     _notesController.dispose();
+    _rateController.dispose();
     for (final l in _extraLines) {
       l.dispose();
     }
@@ -833,8 +842,7 @@ class _CanOrderScreenState extends ConsumerState<CanOrderScreen> {
                         children: [
                           Expanded(
                             child: TextFormField(
-                              key: ValueKey('can-rate-${_selectedCustomerId ?? 'custom'}'),
-                              initialValue: (_canRate > 0 ? _canRate : 35.0).toStringAsFixed(0),
+                              controller: _rateController,
                               keyboardType: const TextInputType.numberWithOptions(decimal: true),
                               decoration: const InputDecoration(
                                 labelText: 'Rate per Can (₹)',
@@ -875,6 +883,32 @@ class _CanOrderScreenState extends ConsumerState<CanOrderScreen> {
                             ),
                           ),
                         ],
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [20.0, 25.0, 30.0, 35.0].map((r) {
+                          final activeRate = _canRate > 0 ? _canRate : 35.0;
+                          final selected = (activeRate - r).abs() < 0.01;
+                          return ChoiceChip(
+                            selected: selected,
+                            label: Text(
+                              '₹${r.toStringAsFixed(0)}',
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                            ),
+                            onSelected: (_) {
+                              setState(() {
+                                _canRate = r;
+                                final txt = r.toStringAsFixed(0);
+                                _rateController.value = TextEditingValue(
+                                  text: txt,
+                                  selection: TextSelection.collapsed(offset: txt.length),
+                                );
+                              });
+                            },
+                          );
+                        }).toList(),
                       ),
                       const SizedBox(height: 14),
                       Text(

@@ -134,6 +134,7 @@ final gpsServiceProvider = Provider<GpsService>((ref) {
 final gpsPingerProvider = ChangeNotifierProvider<GpsPinger>((ref) {
   final client = ref.watch(apiClientProvider);
   final gpsService = ref.watch(gpsServiceProvider);
-  return GpsPinger(client, gpsService);
+  final localDb = ref.watch(localDatabaseProvider);
+  return GpsPinger(client, gpsService, localDb: localDb);
 });
 

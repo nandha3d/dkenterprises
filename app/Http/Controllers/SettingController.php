@@ -14,6 +14,9 @@ use App\Models\PosSetting;
 use App\Models\MailSetting;
 use App\Models\GeneralSetting;
 use App\Models\HrmSetting;
+use App\Services\Hrm\GeofenceAttendanceService;
+use App\Services\Platform\CompanyContext;
+use App\Support\StaffIdentityResolver;
 use App\Models\RewardPointSetting;
 use App\Models\SmsTemplate;
 use App\Services\SmsService;
@@ -617,10 +620,83 @@ class SettingController extends Controller
         return redirect()->back();
     }
 
-    public function hrmSetting()
+    private function resolveHrmCompanyId(Request $request): int
+    {
+        $companyId = (int) ($request->attributes->get(CompanyContext::class)?->companyId
+            ?? session('company_id')
+            ?? (Auth::check() ? StaffIdentityResolver::resolveLockedCompanyId(Auth::user()) : 0));
+
+        if ($companyId > 0) {
+            return $companyId;
+        }
+
+        return (int) (DB::table('companies')->where('status', 'active')->orderBy('id')->value('id') ?: 1);
+    }
+
+    public function hrmSetting(Request $request)
     {
         $lims_hrm_setting_data = HrmSetting::latest()->first();
-        return view('backend.setting.hrm_setting', compact('lims_hrm_setting_data'));
+        $companyId = $this->resolveHrmCompanyId($request);
+        $branchId = $request->filled('branch_id') ? (int) $request->query('branch_id') : null;
+        $geofenceConfig = app(GeofenceAttendanceService::class)->getConfig($companyId, $branchId);
+
+        return view('backend.setting.hrm_setting', compact('lims_hrm_setting_data', 'geofenceConfig', 'companyId'));
+    }
+
+    public function hrmGeofenceStore(Request $request)
+    {
+        $companyId = $this->resolveHrmCompanyId($request);
+        $service = app(GeofenceAttendanceService::class);
+
+        if (! $service->canUserManageGeofence(Auth::user(), $companyId)) {
+            return redirect()->back()->with('not_permitted', __('db.Sorry! You are not allowed to access this module'));
+        }
+
+        $validated = $request->validate([
+            'scope' => 'nullable|in:company,branch',
+            'branch_id' => 'nullable|integer',
+            'depot_name' => 'nullable|string|max:120',
+            'latitude' => 'required|numeric|between:-90,90',
+            'longitude' => 'required|numeric|between:-180,180',
+            'radius_meters' => 'required|integer|min:25|max:10000',
+            'extra_zones_json' => 'nullable|string',
+        ]);
+
+        $scope = strtolower((string) ($validated['scope'] ?? 'company'));
+        if ($scope === 'branch' && empty($validated['branch_id'])) {
+            return redirect()->back()->with('not_permitted', 'Please select a branch before saving branch geofence.');
+        }
+
+        $extraZones = null;
+        if (! empty($validated['extra_zones_json'])) {
+            $decoded = json_decode($validated['extra_zones_json'], true);
+            if (is_array($decoded)) {
+                $extraZones = $decoded;
+            }
+        }
+
+        $payload = [
+            'scope' => $scope,
+            'branch_id' => $validated['branch_id'] ?? null,
+            'depot_name' => $validated['depot_name'] ?? null,
+            'latitude' => (float) $validated['latitude'],
+            'longitude' => (float) $validated['longitude'],
+            'radius_meters' => (int) $validated['radius_meters'],
+            'geofence_enabled' => $request->boolean('geofence_enabled'),
+            'strict_mode' => $request->boolean('strict_mode'),
+            'block_mock_gps' => $request->boolean('block_mock_gps'),
+        ];
+        if ($extraZones !== null) {
+            $payload['extra_zones'] = $extraZones;
+        }
+
+        $service->saveConfig($companyId, $payload, Auth::id());
+
+        $params = ($scope === 'branch' && ! empty($validated['branch_id']))
+            ? ['branch_id' => (int) $validated['branch_id']]
+            : [];
+
+        return redirect()->route('setting.hrm', $params)->with('message', __('Geofence settings saved successfully'));
     }
 
     public function hrmSettingStore(Request $request)

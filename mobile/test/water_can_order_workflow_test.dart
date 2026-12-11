@@ -353,9 +353,9 @@ void main() {
   );
 
   testWidgets(
-    'Delivery driver CanSalesScreen requires booking order first before closing',
+    'Delivery driver CanSalesScreen supports direct 1-screen Spot Can Sale with editable ₹25 rate and no PIN block',
     (WidgetTester tester) async {
-      tester.view.physicalSize = const Size(800, 1200);
+      tester.view.physicalSize = const Size(800, 1400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
 
@@ -371,52 +371,58 @@ void main() {
       await tester.pumpWidget(widget);
       await tester.pumpAndSettle();
 
-      expect(find.text('Order-First Lock: Book Order Before Delivering'), findsOneWidget);
-      expect(find.text('Step 1: Book Order & Notify Owner'), findsOneWidget);
-      expect(find.widgetWithText(ElevatedButton, 'Book Order First'), findsOneWidget);
+      // Default mode has NO Order-First lock and shows Complete Spot Sale directly
+      expect(find.text('Order-First Lock: Book Order Before Delivering'), findsNothing);
+      final submitBtn = find.widgetWithText(ElevatedButton, 'Complete Spot Sale');
+      expect(submitBtn, findsOneWidget);
 
-      // Select customer name & increment 3 cans + 3 returned empties
-      await tester.enterText(find.byType(TextFormField).first, 'Balaji Cafe');
-      await tester.drag(find.byType(ListView), const Offset(0, -350));
-      await tester.pumpAndSettle();
-
+      // Deliver 10 cans & collect 7 empties
       final deliverPlus = find.byIcon(Icons.add_rounded).first;
-      for (int i = 0; i < 3; i++) {
+      for (int i = 0; i < 10; i++) {
         await tester.tap(deliverPlus);
       }
       final emptyPlus = find.byIcon(Icons.add_rounded).last;
-      for (int i = 0; i < 3; i++) {
+      for (int i = 0; i < 7; i++) {
+        await tester.ensureVisible(emptyPlus);
         await tester.tap(emptyPlus);
       }
       await tester.pumpAndSettle();
 
-      await tester.tap(find.widgetWithText(ElevatedButton, 'Book Order First'));
+      // Tap ₹25 quick rate chip (no Manager Override PIN modal!)
+      final rate25Chip = find.text('₹25');
+      await tester.ensureVisible(rate25Chip);
+      await tester.tap(rate25Chip);
+      await tester.pumpAndSettle();
+      expect(find.text('Manager Override PIN Required'), findsNothing);
+      expect(find.text('₹250'), findsWidgets);
+
+      // Select Credit (no blocking mandatory PIN) & submit Spot Sale directly
+      final creditBtn = find.text('Credit');
+      await tester.ensureVisible(creditBtn);
+      await tester.tap(creditBtn);
       await tester.pumpAndSettle();
 
-      final orderPosts = fakeApi.posts.where((p) => p.path == ApiEndpoints.waterCanOrders).toList();
-      expect(orderPosts, hasLength(1));
-      expect(orderPosts.single.payload['ordered_cans'], 3);
-      expect(orderPosts.single.payload['start_immediately'], true);
-
-      // Order-First Lock unlocks and Close CTA becomes active
-      expect(find.text('Order-First Lock: Book Order Before Delivering'), findsNothing);
-      final closeBtn = find.widgetWithText(ElevatedButton, 'Close & Deliver Order');
-      expect(closeBtn, findsOneWidget);
-
-      await tester.tap(closeBtn);
+      await tester.tap(submitBtn);
       await tester.pumpAndSettle();
 
-      expect(
-        fakeApi.posts.any((p) => p.path == ApiEndpoints.waterCanOrderClose(101)),
-        isTrue,
-      );
+      final deliveryPosts = fakeApi.posts
+          .where((p) => p.path == ApiEndpoints.waterCanDeliveries)
+          .toList();
+      expect(deliveryPosts, hasLength(1));
+      expect(deliveryPosts.single.payload['cans_delivered'], 10);
+      expect(deliveryPosts.single.payload['empty_cans_returned'], 7);
+      expect(deliveryPosts.single.payload['can_rate'], 25.0);
+      expect(deliveryPosts.single.payload['total_amount'], 250.0);
+      expect(deliveryPosts.single.payload['payment_mode'], 'Credit');
+      expect(deliveryPosts.single.payload['enforce_anti_cheat'], isFalse);
+      expect(deliveryPosts.single.payload['spot_sale'], isTrue);
     },
   );
 
   testWidgets(
-    'CanSalesScreen with initialOrder pre-fills 7 cans and closes via order close endpoint',
+    'CanSalesScreen with initialOrder pre-fills 7 cans, preserves custom ₹20 rate after async load, and closes via order close endpoint',
     (WidgetTester tester) async {
-      tester.view.physicalSize = const Size(800, 1200);
+      tester.view.physicalSize = const Size(800, 1400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
 
@@ -434,7 +440,7 @@ void main() {
             'ordered_cans': 7,
             'customer_id': 5,
             'customer_name': 'Balaji Cafe',
-            'can_rate': 35.0,
+            'can_rate': 20.0,
             'payment_mode': 'Cash',
           },
         ),
@@ -445,6 +451,7 @@ void main() {
 
       expect(find.text('Order-First Lock: Book Order Before Delivering'), findsNothing);
       expect(find.text('7'), findsWidgets);
+      expect(find.text('₹140'), findsWidgets);
       expect(find.widgetWithText(ElevatedButton, 'Close & Deliver Order'), findsOneWidget);
 
       final emptyPlus = find.byIcon(Icons.add_rounded).last;
@@ -462,6 +469,7 @@ void main() {
           .toList();
       expect(closePosts, hasLength(1));
       expect(closePosts.single.payload['cans_delivered'], 7);
+      expect(closePosts.single.payload['can_rate'], 20.0);
     },
   );
 }

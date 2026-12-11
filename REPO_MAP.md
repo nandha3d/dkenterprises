@@ -62,7 +62,8 @@ tests/                    # PHPUnit Feature & Unit tests
 - `mobile/lib/core/printing/thermal_printer_service.dart`: 1-tap `instantPrintReceipt()` + persisted printer settings
 
 ## 5. Verification & Deploy Commands
-- **PHP Unit Tests**: `vendor/bin/phpunit tests/Unit/UserPasswordFormTest.php tests/Unit/AuthAndAuditIntegrityTest.php`
+- **Local Cafe Demo Seed**: `php artisan dk:seed-local-cafe` (guarded by `APP_ENV=local`; creates Artisan Bakehouse & Cafe + 50 products locally only)
+- **PHP Unit Tests**: `vendor/bin/phpunit tests/Unit/UserPasswordFormTest.php tests/Unit/AuthAndAuditIntegrityTest.php tests/Unit/PosCustomizationAndLocalCafeTest.php`
 - **Flutter Static + Tests**: `flutter analyze --no-pub` and `flutter test` (inside `mobile/`)
 - **Release APK**: `flutter build apk --release` -> copy to `public/downloads/dk-track-field-erp.apk` + remote `public/dkenterprises.apk`
 - **Live Deploy**: `git push origin main` -> SSH `/var/www/.../dkenterprises.animazon.in` -> `git pull origin main && php artisan optimize:clear`

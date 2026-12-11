@@ -699,6 +699,7 @@ Route::group(['middleware' => ['common', 'auth', 'active', 'legacy.company']], f
             Route::post('payment-gateways/update', 'gatewayUpdate')->name('setting.gateway.update');
             Route::get('hrm_setting', 'hrmSetting')->name('setting.hrm');
             Route::post('hrm_setting_store', 'hrmSettingStore')->name('setting.hrmStore');
+            Route::post('hrm_geofence_store', 'hrmGeofenceStore')->name('setting.hrmGeofenceStore');
             Route::post('mail_setting_store', 'mailSettingStore')->name('setting.mailStore');
             Route::post('sms_setting_store', 'smsSettingStore')->name('setting.smsStore');
             Route::get('pos_setting', 'posSetting')->name('setting.pos');
@@ -974,6 +975,8 @@ Route::group(['middleware' => ['common', 'auth', 'active', 'legacy.company']], f
         Route::get('fleet/tracking', 'fleetTracking')->name('fleet.tracking');
         Route::get('fleet/telematics/live', 'fleetTelematicsLive')->name('fleet.telematics.live');
         Route::post('fleet/telematics/ping', 'fleetTelematicsPing')->name('fleet.telematics.ping');
+        Route::get('fleet/tracks', 'fleetTrackHistory')->name('fleet.tracks.history');
+        Route::get('fleet/tracks/export', 'fleetTrackExportCsv')->name('fleet.tracks.export');
     });
 
     // Module: Cafe & Bakery Operations

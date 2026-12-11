@@ -395,8 +395,8 @@ void main() {
       Brightness.light,
     );
     expect(find.text('Quick Actions (+ New)'), findsOneWidget);
+    expect(find.text('Fast'), findsOneWidget);
     expect(find.text('Order'), findsOneWidget);
-    expect(find.text('Deliver'), findsOneWidget);
     expect(find.byType(RippleMenuTileCard), findsNWidgets(8));
     expect(
       tester.getSize(find.byType(RippleMenuTileCard).first).height,

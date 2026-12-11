@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'core/gps/gps_enforcement_gate.dart';
 import 'core/notifications/push_notification_service.dart';
 import 'core/providers.dart';
 import 'core/routing/app_router.dart';
@@ -132,6 +133,9 @@ class _DkEnterprisesAppState extends ConsumerState<DkEnterprisesApp> {
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       routerConfig: router,
+      builder: (context, child) => GpsEnforcementGate(
+        child: child ?? const SizedBox.shrink(),
+      ),
     );
   }
 }

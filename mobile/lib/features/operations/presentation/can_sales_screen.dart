@@ -17,8 +17,14 @@ typedef CanGpsFetcher = Future<({double lat, double lng, bool isMocked})?> Funct
 class CanSalesScreen extends ConsumerStatefulWidget {
   final CanGpsFetcher? gpsFetcher;
   final Map<String, dynamic>? initialOrder;
+  final bool strictAntiCheat;
 
-  const CanSalesScreen({super.key, this.gpsFetcher, this.initialOrder});
+  const CanSalesScreen({
+    super.key,
+    this.gpsFetcher,
+    this.initialOrder,
+    this.strictAntiCheat = false,
+  });
 
   @override
   ConsumerState<CanSalesScreen> createState() => _CanSalesScreenState();
@@ -27,6 +33,7 @@ class CanSalesScreen extends ConsumerStatefulWidget {
 class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
   final _customerController = TextEditingController();
   final _creditPinController = TextEditingController();
+  final _rateController = TextEditingController(text: '35');
 
   int? _activeOrderId;
   String? _activeOrderNo;
@@ -37,11 +44,17 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
   int _deliveredCans = 0;
   int _returnedEmpties = 0;
   String _selectedCanSize = '20L Can';
-  double _pricePerCan = 0.0;
-  double _masterCustomerRate = 0.0;
-  bool _rateLocked = true;
+  double _pricePerCan = 35.0;
+  double _masterCustomerRate = 35.0;
+  bool _rateLocked = false;
   bool _rateOverrideUsed = false;
   String? _overridePin;
+  bool _initialOrderHadExplicitRate = false;
+  bool _companyStrictAntiCheat = false;
+  bool _companyRequireOrderFirst = false;
+  bool _showExtraItemPicker = false;
+  bool _showAdjustments = false;
+  int? _routeId;
 
   // Bakery / Biscuit Van Supply Mode (Tata Ace EV & Tata Ace Diesel)
   bool _isBakeryMode = false;
@@ -95,9 +108,32 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
     _captureGpsFix();
   }
 
+  bool get _isStrictAntiCheat => widget.strictAntiCheat || _companyStrictAntiCheat;
+
+  String _formatRate(double rate) =>
+      rate % 1 == 0 ? rate.toStringAsFixed(0) : rate.toStringAsFixed(2);
+
+  void _syncRateText(double rate) {
+    final formatted = rate > 0 ? _formatRate(rate) : '';
+    if (_rateController.text.trim() != formatted) {
+      _rateController.value = TextEditingValue(
+        text: formatted,
+        selection: TextSelection.collapsed(offset: formatted.length),
+      );
+    }
+  }
+
   void _applyInitialOrder(Map<String, dynamic>? order) {
     if (order == null || order.isEmpty) return;
-    _activeOrderId = int.tryParse((order['order_id'] ?? order['id'] ?? '').toString());
+    final explicitOrderId = int.tryParse((order['order_id'] ?? '').toString());
+    final looksLikeOrder = order['order_no'] != null ||
+        order['delivery_no'] != null ||
+        order['ordered_cans'] != null;
+    if (explicitOrderId != null && explicitOrderId > 0) {
+      _activeOrderId = explicitOrderId;
+    } else if (looksLikeOrder && order['customer_id'] == null) {
+      _activeOrderId = int.tryParse((order['id'] ?? '').toString());
+    }
     _activeOrderNo = (order['order_no'] ?? order['delivery_no'])?.toString();
     _activeOrderStatus = (order['status'] ?? (_activeOrderId != null ? 'ordered' : '')).toString().toLowerCase();
     final qty = int.tryParse((order['ordered_cans'] ?? order['cans_delivered'] ?? 0).toString()) ?? 0;
@@ -108,6 +144,11 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
     final cid = int.tryParse((order['customer_id'] ?? '').toString());
     if (cid != null && cid > 0) {
       _selectedCustomerId = cid;
+    } else if (!looksLikeOrder && order['id'] != null) {
+      final fallbackCid = int.tryParse((order['id'] ?? '').toString());
+      if (fallbackCid != null && fallbackCid > 0) {
+        _selectedCustomerId = fallbackCid;
+      }
     }
     final cname = (order['customer_name'] ?? order['name'])?.toString();
     if (cname != null && cname.isNotEmpty) {
@@ -117,6 +158,8 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
     if (rate > 0) {
       _masterCustomerRate = rate;
       _pricePerCan = rate;
+      _initialOrderHadExplicitRate = true;
+      _syncRateText(rate);
     }
     final size = order['can_size']?.toString().trim();
     if (size != null && size.isNotEmpty) {
@@ -150,6 +193,7 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
       }
       if (_waterCartLines.isNotEmpty) {
         _deliveredCans = 0;
+        _showExtraItemPicker = true;
       }
     }
   }
@@ -163,6 +207,7 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
 
   bool get _requiresOrderBookingFirst {
     if (!_isDeliveryDriverUser) return false;
+    if (!_companyRequireOrderFirst) return false;
     return _activeOrderId == null &&
         (_activeOrderNo == null || !_activeOrderNo!.startsWith('ORD-'));
   }
@@ -212,11 +257,14 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
         _gstin = m['gstin']?.toString() ?? _gstin;
         _upiVpa = m['upi_vpa']?.toString() ?? _upiVpa;
         _managerOverridePin = m['manager_override_pin']?.toString() ?? _managerOverridePin;
+        _companyStrictAntiCheat = m['strict_anti_cheat'] == true;
+        _companyRequireOrderFirst = m['require_order_first'] == true;
         final depRate = double.tryParse((m['jar_deposit_rate'] ?? 0).toString()) ?? 0.0;
         if (depRate > 0) _jarDepositRate = depRate;
         final veh = m['vehicle'];
         if (veh is Map) {
           _vehicleNumber = veh['vehicle_number']?.toString() ?? _vehicleNumber;
+          _routeId = int.tryParse((veh['id'] ?? '').toString()) ?? _routeId;
         }
         final inv = m['can_inventory'];
         if (inv is Map) {
@@ -255,15 +303,17 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
           }
         }
         if (matched != null) {
-          _applySelectedCustomer(matched);
+          _applySelectedCustomer(matched, preserveExistingRate: _initialOrderHadExplicitRate);
         } else if (_selectedCustomerId == null) {
           _applySelectedCustomer(_customers.first);
         }
+      } else {
+        _rateLocked = _isStrictAntiCheat && _masterCustomerRate > 0;
       }
     });
   }
 
-  void _applySelectedCustomer(Map<String, dynamic> c) {
+  void _applySelectedCustomer(Map<String, dynamic> c, {bool preserveExistingRate = false}) {
     _selectedCustomerId = int.tryParse((c['id'] ?? '').toString());
     _customerController.text = c['name']?.toString() ?? '';
     _selectedCustomerQr = c['shop_qr_code']?.toString() ?? c['qr_code']?.toString();
@@ -273,10 +323,13 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
           (c['master_can_rate'] ?? c['can_rate'] ?? c['unit_price'] ?? 0).toString(),
         ) ??
         0.0;
-    _masterCustomerRate = master > 0 ? master : 0.0;
-    _pricePerCan = _masterCustomerRate;
+    _masterCustomerRate = master > 0 ? master : 35.0;
+    if (!preserveExistingRate || _pricePerCan <= 0) {
+      _pricePerCan = _masterCustomerRate;
+    }
+    _syncRateText(_pricePerCan);
     _priceTier = c['price_tier']?.toString() ?? c['customer_type']?.toString() ?? 'Customer Rate';
-    _rateLocked = _masterCustomerRate > 0;
+    _rateLocked = _isStrictAntiCheat && _masterCustomerRate > 0;
     _rateOverrideUsed = false;
     _overridePin = null;
     _qrVerified = false;
@@ -427,11 +480,12 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
   void dispose() {
     _customerController.dispose();
     _creditPinController.dispose();
+    _rateController.dispose();
     super.dispose();
   }
 
   Future<void> _selectRateSlab(double rate, String tierLabel) async {
-    if (_rateLocked && _masterCustomerRate > 0 && rate < _masterCustomerRate - 0.01) {
+    if (_isStrictAntiCheat && _rateLocked && _masterCustomerRate > 0 && rate < _masterCustomerRate - 0.01) {
       final approvedPin = await showDialog<String>(
         context: context,
         builder: (ctx) => _RateOverridePinDialog(
@@ -444,13 +498,14 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
       if (approvedPin == null || !mounted) return;
       setState(() {
         _pricePerCan = rate;
+        _syncRateText(rate);
         _priceTier = tierLabel;
         _rateOverrideUsed = true;
         _overridePin = approvedPin;
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Rate overridden to ₹${rate.toStringAsFixed(0)} ($tierLabel) · Owner notification logged.'),
+          content: Text('Rate overridden to ₹${_formatRate(rate)} ($tierLabel) · Owner notification logged.'),
           backgroundColor: AppColors.warning,
         ),
       );
@@ -459,42 +514,13 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
 
     setState(() {
       _pricePerCan = rate;
+      _syncRateText(rate);
       _priceTier = tierLabel;
-      if (_masterCustomerRate <= 0 || rate >= _masterCustomerRate) {
+      if (!_isStrictAntiCheat || _masterCustomerRate <= 0 || rate >= _masterCustomerRate) {
         _rateOverrideUsed = false;
         _overridePin = null;
       }
     });
-  }
-
-  Future<void> _openCustomRateDialog() async {
-    final ctrl = TextEditingController(
-      text: _pricePerCan > 0 ? _pricePerCan.toStringAsFixed(0) : '',
-    );
-    final raw = await showDialog<double>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Set Per-Can Rate'),
-        content: TextField(
-          controller: ctrl,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: const InputDecoration(labelText: 'Rate per Can / Unit (₹)'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(null), child: const Text('Cancel')),
-          ElevatedButton(
-            onPressed: () {
-              final v = double.tryParse(ctrl.text.trim());
-              if (v != null && v > 0) Navigator.of(ctx).pop(v);
-            },
-            child: const Text('Apply'),
-          ),
-        ],
-      ),
-    );
-    ctrl.dispose();
-    if (raw == null || !mounted) return;
-    await _selectRateSlab(raw, 'Custom Rate');
   }
 
   Future<void> _openShopQrVerificationDialog() async {
@@ -722,7 +748,8 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
     );
     rateCtrl.dispose();
     if (newRate == null || !mounted) return;
-    if (_rateLocked &&
+    if (_isStrictAntiCheat &&
+        _rateLocked &&
         _masterCustomerRate > 0 &&
         cur.size.toLowerCase().contains('20l') &&
         newRate < _masterCustomerRate - 0.01) {
@@ -1166,7 +1193,7 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
       return;
     }
 
-    if (_paymentMode == 'Credit' && _creditPinController.text.trim().length < 4) {
+    if (_isStrictAntiCheat && _paymentMode == 'Credit' && _creditPinController.text.trim().length < 4) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Enter 4-digit Customer Credit Confirmation PIN first.'),
@@ -1176,7 +1203,7 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
       return;
     }
 
-    if (!_isBakeryMode && _emptyDeficit > 0 && !_emptyJarPhotoVerified) {
+    if (_isStrictAntiCheat && !_isBakeryMode && _emptyDeficit > 0 && !_emptyJarPhotoVerified) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Verify timestamped empty jar stack photo for unreturned jars.'),
@@ -1194,13 +1221,17 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
 
     final isPendingUpi = _paymentMode == 'UPI' && _upiVerificationStatus == 'pending_verification';
     final effectivePaidAmount = (_paymentMode == 'Credit' || isPendingUpi) ? 0.0 : _totalBill;
+    final trimmedCreditPin = _creditPinController.text.trim();
 
     final payload = {
       if (_activeOrderId != null) 'order_id': _activeOrderId,
       if (_activeOrderNo != null && _activeOrderNo!.startsWith('ORD-')) 'client_order_ref': _activeOrderNo,
+      if (_routeId != null) 'route_id': _routeId,
       if (_orderedCans > 0) 'ordered_cans': _orderedCans,
       if (_selectedCustomerId != null) 'customer_id': _selectedCustomerId,
       'customer_name': _customerController.text.trim(),
+      'spot_sale': _activeOrderId == null,
+      if (_activeOrderId == null && _isDeliveryDriverUser) 'order_source': 'mobile_spot_sale',
       'item_category': _isBakeryMode ? 'bakery_supply' : 'water_can',
       if (_isBakeryMode) ...{
         'bakery_items': _bakeryItems
@@ -1250,17 +1281,17 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
       if (_paymentMode == 'UPI' && isPendingUpi) 'claimed_upi_amount': _totalBill,
       if (_paymentMode == 'UPI' && _upiProofRef != null) 'payment_proof_ref': _upiProofRef,
       if (_paymentMode == 'UPI' && _upiUtr != null) 'upi_utr': _upiUtr,
-      'enforce_anti_cheat': true,
+      'enforce_anti_cheat': _isStrictAntiCheat,
       'is_mock_gps': _isMockGps,
       if (_currentLat != null) 'delivery_lat': _currentLat,
       if (_currentLng != null) 'delivery_lng': _currentLng,
       if (_geofenceDistanceM != null) 'geofence_distance_m': _geofenceDistanceM,
       'qr_verified': _qrVerified,
       if (_verifiedQrPayload != null) 'qr_payload': _verifiedQrPayload,
-      'rate_override_used': _rateOverrideUsed,
-      if (_overridePin != null) 'override_pin': _overridePin,
-      'credit_pin_verified': _paymentMode == 'Credit' && _creditPinController.text.trim().length == 4,
-      if (_paymentMode == 'Credit') 'credit_pin': _creditPinController.text.trim(),
+      'rate_override_used': _isStrictAntiCheat ? _rateOverrideUsed : false,
+      if (_isStrictAntiCheat && _overridePin != null) 'override_pin': _overridePin,
+      'credit_pin_verified': _paymentMode == 'Credit' && trimmedCreditPin.length == 4,
+      if (_paymentMode == 'Credit' && trimmedCreditPin.isNotEmpty) 'credit_pin': trimmedCreditPin,
       'whatsapp_alert_sent': _paymentMode == 'Credit' && _sendCreditWhatsappAlert,
       'empty_jar_photo_verified': _isBakeryMode || _emptyJarPhotoVerified || _emptyDeficit == 0,
       if (_emptyJarPhotoRef != null) 'refill_photo': _emptyJarPhotoRef,
@@ -1307,20 +1338,49 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
     }
   }
 
+  void _resetForNextSale() {
+    setState(() {
+      _activeOrderId = null;
+      _activeOrderNo = null;
+      _activeOrderStatus = null;
+      _orderedCans = 0;
+      _deliveredCans = 0;
+      _returnedEmpties = 0;
+      _waterCartLines.clear();
+      _bakeryItems.clear();
+      _extraCharge = 0.0;
+      _discountAmount = 0.0;
+      _adjustmentNote = '';
+      _emptyJarPhotoVerified = false;
+      _emptyJarPhotoRef = null;
+      _upiProofRef = null;
+      _upiUtr = null;
+      _upiVerificationStatus = 'confirmed';
+      _creditPinController.clear();
+      _showExtraItemPicker = false;
+      _showAdjustments = false;
+      _initialOrderHadExplicitRate = false;
+    });
+    _fetchCustomersAndManifest();
+  }
+
   Future<void> _showPostSaveDialog({required bool offlineQueued}) async {
+    final unitCount = _isBakeryMode ? _bakeryPiecesDelivered : _totalWaterUnits;
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Row(
           children: [
             Icon(
-              offlineQueued ? Icons.cloud_upload_outlined : Icons.verified_user_rounded,
+              offlineQueued ? Icons.cloud_upload_outlined : Icons.check_circle_rounded,
               color: offlineQueued ? AppColors.warning : AppColors.success,
             ),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                offlineQueued ? 'Queued in Offline Outbox' : '7-Layer Audit Passed',
+                offlineQueued
+                    ? 'Saved Offline (Will Sync)'
+                    : (_isStrictAntiCheat ? '7-Layer Audit Passed' : 'Spot Sale Completed'),
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
               ),
             ),
@@ -1328,8 +1388,10 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
         ),
         content: Text(
           offlineQueued
-              ? 'Delivery saved offline with anti-cheat telemetry & will sync automatically.'
-              : 'Delivery of ${_isBakeryMode ? _bakeryPiecesDelivered : _totalWaterUnits} items (₹${_totalBill.toStringAsFixed(0)} via $_paymentMode) posted to ERP ledger.',
+              ? 'Delivery saved offline & will sync automatically.'
+              : _isBakeryMode
+                  ? 'Delivered $unitCount bakery pcs · ₹${_totalBill.toStringAsFixed(0)} via $_paymentMode.'
+                  : 'Delivered $unitCount full cans · $_returnedEmpties empty collected @ ₹${_formatRate(_effectiveAvgWaterRate)} = ₹${_totalBill.toStringAsFixed(0)} ($_paymentMode).',
           style: const TextStyle(fontSize: 13),
         ),
         actions: [
@@ -1346,6 +1408,13 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
               _openCanPrintStudio(format: PosPrintFormat.thermal58mm);
             },
             child: const Text('Print 58mm Slip'),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              _resetForNextSale();
+            },
+            child: const Text('Next Sale'),
           ),
           ElevatedButton(
             onPressed: () {
@@ -1382,8 +1451,17 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Can Delivery Anti-Cheat POS'),
+        title: Text(
+          _isBakeryMode
+              ? 'Bakery / Biscuit Supply'
+              : (_activeOrderId != null ? 'Close Can Order' : 'Spot Can Sale'),
+        ),
         actions: [
+          IconButton(
+            onPressed: () => setState(() => _isBakeryMode = !_isBakeryMode),
+            tooltip: _isBakeryMode ? 'Switch to Water Cans' : 'Switch to Bakery & Biscuits',
+            icon: Icon(_isBakeryMode ? Icons.water_drop_rounded : Icons.bakery_dining_rounded),
+          ),
           IconButton(
             onPressed: () => _openCanPrintStudio(format: PosPrintFormat.canNeckTag50x38),
             tooltip: 'Print 50x38mm Jar Seal Tag / 58mm Slip',
@@ -1399,137 +1477,200 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
       body: ListView(
         padding: EdgeInsets.all(horizontalPad),
         children: [
-          // 7-Layer Security Banner (GPS + Mock Blocker + Van Stock Conservation)
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: _isMockGps
-                  ? AppColors.danger.withValues(alpha: 0.14)
-                  : (_isGeofenceAlert || _exceedsVanStock)
-                      ? AppColors.warning.withValues(alpha: 0.14)
-                      : AppColors.success.withValues(alpha: 0.10),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
+          // Top Telemetry / Status Banner: Full 7-Layer UI in Strict Mode or Mock GPS, Compact 1-Row Strip otherwise
+          if (_isMockGps || _isStrictAntiCheat)
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
                 color: _isMockGps
-                    ? AppColors.danger
+                    ? AppColors.danger.withValues(alpha: 0.14)
                     : (_isGeofenceAlert || _exceedsVanStock)
-                        ? AppColors.warning
-                        : AppColors.success.withValues(alpha: 0.45),
+                        ? AppColors.warning.withValues(alpha: 0.14)
+                        : AppColors.success.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: _isMockGps
+                      ? AppColors.danger
+                      : (_isGeofenceAlert || _exceedsVanStock)
+                          ? AppColors.warning
+                          : AppColors.success.withValues(alpha: 0.45),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        _isMockGps
+                            ? Icons.gpp_bad_rounded
+                            : (_qrVerified || !_isGeofenceAlert)
+                                ? Icons.verified_user_rounded
+                                : Icons.location_off_rounded,
+                        color: _isMockGps
+                            ? AppColors.danger
+                            : (_isGeofenceAlert ? AppColors.warning : AppColors.success),
+                        size: 20,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _isMockGps
+                              ? 'FAKE / MOCK GPS DETECTED — DELIVERY BLOCKED'
+                              : _qrVerified
+                                  ? 'Shop Wall QR Verified ($_verifiedQrPayload)'
+                                  : _geofenceDistanceM != null
+                                      ? (_isGeofenceAlert
+                                          ? 'Outside Shop Geofence (${_geofenceDistanceM!.toStringAsFixed(0)}m > ${_customerAllowedRadius.toStringAsFixed(0)}m) — Scan Wall QR'
+                                          : 'GPS Geofence Verified (${_geofenceDistanceM!.toStringAsFixed(0)}m from shop)')
+                                      : (_currentLat != null
+                                          ? 'Live GPS Fixed (${_currentLat!.toStringAsFixed(4)}, ${_currentLng!.toStringAsFixed(4)})'
+                                          : '7-Layer Anti-Cheat Active · Ready for GPS/QR'),
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: _isMockGps
+                                ? AppColors.danger
+                                : (_isGeofenceAlert ? AppColors.warning : AppColors.success),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: _exceedsVanStock
+                              ? AppColors.danger.withValues(alpha: 0.16)
+                              : Colors.black.withValues(alpha: 0.05),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          'Van Full Left: $_vanRemainingCans / $_vanLoadedCans cans'
+                          '${_exceedsVanStock ? ' (EXCEEDS LOAD!)' : ''}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: _exceedsVanStock ? AppColors.danger : textCol,
+                          ),
+                        ),
+                      ),
+                      ActionChip(
+                        avatar: _isFetchingGps
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.my_location_rounded, size: 15),
+                        label: const Text('GPS Check', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                        onPressed: _isFetchingGps ? null : _captureGpsFix,
+                      ),
+                      ActionChip(
+                        avatar: const Icon(Icons.qr_code_scanner_rounded, size: 15),
+                        label: Text(
+                          _qrVerified ? 'QR Verified' : 'Scan Wall QR',
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                        ),
+                        onPressed: _openShopQrVerificationDialog,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            )
+          else
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: _exceedsVanStock
+                    ? AppColors.warning.withValues(alpha: 0.12)
+                    : AppColors.aquaPrimary.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: _exceedsVanStock
+                      ? AppColors.warning.withValues(alpha: 0.4)
+                      : AppColors.aquaPrimary.withValues(alpha: 0.25),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    _currentLat != null ? Icons.gps_fixed_rounded : Icons.local_shipping_rounded,
+                    size: 16,
+                    color: _exceedsVanStock ? AppColors.warning : AppColors.aquaPrimary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Van Left: $_vanRemainingCans cans${_exceedsVanStock ? ' · Above Load' : ''}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: _exceedsVanStock ? AppColors.warning : textCol,
+                      ),
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: _isFetchingGps ? null : _captureGpsFix,
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    icon: _isFetchingGps
+                        ? const SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Icon(
+                            Icons.my_location_rounded,
+                            size: 14,
+                            color: _currentLat != null ? AppColors.success : mutedCol,
+                          ),
+                    label: Text(
+                      _currentLat != null ? 'GPS OK' : 'GPS Check',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: _currentLat != null ? AppColors.success : mutedCol,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      _isMockGps
-                          ? Icons.gpp_bad_rounded
-                          : (_qrVerified || !_isGeofenceAlert)
-                              ? Icons.verified_user_rounded
-                              : Icons.location_off_rounded,
-                      color: _isMockGps
-                          ? AppColors.danger
-                          : (_isGeofenceAlert ? AppColors.warning : AppColors.success),
-                      size: 20,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        _isMockGps
-                            ? 'FAKE / MOCK GPS DETECTED — DELIVERY BLOCKED'
-                            : _qrVerified
-                                ? 'Shop Wall QR Verified ($_verifiedQrPayload)'
-                                : _geofenceDistanceM != null
-                                    ? (_isGeofenceAlert
-                                        ? 'Outside Shop Geofence (${_geofenceDistanceM!.toStringAsFixed(0)}m > ${_customerAllowedRadius.toStringAsFixed(0)}m) — Scan Wall QR'
-                                        : 'GPS Geofence Verified (${_geofenceDistanceM!.toStringAsFixed(0)}m from shop)')
-                                    : (_currentLat != null
-                                        ? 'Live GPS Fixed (${_currentLat!.toStringAsFixed(4)}, ${_currentLng!.toStringAsFixed(4)})'
-                                        : '7-Layer Anti-Cheat Active · Ready for GPS/QR'),
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          color: _isMockGps
-                              ? AppColors.danger
-                              : (_isGeofenceAlert ? AppColors.warning : AppColors.success),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: _exceedsVanStock
-                            ? AppColors.danger.withValues(alpha: 0.16)
-                            : Colors.black.withValues(alpha: 0.05),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        'Van Full Left: $_vanRemainingCans / $_vanLoadedCans cans'
-                        '${_exceedsVanStock ? ' (EXCEEDS LOAD!)' : ''}',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          color: _exceedsVanStock ? AppColors.danger : textCol,
-                        ),
-                      ),
-                    ),
-                    ActionChip(
-                      avatar: _isFetchingGps
-                          ? const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.my_location_rounded, size: 15),
-                      label: const Text('GPS Check', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
-                      onPressed: _isFetchingGps ? null : _captureGpsFix,
-                    ),
-                    ActionChip(
-                      avatar: const Icon(Icons.qr_code_scanner_rounded, size: 15),
-                      label: Text(
-                        _qrVerified ? 'QR Verified' : 'Scan Wall QR',
-                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
-                      ),
-                      onPressed: _openShopQrVerificationDialog,
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
 
-          // Top Mode Switch: Water Cans vs Bakery & Biscuits (Van Supply)
-          SizedBox(
-            width: double.infinity,
-            child: SegmentedButton<bool>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment<bool>(
-                  value: false,
-                  icon: Icon(Icons.water_drop_rounded, size: 16),
-                  label: Text('Water Cans', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                ),
-                ButtonSegment<bool>(
-                  value: true,
-                  icon: Icon(Icons.bakery_dining_rounded, size: 16),
-                  label: Text('Bakery & Biscuits (Van)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                ),
-              ],
-              selected: {_isBakeryMode},
-              onSelectionChanged: (sel) => setState(() => _isBakeryMode = sel.first),
+          if (_isBakeryMode) ...[
+            SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<bool>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment<bool>(
+                    value: false,
+                    icon: Icon(Icons.water_drop_rounded, size: 16),
+                    label: Text('Water Cans', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                  ),
+                  ButtonSegment<bool>(
+                    value: true,
+                    icon: Icon(Icons.bakery_dining_rounded, size: 16),
+                    label: Text('Bakery & Biscuits (Van)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                  ),
+                ],
+                selected: {_isBakeryMode},
+                onSelectionChanged: (sel) => setState(() => _isBakeryMode = sel.first),
+              ),
             ),
-          ),
-          const SizedBox(height: 14),
+            const SizedBox(height: 12),
+          ],
 
           if (_activeOrderId != null || (_activeOrderNo != null && _activeOrderNo!.startsWith('ORD-'))) ...[
             Container(
@@ -1624,20 +1765,20 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
             const SizedBox(height: 14),
           ],
 
-          // Customer Picker & Master Customer Rate Lock
+          // Customer Picker (& Master Rate Lock badge only in strict mode)
           Builder(
             builder: (context) {
               final skin = RippleSkin.of(context);
               return Card(
                 child: Padding(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(14),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
                         children: [
                           Container(
-                            padding: const EdgeInsets.all(8),
+                            padding: const EdgeInsets.all(7),
                             decoration: BoxDecoration(
                               color: skin.primary.withValues(alpha: 0.12),
                               borderRadius: BorderRadius.circular(10),
@@ -1646,115 +1787,93 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
                           ),
                           const SizedBox(width: 10),
                           Expanded(
-                            child: Text('Customer Party', style: AppTypography.label.copyWith(color: textCol, fontWeight: FontWeight.w700)),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: _rateOverrideUsed
-                                  ? AppColors.warning.withValues(alpha: 0.16)
-                                  : skin.primary.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
                             child: Text(
-                              _rateOverrideUsed
-                                  ? 'PIN OVERRIDE · ₹${_pricePerCan.toStringAsFixed(0)}'
-                                  : 'RATE LOCKED · ₹${_masterCustomerRate.toStringAsFixed(0)}',
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w800,
-                                color: _rateOverrideUsed ? AppColors.warning : skin.primary,
-                              ),
+                              'Customer',
+                              style: AppTypography.label.copyWith(color: textCol, fontWeight: FontWeight.w700),
                             ),
                           ),
+                          if (_isStrictAntiCheat)
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: _rateOverrideUsed
+                                    ? AppColors.warning.withValues(alpha: 0.16)
+                                    : skin.primary.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                _rateOverrideUsed
+                                    ? 'PIN OVERRIDE · ₹${_pricePerCan.toStringAsFixed(0)}'
+                                    : 'RATE LOCKED · ₹${_masterCustomerRate.toStringAsFixed(0)}',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                  color: _rateOverrideUsed ? AppColors.warning : skin.primary,
+                                ),
+                              ),
+                            )
+                          else if (_customers.isNotEmpty)
+                            Text(
+                              '${_customers.length} shops',
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: mutedCol),
+                            ),
                         ],
                       ),
-                  const SizedBox(height: 8),
-                  if (_customers.isNotEmpty) ...[
-                    DropdownButtonFormField<int>(
-                      value: _customers.any(
-                              (c) => int.tryParse((c['id'] ?? '').toString()) == _selectedCustomerId)
-                          ? _selectedCustomerId
-                          : null,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Select Route Stop',
-                        prefixIcon: Icon(Icons.storefront_rounded, size: 20),
-                      ),
-                      items: _customers
-                          .map((c) {
-                            final id = int.tryParse((c['id'] ?? 0).toString()) ?? 0;
-                            final held = c['cans_held'] ?? 0;
-                            return DropdownMenuItem<int>(
-                              value: id,
-                              child: Text(
-                                '${c['name']} ($held jars held)',
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            );
-                          })
-                          .toList(),
-                      onChanged: (id) {
-                        if (id == null) return;
-                        for (final c in _customers) {
-                          if (int.tryParse((c['id'] ?? '').toString()) == id) {
-                            setState(() => _applySelectedCustomer(c));
-                            break;
-                          }
-                        }
-                      },
-                    ),
-                    const SizedBox(height: 10),
-                  ],
-                  TextFormField(
-                    controller: _customerController,
-                    decoration: const InputDecoration(
-                      labelText: 'Customer Name / Spot Drop',
-                      prefixIcon: Icon(Icons.person_pin_circle_rounded, size: 20),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      if (_masterCustomerRate > 0 &&
-                          !_rateSlabs.any((s) => (s.rate - _masterCustomerRate).abs() < 0.01))
-                        ChoiceChip(
-                          selected: (_pricePerCan - _masterCustomerRate).abs() < 0.01,
-                          label: Text(
-                            'Master Rate ₹${_masterCustomerRate.toStringAsFixed(0)}',
-                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                      const SizedBox(height: 10),
+                      if (_customers.isNotEmpty) ...[
+                        DropdownButtonFormField<int>(
+                          value: _customers.any(
+                                  (c) => int.tryParse((c['id'] ?? '').toString()) == _selectedCustomerId)
+                              ? _selectedCustomerId
+                              : null,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Select Customer / Route Stop',
+                            prefixIcon: Icon(Icons.storefront_rounded, size: 20),
                           ),
-                          onSelected: (_) => _selectRateSlab(_masterCustomerRate, 'Master Rate'),
+                          items: _customers
+                              .map((c) {
+                                final id = int.tryParse((c['id'] ?? 0).toString()) ?? 0;
+                                final held = c['cans_held'] ?? 0;
+                                final custRate = double.tryParse(
+                                      (c['master_can_rate'] ?? c['can_rate'] ?? 35).toString(),
+                                    ) ??
+                                    35.0;
+                                return DropdownMenuItem<int>(
+                                  value: id,
+                                  child: Text(
+                                    '${c['name']} ($held empty · ₹${custRate.toStringAsFixed(0)})',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                );
+                              })
+                              .toList(),
+                          onChanged: (id) {
+                            if (id == null) return;
+                            for (final c in _customers) {
+                              if (int.tryParse((c['id'] ?? '').toString()) == id) {
+                                setState(() => _applySelectedCustomer(c));
+                                break;
+                              }
+                            }
+                          },
                         ),
-                      ..._rateSlabs.map(
-                        (s) => ChoiceChip(
-                          selected: (_pricePerCan - s.rate).abs() < 0.01,
-                          label: Text(
-                            '${s.label} ₹${s.rate.toStringAsFixed(0)}',
-                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
-                          ),
-                          onSelected: (_) => _selectRateSlab(s.rate, s.label),
+                        const SizedBox(height: 10),
+                      ],
+                      TextFormField(
+                        controller: _customerController,
+                        decoration: const InputDecoration(
+                          labelText: 'Customer Name / Spot Drop',
+                          prefixIcon: Icon(Icons.person_pin_circle_rounded, size: 20),
                         ),
-                      ),
-                      ActionChip(
-                        avatar: const Icon(Icons.edit_rounded, size: 15),
-                        label: Text(
-                          _pricePerCan > 0 ? 'Set Rate (₹${_pricePerCan.toStringAsFixed(0)})' : 'Set Rate',
-                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
-                        ),
-                        onPressed: _openCustomRateDialog,
                       ),
                     ],
                   ),
-                ],
-              ),
-            ),
+                ),
               );
             },
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
 
           if (_isBakeryMode) ...[
             // Bakery & Biscuits Van Supply Card (Tata Ace EV & Tata Ace Diesel)
@@ -1908,20 +2027,21 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
             ),
             const SizedBox(height: 16),
           ] else ...[
-            // Big Stepper + Multi-Product Water Cart: Delivered Full Cans & Products
+            // Unified Core Spot Sale Card: Full Cans + Empty Returned + Editable Rate + Collapsible Extra Items
             Builder(
               builder: (context) {
                 final skin = RippleSkin.of(context);
+                final defaultQuickRates = <double>[20.0, 25.0, 30.0, 35.0];
                 return Card(
                   child: Padding(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.all(14),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
                           children: [
                             Container(
-                              padding: const EdgeInsets.all(8),
+                              padding: const EdgeInsets.all(7),
                               decoration: BoxDecoration(
                                 color: skin.primary.withValues(alpha: 0.12),
                                 borderRadius: BorderRadius.circular(10),
@@ -1933,255 +2053,103 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text('Delivered Full Cans & Items', style: AppTypography.section.copyWith(color: textCol)),
+                                  Text(
+                                    '$_selectedCanSize Delivery & Empty Return',
+                                    style: AppTypography.section.copyWith(color: textCol),
+                                  ),
                                   if (_waterCartLines.isNotEmpty)
                                     Text(
-                                      '${_waterCartLines.length} added · $_totalWaterUnits total units · ₹${_waterSubtotal.toStringAsFixed(0)}',
+                                      '${_waterCartLines.length} extra items · $_totalWaterUnits total units',
                                       style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: mutedCol),
                                     ),
                                 ],
                               ),
                             ),
-                            InkWell(
-                              onTap: _openCustomRateDialog,
-                              borderRadius: BorderRadius.circular(8),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                                decoration: BoxDecoration(
-                                  color: skin.primary.withValues(alpha: 0.12),
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: skin.primary.withValues(alpha: 0.25)),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      '₹${_pricePerCan.toStringAsFixed(0)} / unit',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.bold,
-                                        color: skin.primary,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Icon(Icons.edit_rounded, size: 12, color: skin.primary),
-                                  ],
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: skin.primary.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                '₹${_waterSubtotal.toStringAsFixed(0)}',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w900,
+                                  color: skin.primary,
                                 ),
                               ),
                             ),
                           ],
                         ),
-                        const Divider(height: 24),
-                        WaterContainerSizeSelector(
-                          selectedSize: _selectedCanSize,
-                          onChanged: (size) {
-                            final matched = _catalogProducts.cast<Map<String, dynamic>?>().firstWhere(
-                                  (p) => p != null && (p['name']?.toString().toLowerCase() == size.toLowerCase()),
-                                  orElse: () => null,
-                                );
-                            final catPrice = matched != null
-                                ? double.tryParse((matched['price'] ?? 0).toString()) ?? 0.0
-                                : 0.0;
-                            setState(() {
-                              _selectedCanSize = size;
-                              if (size.toLowerCase().contains('20l') && _masterCustomerRate > 0) {
-                                _pricePerCan = _masterCustomerRate;
-                              } else if (catPrice > 0) {
-                                _pricePerCan = catPrice;
-                              }
-                            });
-                          },
-                        ),
-                        if (_catalogProducts.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(
-                              children: _catalogProducts.take(8).map((p) {
-                                final pName = p['name']?.toString() ?? 'Item';
-                                final pPrice = double.tryParse((p['price'] ?? 0).toString()) ?? 0.0;
-                                return Padding(
-                                  padding: const EdgeInsets.only(right: 6),
-                                  child: ActionChip(
-                                    avatar: Icon(Icons.add_shopping_cart_rounded, size: 14, color: skin.primary),
-                                    label: Text(
-                                      pPrice > 0 ? '$pName (₹${pPrice.toStringAsFixed(0)})' : pName,
-                                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
-                                    ),
-                                    onPressed: () {
-                                      setState(() {
-                                        _selectedCanSize = pName;
-                                        if (pPrice > 0) _pricePerCan = pPrice;
-                                        if (_deliveredCans == 0) _deliveredCans = 1;
-                                      });
-                                    },
-                                  ),
-                                );
-                              }).toList(),
-                            ),
-                          ),
-                        ],
-                        const SizedBox(height: 16),
+                        const SizedBox(height: 12),
+
+                        // 1. Full Cans Delivered
                         ScrollableHeroCounter(
                           value: _deliveredCans,
                           min: 0,
                           max: 9999,
-                          unitLabel: 'Delivered $_selectedCanSize',
+                          unitLabel: 'Full Cans Delivered ($_selectedCanSize)',
                           onChanged: (v) => setState(() => _deliveredCans = v),
                         ),
-                        const SizedBox(height: 12),
-                        SizedBox(
-                          width: double.infinity,
-                          child: OutlinedButton.icon(
-                            onPressed: _commitActiveWaterLineToCart,
-                            icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
-                            label: Text(
-                              _waterCartLines.isEmpty
-                                  ? 'Add to Multi-Product Bill (Sell More SKUs)'
-                                  : 'Add $_selectedCanSize & Select Next Product',
-                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
-                            ),
+                        const SizedBox(height: 8),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [1, 2, 5, 8, 10, 15, 20].map((q) {
+                              final selected = _deliveredCans == q;
+                              return Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: ChoiceChip(
+                                  selected: selected,
+                                  label: Text('$q', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                                  onSelected: (_) => setState(() => _deliveredCans = q),
+                                ),
+                              );
+                            }).toList(),
                           ),
                         ),
-                        if (_waterCartLines.isNotEmpty) ...[
-                          const Divider(height: 22),
-                          Text(
-                            'Added Bill Items (${_waterCartLines.length})',
-                            style: AppTypography.label.copyWith(color: textCol),
-                          ),
-                          const SizedBox(height: 8),
-                          ...List.generate(_waterCartLines.length, (idx) {
-                            final wl = _waterCartLines[idx];
-                            final lineTotal = wl.qty * wl.rate;
-                            return Container(
-                              margin: const EdgeInsets.only(bottom: 8),
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: borderCol),
-                              ),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          wl.size,
-                                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: textCol),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        InkWell(
-                                          onTap: () => _editWaterCartLineRate(idx),
-                                          child: Text(
-                                            '${wl.qty} × ₹${wl.rate.toStringAsFixed(0)} = ₹${lineTotal.toStringAsFixed(0)} (Tap rate to edit)',
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w700,
-                                              color: skin.primary,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  IconButton(
-                                    onPressed: () {
-                                      setState(() {
-                                        if (wl.qty > 1) {
-                                          _waterCartLines[idx] = (
-                                            size: wl.size,
-                                            qty: wl.qty - 1,
-                                            rate: wl.rate,
-                                            productId: wl.productId,
-                                          );
-                                        } else {
-                                          _waterCartLines.removeAt(idx);
-                                        }
-                                      });
-                                    },
-                                    icon: const Icon(Icons.remove_circle_outline_rounded, size: 20),
-                                    constraints: const BoxConstraints(),
-                                    padding: const EdgeInsets.all(4),
-                                  ),
-                                  Padding(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                                    child: Text(
-                                      '${wl.qty}',
-                                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: textCol),
-                                    ),
-                                  ),
-                                  IconButton(
-                                    onPressed: () {
-                                      setState(() {
-                                        _waterCartLines[idx] = (
-                                          size: wl.size,
-                                          qty: wl.qty + 1,
-                                          rate: wl.rate,
-                                          productId: wl.productId,
-                                        );
-                                      });
-                                    },
-                                    icon: Icon(Icons.add_circle_outline_rounded, size: 20, color: skin.primary),
-                                    constraints: const BoxConstraints(),
-                                    padding: const EdgeInsets.all(4),
-                                  ),
-                                  IconButton(
-                                    onPressed: () => setState(() => _waterCartLines.removeAt(idx)),
-                                    icon: const Icon(Icons.delete_outline_rounded, size: 19, color: AppColors.danger),
-                                    constraints: const BoxConstraints(),
-                                    padding: const EdgeInsets.all(4),
-                                  ),
-                                ],
-                              ),
-                            );
-                          }),
-                        ],
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-            const SizedBox(height: 16),
+                        const Divider(height: 22),
 
-            // Returned Empties Stepper + Jar Deficit Photo Proof
-            Builder(
-              builder: (context) {
-                return Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(
-                                color: AppColors.success.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: const Icon(Icons.recycling_rounded, color: AppColors.success, size: 18),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text('Returned Empty Jars', style: AppTypography.bodyMedium.copyWith(color: textCol)),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
+                        // 2. Empty Cans Collected right next to Full Cans
                         ScrollableCounterRow(
-                          title: 'Empty Containers Collected',
-                          subtitle: '$_selectedCanSize · Scroll wheel or tap to type',
+                          title: 'Empty Cans Collected',
+                          subtitle: 'Tap Same as Full or enter count',
                           value: _returnedEmpties,
                           onChanged: (v) => setState(() => _returnedEmpties = v),
                           titleColor: textCol,
                         ),
-                        if (_emptyDeficit > 0) ...[
-                          const SizedBox(height: 12),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            ActionChip(
+                              avatar: const Icon(Icons.recycling_rounded, size: 15, color: AppColors.success),
+                              label: Text(
+                                'Same as Full ($_deliveredCans)',
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                              ),
+                              onPressed: () => setState(() => _returnedEmpties = _deliveredCans),
+                            ),
+                            if (_emptyDeficit > 0) ...[
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  '+$_emptyDeficit empty kept at shop',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.warning,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        if (_emptyDeficit > 0 && _isStrictAntiCheat) ...[
+                          const SizedBox(height: 10),
                           Container(
-                            padding: const EdgeInsets.all(12),
+                            padding: const EdgeInsets.all(10),
                             decoration: BoxDecoration(
                               color: AppColors.warning.withValues(alpha: 0.12),
                               borderRadius: BorderRadius.circular(10),
@@ -2222,87 +2190,357 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
                             ),
                           ),
                         ],
+                        const Divider(height: 22),
+
+                        // 3. Inline Editable Rate per Can (No Blocking Popup!)
+                        TextFormField(
+                          controller: _rateController,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(
+                            labelText: 'Rate per Can (₹)',
+                            prefixIcon: Icon(Icons.currency_rupee_rounded, size: 19),
+                            helperText: 'Edit freely or tap quick rate below',
+                          ),
+                          onChanged: (v) {
+                            final parsed = double.tryParse(v.trim());
+                            if (parsed != null && parsed > 0) {
+                              setState(() {
+                                _pricePerCan = parsed;
+                                _priceTier = 'Custom Rate';
+                              });
+                            }
+                          },
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            if (_isStrictAntiCheat) ...[
+                              ..._rateSlabs.map(
+                                (s) => ChoiceChip(
+                                  selected: (_pricePerCan - s.rate).abs() < 0.01,
+                                  label: Text(
+                                    '${s.label} ₹${s.rate.toStringAsFixed(0)}',
+                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                                  ),
+                                  onSelected: (_) => _selectRateSlab(s.rate, s.label),
+                                ),
+                              ),
+                            ] else ...[
+                              ...defaultQuickRates.map(
+                                (r) => ChoiceChip(
+                                  selected: (_pricePerCan - r).abs() < 0.01,
+                                  label: Text(
+                                    '₹${r.toStringAsFixed(0)}',
+                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                                  ),
+                                  onSelected: (_) => _selectRateSlab(r, '₹${r.toStringAsFixed(0)} Rate'),
+                                ),
+                              ),
+                              if (_masterCustomerRate > 0 &&
+                                  !defaultQuickRates.any((r) => (r - _masterCustomerRate).abs() < 0.01))
+                                ChoiceChip(
+                                  selected: (_pricePerCan - _masterCustomerRate).abs() < 0.01,
+                                  label: Text(
+                                    '₹${_formatRate(_masterCustomerRate)}',
+                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                                  ),
+                                  onSelected: (_) => _selectRateSlab(_masterCustomerRate, 'Customer Rate'),
+                                ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+
+                        // 4. Optional Collapsible "+ Add Extra Item" for 500ml / 1L / Case add-ons
+                        if (!_showExtraItemPicker && _waterCartLines.isEmpty)
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              onPressed: () => setState(() => _showExtraItemPicker = true),
+                              icon: const Icon(Icons.add_circle_outline_rounded, size: 17),
+                              label: const Text(
+                                '+ Add Extra Item (500ml / 1L / Bottle Box)',
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                          )
+                        else ...[
+                          const Divider(height: 20),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Extra Items & Sizes',
+                                  style: AppTypography.label.copyWith(color: textCol),
+                                ),
+                              ),
+                              if (_waterCartLines.isEmpty)
+                                TextButton(
+                                  onPressed: () => setState(() {
+                                    _showExtraItemPicker = false;
+                                    _selectedCanSize = '20L Can';
+                                  }),
+                                  child: const Text('Hide', style: TextStyle(fontSize: 11)),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          WaterContainerSizeSelector(
+                            selectedSize: _selectedCanSize,
+                            onChanged: (size) {
+                              final matched = _catalogProducts.cast<Map<String, dynamic>?>().firstWhere(
+                                    (p) => p != null && (p['name']?.toString().toLowerCase() == size.toLowerCase()),
+                                    orElse: () => null,
+                                  );
+                              final catPrice = matched != null
+                                  ? double.tryParse((matched['price'] ?? 0).toString()) ?? 0.0
+                                  : 0.0;
+                              setState(() {
+                                _selectedCanSize = size;
+                                if (size.toLowerCase().contains('20l') && _masterCustomerRate > 0) {
+                                  _pricePerCan = _masterCustomerRate;
+                                  _syncRateText(_pricePerCan);
+                                } else if (catPrice > 0) {
+                                  _pricePerCan = catPrice;
+                                  _syncRateText(_pricePerCan);
+                                }
+                              });
+                            },
+                          ),
+                          if (_catalogProducts.isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: _catalogProducts.take(8).map((p) {
+                                  final pName = p['name']?.toString() ?? 'Item';
+                                  final pPrice = double.tryParse((p['price'] ?? 0).toString()) ?? 0.0;
+                                  return Padding(
+                                    padding: const EdgeInsets.only(right: 6),
+                                    child: ActionChip(
+                                      avatar: Icon(Icons.add_shopping_cart_rounded, size: 14, color: skin.primary),
+                                      label: Text(
+                                        pPrice > 0 ? '$pName (₹${pPrice.toStringAsFixed(0)})' : pName,
+                                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                                      ),
+                                      onPressed: () {
+                                        setState(() {
+                                          _selectedCanSize = pName;
+                                          if (pPrice > 0) {
+                                            _pricePerCan = pPrice;
+                                            _syncRateText(pPrice);
+                                          }
+                                          if (_deliveredCans == 0) _deliveredCans = 1;
+                                        });
+                                      },
+                                    ),
+                                  );
+                                }).toList(),
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              onPressed: _commitActiveWaterLineToCart,
+                              icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+                              label: Text(
+                                _waterCartLines.isEmpty
+                                    ? 'Add to Multi-Product Bill (Sell More SKUs)'
+                                    : 'Add $_selectedCanSize & Select Next Product',
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                              ),
+                            ),
+                          ),
+                          if (_waterCartLines.isNotEmpty) ...[
+                            const Divider(height: 20),
+                            Text(
+                              'Added Bill Items (${_waterCartLines.length})',
+                              style: AppTypography.label.copyWith(color: textCol),
+                            ),
+                            const SizedBox(height: 8),
+                            ...List.generate(_waterCartLines.length, (idx) {
+                              final wl = _waterCartLines[idx];
+                              final lineTotal = wl.qty * wl.rate;
+                              return Container(
+                                margin: const EdgeInsets.only(bottom: 8),
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: borderCol),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            wl.size,
+                                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: textCol),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          InkWell(
+                                            onTap: () => _editWaterCartLineRate(idx),
+                                            child: Text(
+                                              '${wl.qty} × ₹${wl.rate.toStringAsFixed(0)} = ₹${lineTotal.toStringAsFixed(0)} (Tap rate to edit)',
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w700,
+                                                color: skin.primary,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    IconButton(
+                                      onPressed: () {
+                                        setState(() {
+                                          if (wl.qty > 1) {
+                                            _waterCartLines[idx] = (
+                                              size: wl.size,
+                                              qty: wl.qty - 1,
+                                              rate: wl.rate,
+                                              productId: wl.productId,
+                                            );
+                                          } else {
+                                            _waterCartLines.removeAt(idx);
+                                          }
+                                        });
+                                      },
+                                      icon: const Icon(Icons.remove_circle_outline_rounded, size: 20),
+                                      constraints: const BoxConstraints(),
+                                      padding: const EdgeInsets.all(4),
+                                    ),
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                                      child: Text(
+                                        '${wl.qty}',
+                                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: textCol),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      onPressed: () {
+                                        setState(() {
+                                          _waterCartLines[idx] = (
+                                            size: wl.size,
+                                            qty: wl.qty + 1,
+                                            rate: wl.rate,
+                                            productId: wl.productId,
+                                          );
+                                        });
+                                      },
+                                      icon: Icon(Icons.add_circle_outline_rounded, size: 20, color: skin.primary),
+                                      constraints: const BoxConstraints(),
+                                      padding: const EdgeInsets.all(4),
+                                    ),
+                                    IconButton(
+                                      onPressed: () => setState(() => _waterCartLines.removeAt(idx)),
+                                      icon: const Icon(Icons.delete_outline_rounded, size: 19, color: AppColors.danger),
+                                      constraints: const BoxConstraints(),
+                                      padding: const EdgeInsets.all(4),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }),
+                          ],
+                        ],
                       ],
                     ),
                   ),
                 );
               },
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
           ],
 
-          // + Extra (₹) / - Discount (₹) Bill Adjustment Card
+          // Collapsible + Extra (₹) / - Discount (₹) row (kept minimal unless needed)
+          if (!_showAdjustments && _extraCharge == 0 && _discountAmount == 0)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: ActionChip(
+                avatar: const Icon(Icons.tune_rounded, size: 15),
+                label: const Text('+ Extra / Discount', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                onPressed: () => setState(() => _showAdjustments = true),
+              ),
+            )
+          else
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text('Bill Adjustments (+ Extra / - Discount)', style: AppTypography.label.copyWith(color: textCol)),
+                        ),
+                        TextButton(
+                          onPressed: _openAdjustmentDialog,
+                          child: const Text('Custom ₹', style: TextStyle(fontWeight: FontWeight.w800)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        ActionChip(
+                          label: const Text('+₹50 Extra', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                          onPressed: () => setState(() => _extraCharge += 50),
+                        ),
+                        ActionChip(
+                          label: const Text('+₹100 Extra', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                          onPressed: () => setState(() => _extraCharge += 100),
+                        ),
+                        ActionChip(
+                          label: const Text('-₹50 Disc', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                          onPressed: () => setState(() => _discountAmount += 50),
+                        ),
+                        ActionChip(
+                          label: const Text('-₹100 Disc', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                          onPressed: () => setState(() => _discountAmount += 100),
+                        ),
+                        if (_extraCharge > 0 || _discountAmount > 0)
+                          ActionChip(
+                            label: const Text('Reset', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.danger)),
+                            onPressed: () => setState(() {
+                              _extraCharge = 0;
+                              _discountAmount = 0;
+                              _adjustmentNote = '';
+                            }),
+                          ),
+                      ],
+                    ),
+                    if (_extraCharge > 0 || _discountAmount > 0 || _adjustmentNote.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        'Base ₹${_baseSubtotal.toStringAsFixed(0)} · Extra +₹${_extraCharge.toStringAsFixed(0)} · Discount -₹${_discountAmount.toStringAsFixed(0)}'
+                        '${_adjustmentNote.isNotEmpty ? ' · $_adjustmentNote' : ''}',
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: mutedCol),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          const SizedBox(height: 12),
+
+          // Payment Mode + Customer Credit (Non-blocking unless Strict Mode) + UPI QR
           Card(
             child: Padding(
               padding: const EdgeInsets.all(14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text('Bill Adjustments (+ Extra / - Discount)', style: AppTypography.label.copyWith(color: textCol)),
-                      ),
-                      TextButton(
-                        onPressed: _openAdjustmentDialog,
-                        child: const Text('Custom ₹', style: TextStyle(fontWeight: FontWeight.w800)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
-                      ActionChip(
-                        label: const Text('+₹50 Extra', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
-                        onPressed: () => setState(() => _extraCharge += 50),
-                      ),
-                      ActionChip(
-                        label: const Text('+₹100 Extra', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
-                        onPressed: () => setState(() => _extraCharge += 100),
-                      ),
-                      ActionChip(
-                        label: const Text('-₹50 Disc', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
-                        onPressed: () => setState(() => _discountAmount += 50),
-                      ),
-                      ActionChip(
-                        label: const Text('-₹100 Disc', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
-                        onPressed: () => setState(() => _discountAmount += 100),
-                      ),
-                      if (_extraCharge > 0 || _discountAmount > 0)
-                        ActionChip(
-                          label: const Text('Reset', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.danger)),
-                          onPressed: () => setState(() {
-                            _extraCharge = 0;
-                            _discountAmount = 0;
-                            _adjustmentNote = '';
-                          }),
-                        ),
-                    ],
-                  ),
-                  if (_extraCharge > 0 || _discountAmount > 0 || _adjustmentNote.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      'Base ₹${_baseSubtotal.toStringAsFixed(0)} · Extra +₹${_extraCharge.toStringAsFixed(0)} · Discount -₹${_discountAmount.toStringAsFixed(0)}'
-                      '${_adjustmentNote.isNotEmpty ? ' · $_adjustmentNote' : ''}',
-                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: mutedCol),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          // Payment Mode + Customer Credit PIN + Amount-Locked UPI QR
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Payment Collection', style: AppTypography.label.copyWith(color: textCol)),
+                  Text('Payment Mode', style: AppTypography.label.copyWith(color: textCol)),
                   const SizedBox(height: 10),
                   Row(
                     children: [
@@ -2314,12 +2552,14 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
                     ],
                   ),
                   if (_paymentMode == 'Credit') ...[
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 12),
                     Material(
-                      color: AppColors.danger.withValues(alpha: 0.08),
+                      color: (_isStrictAntiCheat ? AppColors.danger : AppColors.warning).withValues(alpha: 0.08),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
-                        side: BorderSide(color: AppColors.danger.withValues(alpha: 0.4)),
+                        side: BorderSide(
+                          color: (_isStrictAntiCheat ? AppColors.danger : AppColors.warning).withValues(alpha: 0.4),
+                        ),
                       ),
                       clipBehavior: Clip.antiAlias,
                       child: Padding(
@@ -2327,12 +2567,14 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
-                              'Credit Approval — Customer PIN Required',
+                            Text(
+                              _isStrictAntiCheat
+                                  ? 'Credit Approval — Customer PIN Required'
+                                  : 'Credit Sale — Added to Customer Balance',
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w800,
-                                color: AppColors.danger,
+                                color: _isStrictAntiCheat ? AppColors.danger : AppColors.warning,
                               ),
                             ),
                             const SizedBox(height: 8),
@@ -2340,10 +2582,12 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
                               controller: _creditPinController,
                               maxLength: 4,
                               keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(
-                                labelText: 'Customer Credit Confirmation PIN',
-                                hintText: '4-digit OTP or customer phone last 4 digits',
-                                prefixIcon: Icon(Icons.pin_rounded, size: 20),
+                              decoration: InputDecoration(
+                                labelText: _isStrictAntiCheat
+                                    ? 'Customer Credit Confirmation PIN'
+                                    : 'Customer PIN (Optional)',
+                                hintText: '4-digit OTP or phone last 4 digits',
+                                prefixIcon: const Icon(Icons.pin_rounded, size: 20),
                               ),
                             ),
                             SwitchListTile(
@@ -2352,7 +2596,7 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
                               value: _sendCreditWhatsappAlert,
                               onChanged: (v) => setState(() => _sendCreditWhatsappAlert = v),
                               title: const Text(
-                                'Trigger Instant Owner + Shopkeeper WhatsApp/SMS Alert',
+                                'Notify Owner & Customer (WhatsApp/SMS)',
                                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                               ),
                             ),
@@ -2482,6 +2726,11 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
                         color: isDark ? AppColors.primaryDark : AppColors.primary,
                       ),
                     ),
+                    if (!_isBakeryMode && _totalWaterUnits > 0)
+                      Text(
+                        '$_totalWaterUnits × ₹${_formatRate(_effectiveAvgWaterRate)} · $_returnedEmpties empty',
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: mutedCol),
+                      ),
                   ],
                 ),
               ),
@@ -2504,7 +2753,7 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
                             : ((_activeOrderId != null ||
                                     (_activeOrderNo != null && _activeOrderNo!.startsWith('ORD-')))
                                 ? 'Close & Deliver Order'
-                                : 'Print & Save Ticket'),
+                                : 'Complete Spot Sale'),
                       ),
               ),
             ],

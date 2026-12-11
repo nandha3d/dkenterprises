@@ -139,7 +139,30 @@
             </span>
         </div>
 
-        <div class="d-flex align-items-center gap-2">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <div class="d-flex align-items-center bg-white border rounded px-2 py-1 mr-1" style="gap: 6px;">
+                <input type="date" id="audit-track-date" class="form-control form-control-sm" value="{{ date('Y-m-d') }}" style="height: 28px; width: 132px;">
+                <select id="audit-track-vehicle" class="form-control form-control-sm" style="height: 28px; min-width: 170px;">
+                    @foreach($tankers as $tanker)
+                        <option value="tanker:{{ $tanker->id }}">Tanker · {{ $tanker->vehicle_number }}</option>
+                    @endforeach
+                    @foreach($canRoutes as $route)
+                        <option value="route:{{ $route->id }}">Route · {{ $route->route_name }} ({{ $route->vehicle_no }})</option>
+                    @endforeach
+                </select>
+                <button type="button" class="btn btn-sm btn-primary font-weight-bold" id="btn-load-track">
+                    <i class="fa fa-history mr-1"></i> Load Route
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-success font-weight-bold" id="btn-replay-track" disabled>
+                    <i class="fa fa-play mr-1"></i> Replay
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-secondary font-weight-bold" id="btn-clear-track" style="display:none;">
+                    <i class="fa fa-times"></i>
+                </button>
+                <a href="#" class="btn btn-sm btn-outline-dark font-weight-bold" id="btn-export-track-csv">
+                    <i class="fa fa-download mr-1"></i> CSV
+                </a>
+            </div>
             <button type="button" class="btn btn-sm btn-outline-info font-weight-bold" id="btn-simulate-movement">
                 <i class="fa fa-play mr-1"></i> Simulate Fleet Movement
             </button>
@@ -220,6 +243,11 @@
                             Sites ({{ $customers->count() }})
                         </a>
                     </li>
+                    <li class="nav-item">
+                        <a class="nav-link py-1 px-2 font-weight-bold" style="font-size: 11px;" id="tab-audit-btn" data-toggle="pill" href="#tab-audit">
+                            Route Audit
+                        </a>
+                    </li>
                 </ul>
             </div>
 
@@ -238,9 +266,10 @@
                         <div class="text-muted" style="font-size: 11px;">
                             <i class="fa fa-user-circle mr-1 text-primary"></i> Driver: <strong>{{ $tanker->driver_name }}</strong> ({{ $tanker->driver_phone }})
                         </div>
-                        <div class="d-flex justify-content-between text-muted mt-1" style="font-size: 10.5px;">
+                        <div class="d-flex justify-content-between align-items-center text-muted mt-1" style="font-size: 10.5px;">
                             <span><i class="fa fa-tint text-info mr-1"></i> Cap: {{ $tanker->capacity_kl }} KL</span>
                             <span><i class="fa fa-dashboard mr-1"></i> Odo: {{ number_format($tanker->current_odometer_km) }} KM</span>
+                            <button type="button" class="btn btn-xs btn-outline-primary py-0 px-2" style="font-size: 10px;" onclick="event.stopPropagation(); selectAndLoadAuditTrack('tanker', {{ $tanker->id }});">Trail</button>
                         </div>
                     </div>
                     @endforeach
@@ -261,9 +290,10 @@
                         <div class="text-muted" style="font-size: 11px;">
                             <i class="fa fa-truck mr-1 text-info"></i> {{ $route->vehicle_no }}
                         </div>
-                        <div class="d-flex justify-content-between text-muted mt-1" style="font-size: 10.5px;">
+                        <div class="d-flex justify-content-between align-items-center text-muted mt-1" style="font-size: 10.5px;">
                             <span><i class="fa fa-user mr-1"></i> {{ $route->driver_name }}</span>
-                            <span><i class="fa fa-cubes text-success mr-1"></i> Loaded: {{ $route->daily_avg_cans }} Cans</span>
+                            <span><i class="fa fa-cubes text-success mr-1"></i> {{ $route->daily_avg_cans }} Cans</span>
+                            <button type="button" class="btn btn-xs btn-outline-primary py-0 px-2" style="font-size: 10px;" onclick="event.stopPropagation(); selectAndLoadAuditTrack('route', {{ $route->id }});">Trail</button>
                         </div>
                     </div>
                     @endforeach
@@ -288,6 +318,46 @@
                         </div>
                     </div>
                     @endforeach
+                </div>
+
+                <!-- Route Audit & Replay Tab -->
+                <div class="tab-pane fade p-2" id="tab-audit" role="tabpanel">
+                    <div id="audit-empty-state" class="text-center text-muted py-4" style="font-size: 12px;">
+                        <i class="fa fa-route fa-2x mb-2 text-primary d-block"></i>
+                        Select a date &amp; vehicle above or click <strong>Trail</strong> on any vehicle card to inspect its complete movement history and replay.
+                    </div>
+                    <div id="audit-panel-body" style="display:none;">
+                        <div class="mb-2 p-2 rounded border bg-light">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <strong id="audit-vehicle-title" style="font-size: 12.5px;">Vehicle Trail</strong>
+                                <span class="badge badge-primary" id="audit-date-badge"></span>
+                            </div>
+                            <div class="row text-center mt-2 no-gutters" style="font-size: 11px;">
+                                <div class="col-4 border-right"><strong id="audit-stat-km">0</strong> km<div class="text-muted" style="font-size:10px;">Distance</div></div>
+                                <div class="col-4 border-right"><strong id="audit-stat-points">0</strong><div class="text-muted" style="font-size:10px;">GPS Points</div></div>
+                                <div class="col-4"><strong id="audit-stat-stops">0</strong><div class="text-muted" style="font-size:10px;">Stops</div></div>
+                            </div>
+                            <div class="d-flex justify-content-between text-muted mt-2 pt-1 border-top" style="font-size: 10.5px;">
+                                <span>Max Speed: <strong id="audit-stat-maxspeed">0 km/h</strong></span>
+                                <span id="audit-stat-alerts" class="text-danger font-weight-bold"></span>
+                            </div>
+                        </div>
+                        <div class="mb-2 p-2 rounded border bg-white" id="audit-scrubber-box" style="display:none;">
+                            <div class="d-flex justify-content-between align-items-center mb-1" style="font-size: 11px;">
+                                <strong class="text-primary">Timeline Scrubber</strong>
+                                <span id="audit-replay-readout" class="text-muted">0 / 0</span>
+                            </div>
+                            <input type="range" id="audit-replay-slider" min="0" max="0" value="0" class="form-control-range">
+                        </div>
+                        <div class="mb-2">
+                            <div class="font-weight-bold text-uppercase text-muted mb-1" style="font-size: 10px;">Detected Stops &amp; Customer Visits</div>
+                            <div id="audit-stops-list" style="max-height: 150px; overflow-y: auto; font-size: 11px;"></div>
+                        </div>
+                        <div>
+                            <div class="font-weight-bold text-uppercase text-muted mb-1" style="font-size: 10px;">Chronological Movement Log</div>
+                            <div id="audit-points-list" style="max-height: 240px; overflow-y: auto; font-size: 11px;"></div>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -527,5 +597,188 @@
             }
         });
     });
+
+    // ---- Route Audit & Movement Replay ----
+    var auditLayerGroup = null;
+    var auditReplayMarker = null;
+    var auditReplayTimer = null;
+    var auditCurrentData = null;
+
+    function ensureAuditLayers() {
+        if (!auditLayerGroup && map) {
+            auditLayerGroup = L.layerGroup().addTo(map);
+        }
+    }
+
+    function clearAuditTrack() {
+        if (auditReplayTimer) {
+            clearInterval(auditReplayTimer);
+            auditReplayTimer = null;
+        }
+        if (auditLayerGroup) auditLayerGroup.clearLayers();
+        auditReplayMarker = null;
+        auditCurrentData = null;
+        $('#btn-replay-track').prop('disabled', true).html('<i class="fa fa-play mr-1"></i> Replay');
+        $('#btn-clear-track').hide();
+        $('#audit-panel-body').hide();
+        $('#audit-empty-state').show();
+    }
+
+    function updateCsvLink() {
+        var val = $('#audit-track-vehicle').val() || '';
+        var date = $('#audit-track-date').val() || '{{ date("Y-m-d") }}';
+        if (!val.includes(':')) return;
+        var parts = val.split(':');
+        $('#btn-export-track-csv').attr('href', "{{ route('fleet.tracks.export') }}?vehicle_type=" + encodeURIComponent(parts[0]) + "&vehicle_id=" + encodeURIComponent(parts[1]) + "&date=" + encodeURIComponent(date));
+    }
+
+    function selectAndLoadAuditTrack(vType, vId) {
+        $('#audit-track-vehicle').val(vType + ':' + vId);
+        loadSelectedAuditTrack();
+    }
+
+    function moveReplayCursor(idx) {
+        if (!auditCurrentData || !auditCurrentData.points || !auditCurrentData.points[idx]) return;
+        var pt = auditCurrentData.points[idx];
+        var total = auditCurrentData.points.length;
+        $('#audit-replay-slider').val(idx);
+        $('#audit-replay-readout').text((idx + 1) + ' / ' + total + ' · ' + (pt.speed_kmh || 0) + ' km/h (' + (pt.movement_state || '') + ')');
+        if (pt.latitude && pt.longitude && map) {
+            var ll = [parseFloat(pt.latitude), parseFloat(pt.longitude)];
+            if (!auditReplayMarker) {
+                auditReplayMarker = L.circleMarker(ll, {
+                    radius: 8,
+                    color: '#ffffff',
+                    weight: 2,
+                    fillColor: '#4f46e5',
+                    fillOpacity: 1
+                }).addTo(auditLayerGroup);
+            } else {
+                auditReplayMarker.setLatLng(ll);
+            }
+            auditReplayMarker.bindPopup(
+                '<strong>' + (pt.driver_name || 'Driver') + '</strong><br>' +
+                'Time: ' + (pt.recorded_at || '') + '<br>' +
+                'Speed: ' + (pt.speed_kmh || 0) + ' km/h · State: ' + (pt.movement_state || '') +
+                (pt.customer_name ? '<br>Site: ' + pt.customer_name : '')
+            );
+            map.panTo(ll, { animate: true, duration: 0.35 });
+        }
+    }
+
+    function loadSelectedAuditTrack() {
+        var val = $('#audit-track-vehicle').val() || '';
+        var date = $('#audit-track-date').val() || '{{ date("Y-m-d") }}';
+        if (!val.includes(':')) return;
+        var parts = val.split(':');
+        updateCsvLink();
+
+        $('#tab-audit-btn').tab('show');
+        $.get("{{ route('fleet.tracks.history') }}", {
+            vehicle_type: parts[0],
+            vehicle_id: parts[1],
+            date: date
+        }, function(resp) {
+            if (!resp || !resp.success || !resp.data) return;
+            var d = resp.data;
+            auditCurrentData = d;
+            ensureAuditLayers();
+            if (auditReplayTimer) {
+                clearInterval(auditReplayTimer);
+                auditReplayTimer = null;
+            }
+            auditLayerGroup.clearLayers();
+            auditReplayMarker = null;
+
+            $('#audit-empty-state').hide();
+            $('#audit-panel-body').show();
+            $('#btn-clear-track').show();
+
+            var vLabel = (d.vehicle && (d.vehicle.route_name || d.vehicle.vehicle_number)) || (parts[0] + ' #' + parts[1]);
+            $('#audit-vehicle-title').text(vLabel);
+            $('#audit-date-badge').text(d.date || date);
+            $('#audit-stat-km').text((d.summary && d.summary.total_distance_km) || 0);
+            $('#audit-stat-points').text((d.summary && d.summary.total_points) || 0);
+            $('#audit-stat-stops').text((d.summary && d.summary.stop_count) || 0);
+            $('#audit-stat-maxspeed').text(((d.summary && d.summary.max_speed_kmh) || 0) + ' km/h');
+            var alerts = ((d.summary && d.summary.gps_off_events) || 0) + ((d.summary && d.summary.mock_gps_events) || 0);
+            $('#audit-stat-alerts').text(alerts > 0 ? (alerts + ' GPS Alerts') : 'GPS Compliant');
+
+            var latLngs = (d.polyline || []).map(function(p) { return [p.lat, p.lng]; });
+            if (latLngs.length > 0 && map) {
+                L.polyline(latLngs, { color: '#4f46e5', weight: 5, opacity: 0.85 }).addTo(auditLayerGroup);
+                var startPt = latLngs[0];
+                var endPt = latLngs[latLngs.length - 1];
+                L.marker(startPt, {
+                    icon: L.divIcon({ className: '', html: '<div style="background:#16a34a;color:#fff;width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:11px;border:2px solid #fff;">S</div>', iconSize: [22, 22], iconAnchor: [11, 11] })
+                }).addTo(auditLayerGroup).bindPopup('Shift / Route Start');
+                L.marker(endPt, {
+                    icon: L.divIcon({ className: '', html: '<div style="background:#dc2626;color:#fff;width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:11px;border:2px solid #fff;">E</div>', iconSize: [22, 22], iconAnchor: [11, 11] })
+                }).addTo(auditLayerGroup).bindPopup('Latest / End Position');
+                map.fitBounds(L.latLngBounds(latLngs), { padding: [45, 45] });
+            }
+
+            var stopsHtml = '';
+            (d.stops || []).forEach(function(st) {
+                L.marker([st.latitude, st.longitude], {
+                    icon: L.divIcon({ className: '', html: '<div style="background:#d97706;color:#fff;width:20px;height:20px;border-radius:4px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:10px;border:1.5px solid #fff;">P</div>', iconSize: [20, 20], iconAnchor: [10, 10] })
+                }).addTo(auditLayerGroup).bindPopup('<strong>' + (st.customer_name || 'Stop / Idle') + '</strong><br>Duration: ' + (st.duration_minutes || 0) + ' min');
+                stopsHtml += '<div class="border rounded p-1 mb-1 bg-white" style="cursor:pointer;" onclick="map.flyTo([' + st.latitude + ',' + st.longitude + '], 16)"><strong>' + (st.customer_name || 'Idle Stop') + '</strong> · ' + (st.duration_minutes || 0) + ' min</div>';
+            });
+            $('#audit-stops-list').html(stopsHtml || '<span class="text-muted">No stops detected for this date.</span>');
+
+            var pts = d.points || [];
+            var ptsHtml = '';
+            pts.forEach(function(pt, i) {
+                var badgeClass = pt.movement_state === 'moving' ? 'badge-success' : (pt.movement_state === 'gps_off' || pt.movement_state === 'mock_gps' ? 'badge-danger' : 'badge-warning');
+                var timeLabel = (pt.recorded_at || '').replace('T', ' ').substring(11, 19);
+                ptsHtml += '<div class="border-bottom py-1 d-flex justify-content-between align-items-center" style="cursor:pointer;" onclick="moveReplayCursor(' + i + ')">' +
+                    '<span><strong>' + timeLabel + '</strong> · ' + (pt.speed_kmh || 0) + ' km/h' + (pt.customer_name ? ' · ' + pt.customer_name : '') + '</span>' +
+                    '<span class="badge ' + badgeClass + '">' + (pt.movement_state || '') + '</span>' +
+                    '</div>';
+            });
+            $('#audit-points-list').html(ptsHtml || '<span class="text-muted">No GPS movement points recorded for this date.</span>');
+
+            if (pts.length > 0) {
+                $('#audit-scrubber-box').show();
+                $('#audit-replay-slider').attr('max', pts.length - 1).val(0);
+                $('#btn-replay-track').prop('disabled', false).html('<i class="fa fa-play mr-1"></i> Replay');
+                moveReplayCursor(0);
+            } else {
+                $('#audit-scrubber-box').hide();
+                $('#btn-replay-track').prop('disabled', true);
+            }
+        });
+    }
+
+    $('#audit-track-vehicle, #audit-track-date').on('change', updateCsvLink);
+    $('#btn-load-track').on('click', loadSelectedAuditTrack);
+    $('#btn-clear-track').on('click', clearAuditTrack);
+    $('#audit-replay-slider').on('input', function() {
+        moveReplayCursor(parseInt($(this).val(), 10) || 0);
+    });
+    $('#btn-replay-track').on('click', function() {
+        if (!auditCurrentData || !auditCurrentData.points || !auditCurrentData.points.length) return;
+        if (auditReplayTimer) {
+            clearInterval(auditReplayTimer);
+            auditReplayTimer = null;
+            $(this).html('<i class="fa fa-play mr-1"></i> Replay');
+            return;
+        }
+        var idx = parseInt($('#audit-replay-slider').val(), 10) || 0;
+        if (idx >= auditCurrentData.points.length - 1) idx = 0;
+        $(this).html('<i class="fa fa-pause mr-1"></i> Pause');
+        auditReplayTimer = setInterval(function() {
+            if (!auditCurrentData || idx >= auditCurrentData.points.length) {
+                clearInterval(auditReplayTimer);
+                auditReplayTimer = null;
+                $('#btn-replay-track').html('<i class="fa fa-play mr-1"></i> Replay');
+                return;
+            }
+            moveReplayCursor(idx);
+            idx++;
+        }, 550);
+    });
+    updateCsvLink();
 </script>
 @endsection

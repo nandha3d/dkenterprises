@@ -97,6 +97,7 @@ abstract final class ApiEndpoints {
   static String hrmEmployeeById(int id) => '/hrm/employees/$id';
   static const String hrmDrivers = '/hrm/drivers';
   static String hrmDriverById(int id) => '/hrm/drivers/$id';
+  static const String attendanceGeofence = '/hrm/attendance/geofence';
   static const String attendanceStatus = '/hrm/attendance/status';
   static const String attendanceSummary = '/hrm/attendance/summary';
   static const String checkIn = '/hrm/attendance/check-in';
@@ -191,6 +192,9 @@ abstract final class ApiEndpoints {
   static const String fleetLive = '/mobile/fleet/live';
   static const String fleetDriverActivity = '/mobile/fleet/driver-activity';
   static const String fleetPing = '/mobile/fleet/ping';
+  static const String fleetPingBatch = '/mobile/fleet/ping/batch';
+  static const String fleetTracks = '/mobile/fleet/tracks';
+  static const String fleetTracksSummary = '/mobile/fleet/tracks/summary';
   static String customerHistory(int id) => '/mobile/customers/$id/history';
 
   // Onboarding & Beginner Guided Tour

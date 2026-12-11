@@ -454,6 +454,7 @@ class DriverMapCalloutBubble extends StatelessWidget {
   final Map<String, dynamic> vehicle;
   final bool isTanker;
   final VoidCallback onOpenFullDetails;
+  final VoidCallback? onViewRouteTrail;
   final VoidCallback onClose;
 
   const DriverMapCalloutBubble({
@@ -461,6 +462,7 @@ class DriverMapCalloutBubble extends StatelessWidget {
     required this.vehicle,
     required this.isTanker,
     required this.onOpenFullDetails,
+    this.onViewRouteTrail,
     required this.onClose,
   });
 
@@ -681,6 +683,25 @@ class DriverMapCalloutBubble extends StatelessWidget {
                       ],
                     ),
                   ),
+                  if (onViewRouteTrail != null) ...[
+                    const SizedBox(height: 6),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        key: const Key('driver_callout_route_trail_btn'),
+                        onPressed: onViewRouteTrail,
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          side: const BorderSide(color: accent),
+                        ),
+                        icon: const Icon(Icons.route_rounded, size: 15),
+                        label: const Text(
+                          'View Recorded Route Trail',
+                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

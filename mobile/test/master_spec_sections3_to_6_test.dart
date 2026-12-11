@@ -269,7 +269,17 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // 1. Switch Price Tier to Wholesale and verify repriced label
+        // 1. Expand retracted toolbar + charges drawer & switch Price Tier to Wholesale
+        final retractToggle = find.byKey(const Key('pos_retract_toolbar_btn'));
+        if (retractToggle.evaluate().isNotEmpty) {
+          await tester.tap(retractToggle.first);
+          await tester.pumpAndSettle();
+        }
+        final chargesToggle = find.textContaining('Disc / Tax');
+        if (chargesToggle.evaluate().isNotEmpty) {
+          await tester.tap(chargesToggle.first);
+          await tester.pumpAndSettle();
+        }
         await tester.tap(find.text('Wholesale'));
         await tester.pumpAndSettle();
         expect(find.text('Subtotal (Wholesale)'), findsOneWidget);
@@ -536,7 +546,7 @@ void main() {
 
         expect(find.text('FAKE / MOCK GPS DETECTED — DELIVERY BLOCKED'), findsOneWidget);
         final submitBtn = tester.widget<ElevatedButton>(
-          find.widgetWithText(ElevatedButton, 'Print & Save Ticket'),
+          find.widgetWithText(ElevatedButton, 'Complete Spot Sale'),
         );
         expect(submitBtn.onPressed, isNull);
       },
@@ -561,6 +571,7 @@ void main() {
             child: MaterialApp(
               theme: AppTheme.themeForRole(RippleRole.driver, Brightness.light),
               home: CanSalesScreen(
+                strictAntiCheat: true,
                 gpsFetcher: () async => (lat: 11.0282, lng: 76.9641, isMocked: false),
               ),
             ),
@@ -620,7 +631,7 @@ void main() {
         await tester.enterText(creditPinField, '4829');
         await tester.pumpAndSettle();
 
-        final submitBtn = find.widgetWithText(ElevatedButton, 'Print & Save Ticket');
+        final submitBtn = find.widgetWithText(ElevatedButton, 'Complete Spot Sale');
         await tester.ensureVisible(submitBtn);
         await tester.tap(submitBtn);
         await tester.pumpAndSettle();

@@ -80,6 +80,9 @@ class _FakeGpsHardwareAdapter implements GpsHardwareAdapter {
   bool serviceEnabled;
   LocationPermission permission;
   bool mocked;
+  int requestedAlwaysCount = 0;
+  int openedAppSettingsCount = 0;
+  bool backgroundStreamStarted = false;
 
   @override
   bool get isMobileHardware => true;
@@ -98,8 +101,13 @@ class _FakeGpsHardwareAdapter implements GpsHardwareAdapter {
       permission == LocationPermission.always;
 
   @override
-  Future<bool> requestAlwaysPermission() async =>
-      permission == LocationPermission.always;
+  Future<bool> requestAlwaysPermission() async {
+    requestedAlwaysCount += 1;
+    return permission == LocationPermission.always;
+  }
+
+  @override
+  Future<void> ensureNotificationPermissionForForegroundService() async {}
 
   @override
   Future<Position?> getCurrentPosition() async => Position(
@@ -120,7 +128,14 @@ class _FakeGpsHardwareAdapter implements GpsHardwareAdapter {
   Future<Position?> getLastKnownPosition() => getCurrentPosition();
 
   @override
-  Stream<Position> positionStream() => const Stream<Position>.empty();
+  Stream<Position> positionStream({
+    bool enableBackgroundForegroundService = false,
+  }) {
+    if (enableBackgroundForegroundService) {
+      backgroundStreamStarted = true;
+    }
+    return const Stream<Position>.empty();
+  }
 
   @override
   Stream<ServiceStatus> serviceStatusStream() =>
@@ -130,7 +145,10 @@ class _FakeGpsHardwareAdapter implements GpsHardwareAdapter {
   Future<bool> openLocationSettings() async => true;
 
   @override
-  Future<bool> openAppSettings() async => true;
+  Future<bool> openAppSettings() async {
+    openedAppSettingsCount += 1;
+    return true;
+  }
 }
 
 void main() {
@@ -422,6 +440,67 @@ void main() {
           serviceEnabled: false,
           permission: LocationPermission.denied,
           mocked: true,
+        ),
+      );
+      expect(find.text('Duty Screen Active'), findsOneWidget);
+    });
+
+    testWidgets(
+        'blocks delivery boy & driver when only foreground GPS (whileInUse) is granted and unlocks with background stream on Allow all the time',
+        (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(820, 960);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final adapter = _FakeGpsHardwareAdapter(
+        serviceEnabled: true,
+        permission: LocationPermission.whileInUse,
+        mocked: false,
+      );
+
+      await pumpGate(
+        tester,
+        roleSlug: 'delivery_boy',
+        adapter: adapter,
+      );
+
+      expect(
+        find.text('Background GPS Required ("Allow all the time")'),
+        findsOneWidget,
+      );
+      expect(find.text('Duty Screen Active').hitTestable(), findsNothing);
+      expect(adapter.backgroundStreamStarted, isFalse);
+
+      // Tapping primary CTA requests background permission and falls back to App Settings if still whileInUse
+      adapter.requestedAlwaysCount = 0;
+      final primaryBtn = find.byKey(const Key('gps_gate_primary_btn'));
+      await tester.ensureVisible(primaryBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(primaryBtn);
+      await tester.pumpAndSettle();
+      expect(adapter.requestedAlwaysCount, greaterThanOrEqualTo(1));
+      expect(adapter.openedAppSettingsCount, greaterThanOrEqualTo(1));
+
+      // Simulate returning from OS Settings with "Allow all the time" granted
+      adapter.permission = LocationPermission.always;
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(GpsEnforcementGate)),
+      );
+      await container.read(gpsPingerProvider).checkNow(requestIfDenied: false);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Duty Screen Active'), findsOneWidget);
+      expect(adapter.backgroundStreamStarted, isTrue);
+
+      // Cashier stays unblocked even without background GPS
+      await pumpGate(
+        tester,
+        roleSlug: 'cashier',
+        adapter: _FakeGpsHardwareAdapter(
+          serviceEnabled: false,
+          permission: LocationPermission.whileInUse,
+          mocked: false,
         ),
       );
       expect(find.text('Duty Screen Active'), findsOneWidget);

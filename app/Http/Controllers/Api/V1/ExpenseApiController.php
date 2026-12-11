@@ -16,6 +16,33 @@ use Illuminate\Support\Facades\Validator;
 
 class ExpenseApiController extends BaseApiController
 {
+    private const LEDGER_ACCOUNTS = [
+        'Kavin Axis',
+        'Sasi',
+        'Axis OD LOAN',
+        'DeekTex',
+        'Kavin KVB',
+        'Kavin Canara',
+        'CASH',
+    ];
+
+    private const COMPANY_TAGS = [
+        'TM WATER SUPPLY',
+        'DRINKAA',
+        'ARAN1',
+        'ARAN2',
+        'ARAN',
+        'FAMILY',
+        'COMMON',
+    ];
+
+    private const DEFAULT_STAFF_VEHICLE_TAGS = [
+        'platina',
+        'SURESH',
+        'TN 47 M 4585',
+        'RAJA',
+    ];
+
     protected AccountingService $accountingService;
 
     public function __construct(AccountingService $accountingService)
@@ -169,6 +196,16 @@ class ExpenseApiController extends BaseApiController
         $hasVehicleStaffTag = Schema::hasColumn('expenses', 'vehicle_or_staff_tag');
 
         $accountsMap = [];
+        foreach (self::LEDGER_ACCOUNTS as $accName) {
+            $accountsMap[$accName] = [
+                'name' => $accName,
+                'opening' => 0.0,
+                'total_in' => 0.0,
+                'total_out' => 0.0,
+                'current' => 0.0,
+            ];
+        }
+
         $companyAccounts = DB::table('accounts')
             ->where('company_id', $companyId)
             ->where('is_active', 1)
@@ -193,17 +230,6 @@ class ExpenseApiController extends BaseApiController
                 $accountsMap[$norm]['id'] = (int) $ca->id;
             }
             $accountsMap[$norm]['opening'] += (float) ($ca->initial_balance ?? 0);
-        }
-
-        if (empty($accountsMap)) {
-            $accountsMap['CASH'] = [
-                'id' => null,
-                'name' => 'CASH',
-                'opening' => 0.0,
-                'total_in' => 0.0,
-                'total_out' => 0.0,
-                'current' => 0.0,
-            ];
         }
 
         $selectCols = ['amount'];

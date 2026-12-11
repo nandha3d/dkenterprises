@@ -121,6 +121,9 @@ Route::prefix('v1')->group(function () {
             Route::get('fleet/live', [WaterLogisticsApiController::class, 'fleetLive'])->name('api.v1.mobile.fleet.live');
             Route::get('fleet/driver-activity', [WaterLogisticsApiController::class, 'driverActivityTimeline'])->name('api.v1.mobile.fleet.driver-activity');
             Route::post('fleet/ping', [WaterLogisticsApiController::class, 'fleetPing'])->name('api.v1.mobile.fleet.ping');
+            Route::post('fleet/ping/batch', [WaterLogisticsApiController::class, 'fleetPingBatch'])->name('api.v1.mobile.fleet.ping.batch');
+            Route::get('fleet/tracks', [WaterLogisticsApiController::class, 'fleetTracks'])->name('api.v1.mobile.fleet.tracks');
+            Route::get('fleet/tracks/summary', [WaterLogisticsApiController::class, 'fleetTracksSummary'])->name('api.v1.mobile.fleet.tracks.summary');
             Route::get('customers/{id}/history', [WaterLogisticsApiController::class, 'customerFullHistory'])->name('api.v1.mobile.customers.history');
             Route::post('customers/{id}/location', [WaterLogisticsApiController::class, 'updateCustomerLocation'])->name('api.v1.mobile.customers.location');
             Route::get('driver/manifest', [WaterLogisticsApiController::class, 'driverManifest'])->name('api.v1.mobile.driver.manifest');
@@ -294,6 +297,9 @@ Route::prefix('v1')->group(function () {
             Route::post('orders/{id}/assign-vehicle', [WaterLogisticsApiController::class, 'assignVehicleToOrder'])->name('api.v1.fleet.orders.assign-vehicle');
             Route::post('orders/{id}/assign-driver', [WaterLogisticsApiController::class, 'assignDriverToOrder'])->name('api.v1.fleet.orders.assign-driver');
             Route::get('driver-activity', [WaterLogisticsApiController::class, 'driverActivityTimeline'])->name('api.v1.fleet.driver-activity.alias');
+            Route::post('tracks/batch', [WaterLogisticsApiController::class, 'fleetPingBatch'])->name('api.v1.fleet.tracks.batch');
+            Route::get('tracks', [WaterLogisticsApiController::class, 'fleetTracks'])->name('api.v1.fleet.tracks');
+            Route::get('tracks/summary', [WaterLogisticsApiController::class, 'fleetTracksSummary'])->name('api.v1.fleet.tracks.summary');
         });
 
         // INDUSTRY ADDON: Bakery & Cafe POS
@@ -357,6 +363,8 @@ Route::prefix('v1')->group(function () {
             Route::match(['put', 'patch'], 'employees/{id}', [HrmApiController::class, 'updateEmployee'])->name('api.v1.hrm.employees.update');
 
             // Attendance Tracking & Calculation Summary
+            Route::get('attendance/geofence', [HrmApiController::class, 'getGeofenceConfig'])->name('api.v1.hrm.attendance.geofence.get');
+            Route::post('attendance/geofence', [HrmApiController::class, 'updateGeofenceConfig'])->name('api.v1.hrm.attendance.geofence.update');
             Route::get('attendance/status', [HrmApiController::class, 'status'])->name('api.v1.hrm.attendance.status');
             Route::post('attendance/check-in', [HrmApiController::class, 'checkIn'])->name('api.v1.hrm.check-in');
             Route::post('attendance/check-out', [HrmApiController::class, 'checkOut'])->name('api.v1.hrm.check-out');

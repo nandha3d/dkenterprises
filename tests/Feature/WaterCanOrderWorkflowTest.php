@@ -11,26 +11,103 @@ class WaterCanOrderWorkflowTest extends TestCase
 {
     use DatabaseTransactions;
 
-    public function test_delivery_driver_cannot_close_delivery_without_order_first(): void
+    public function test_delivery_driver_can_record_direct_spot_sale_with_edited_rate_and_optional_order_first_guard(): void
     {
-        $driver = User::where('name', 'driver')->firstOrFail();
-        $token = $driver->createToken('test-order-first-block')->plainTextToken;
+        $companyId = (int) (DB::table('company_industry_settings')
+            ->where('profile_key', 'packaged_water')
+            ->orderBy('company_id')
+            ->value('company_id') ?? 3);
+        $canDriverRoleId = (int) (DB::table('roles')
+            ->whereIn('name', ['Can Driver', 'Delivery Driver', 'Driver'])
+            ->where('id', '!=', 1)
+            ->orderBy('id')
+            ->value('id') ?? 2);
 
-        $customerId = (int) DB::table('customers')->where('company_id', 3)->value('id');
-        if ($customerId <= 0) {
-            $customerId = (int) DB::table('customers')->insertGetId([
-                'company_id' => 3,
-                'customer_group_id' => (int) (DB::table('customer_groups')->value('id') ?? 1),
-                'name' => 'OrderFirst Guard Shop ' . uniqid(),
-                'phone_number' => '9842100011',
-                'is_active' => 1,
+        $driver = User::create([
+            'name' => 'wf_driver_' . uniqid(),
+            'email' => 'wf_driver_' . uniqid() . '@example.test',
+            'password' => bcrypt('secret123'),
+            'phone' => '9842100010',
+            'role_id' => $canDriverRoleId,
+            'is_active' => true,
+            'is_deleted' => false,
+        ]);
+        if (\Illuminate\Support\Facades\Schema::hasTable('company_user')) {
+            DB::table('company_user')->insert([
+                'user_id' => $driver->id,
+                'company_id' => $companyId,
+                'is_default' => 1,
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
         }
+        if (\Illuminate\Support\Facades\Schema::hasTable('company_user_branches')) {
+            $branchId = (int) (DB::table('company_branches')
+                ->where('company_id', $companyId)
+                ->where('is_active', 1)
+                ->orderBy('id')
+                ->value('id') ?? 0);
+            if ($branchId > 0) {
+                DB::table('company_user_branches')->insert([
+                    'company_id' => $companyId,
+                    'user_id' => $driver->id,
+                    'branch_id' => $branchId,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+        }
+        $token = $driver->createToken('test-spot-can-sale')->plainTextToken;
 
-        $res = $this->withHeader('Authorization', "Bearer {$token}")
-            ->withHeader('X-Company-ID', '3')
+        $custGroupId = (int) (DB::table('customer_groups')->value('id') ?? 1);
+        $customerId = (int) DB::table('customers')->insertGetId([
+            'company_id' => $companyId,
+            'customer_group_id' => $custGroupId,
+            'name' => 'Spot Sale Tea Stall ' . uniqid(),
+            'phone_number' => '9842100099',
+            'is_active' => 1,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        // Direct Spot Sale by delivery driver (no prior order_id, edited rate ₹25, partial empty return, Credit without PIN) succeeds cleanly
+        $spotRes = $this->withHeader('Authorization', "Bearer {$token}")
+            ->withHeader('X-Company-ID', (string) $companyId)
+            ->postJson('/api/v1/water/can-deliveries', [
+                'customer_id' => $customerId,
+                'cans_delivered' => 10,
+                'empty_cans_returned' => 7,
+                'can_rate' => 25,
+                'payment_mode' => 'Credit',
+                'paid_amount' => 0,
+                'spot_sale' => true,
+            ]);
+
+        $spotRes->assertStatus(201)
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.cans_delivered', 10)
+            ->assertJsonPath('data.empty_cans_returned', 7);
+
+        $this->assertEqualsWithDelta(25.0, (float) $spotRes->json('data.can_rate'), 0.01);
+        $this->assertEqualsWithDelta(250.0, (float) $spotRes->json('data.total_amount'), 0.01);
+
+        $this->assertDatabaseHas('water_can_inventories', [
+            'customer_id' => $customerId,
+            'total_cans_held' => 3,
+        ]);
+
+        // Subsequent customer list reflects edited ₹25 rate as master_can_rate
+        $custList = $this->withHeader('Authorization', "Bearer {$token}")
+            ->withHeader('X-Company-ID', (string) $companyId)
+            ->getJson('/api/v1/mobile/customers?limit=100');
+        $custList->assertStatus(200);
+        $matchedCust = collect($custList->json('data'))->firstWhere('id', $customerId);
+        $this->assertNotNull($matchedCust);
+        $this->assertEqualsWithDelta(25.0, (float) ($matchedCust['master_can_rate'] ?? 0), 0.01);
+
+        // Opt-in enforce_order_first still enforces Order-First 422 guard
+        $guardRes = $this->withHeader('Authorization', "Bearer {$token}")
+            ->withHeader('X-Company-ID', (string) $companyId)
             ->postJson('/api/v1/water/can-deliveries', [
                 'customer_id' => $customerId,
                 'cans_delivered' => 7,
@@ -38,14 +115,15 @@ class WaterCanOrderWorkflowTest extends TestCase
                 'can_rate' => 35,
                 'payment_mode' => 'Cash',
                 'paid_amount' => 245,
+                'enforce_order_first' => true,
             ]);
 
-        $res->assertStatus(422)
+        $guardRes->assertStatus(422)
             ->assertJsonPath('errors.order_id.0', 'ORDER_FIRST_REQUIRED');
 
         $this->assertTrue(
             DB::table('notifications')->where('data', 'like', '%Unordered Can Delivery Attempt Blocked%')->exists(),
-            'Owner/Admin must receive anti-cheat alert when driver skips Order-First booking.'
+            'Owner/Admin must receive anti-cheat alert when opt-in Order-First guard is triggered.'
         );
     }
 

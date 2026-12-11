@@ -17,6 +17,50 @@ final posRepositoryProvider = Provider<PosRepository>((ref) {
 });
 
 @immutable
+class PosBillTabDraft {
+  final String id;
+  final String label;
+  final String orderType;
+  final int? selectedWarehouseId;
+  final int? selectedCustomerId;
+  final int? selectedTableId;
+  final String priceTier;
+  final double orderDiscount;
+  final double packingCharge;
+  final bool autoRoundOff;
+  final bool kotFirstMode;
+  final int? resumingOrderId;
+  final List<PosCartItem> cart;
+
+  const PosBillTabDraft({
+    required this.id,
+    required this.label,
+    this.orderType = 'takeaway',
+    this.selectedWarehouseId,
+    this.selectedCustomerId,
+    this.selectedTableId,
+    this.priceTier = 'Retail MRP',
+    this.orderDiscount = 0,
+    this.packingCharge = 0,
+    this.autoRoundOff = false,
+    this.kotFirstMode = false,
+    this.resumingOrderId,
+    this.cart = const [],
+  });
+
+  int get totalItemsCount =>
+      cart.fold<int>(0, (sum, item) => sum + (item.qty < 1 ? 1 : item.qty.round()));
+
+  double get subtotal => cart.fold<double>(0, (sum, item) => sum + item.lineTotal);
+
+  double get grandTotal {
+    final pre = (subtotal - orderDiscount + packingCharge).clamp(0.0, double.infinity);
+    final round = autoRoundOff ? (pre.roundToDouble() - pre) : 0.0;
+    return (pre + round).clamp(0.0, double.infinity);
+  }
+}
+
+@immutable
 class PosTerminalState {
   static const Map<String, double> priceTierMultipliers = {
     'Retail MRP': 1.0,
@@ -45,6 +89,8 @@ class PosTerminalState {
   final int? resumingOrderId;
   final List<PosCartItem> cart;
   final PosOrderSummary? lastReceipt;
+  final List<PosBillTabDraft> billTabs;
+  final int activeBillTabIndex;
 
   const PosTerminalState({
     this.isLoading = true,
@@ -67,6 +113,8 @@ class PosTerminalState {
     this.resumingOrderId,
     this.cart = const [],
     this.lastReceipt,
+    this.billTabs = const [PosBillTabDraft(id: 'bill_1', label: 'Bill #1')],
+    this.activeBillTabIndex = 0,
   });
 
   double get tierMultiplier => priceTierMultipliers[priceTier] ?? 1.0;
@@ -144,6 +192,8 @@ class PosTerminalState {
     List<PosCartItem>? cart,
     PosOrderSummary? lastReceipt,
     bool clearReceipt = false,
+    List<PosBillTabDraft>? billTabs,
+    int? activeBillTabIndex,
   }) {
     return PosTerminalState(
       isLoading: isLoading ?? this.isLoading,
@@ -166,6 +216,8 @@ class PosTerminalState {
       resumingOrderId: clearResumingOrder ? null : (resumingOrderId ?? this.resumingOrderId),
       cart: cart ?? this.cart,
       lastReceipt: clearReceipt ? null : (lastReceipt ?? this.lastReceipt),
+      billTabs: billTabs ?? this.billTabs,
+      activeBillTabIndex: activeBillTabIndex ?? this.activeBillTabIndex,
     );
   }
 }
@@ -173,8 +225,90 @@ class PosTerminalState {
 class PosNotifier extends StateNotifier<PosTerminalState> {
   final PosRepository _repo;
   final Ref _ref;
+  int _billSeq = 1;
 
   PosNotifier(this._repo, this._ref) : super(const PosTerminalState());
+
+  List<PosBillTabDraft> _snapshotCurrentTab({List<PosBillTabDraft>? base}) {
+    final list = List<PosBillTabDraft>.from(base ?? state.billTabs);
+    if (list.isEmpty) {
+      list.add(const PosBillTabDraft(id: 'bill_1', label: 'Bill #1'));
+    }
+    final idx = state.activeBillTabIndex.clamp(0, list.length - 1);
+    final prev = list[idx];
+    list[idx] = PosBillTabDraft(
+      id: prev.id,
+      label: prev.label,
+      orderType: state.orderType,
+      selectedWarehouseId: state.selectedWarehouseId,
+      selectedCustomerId: state.selectedCustomerId,
+      selectedTableId: state.selectedTableId,
+      priceTier: state.priceTier,
+      orderDiscount: state.orderDiscount,
+      packingCharge: state.packingCharge,
+      autoRoundOff: state.autoRoundOff,
+      kotFirstMode: state.kotFirstMode,
+      resumingOrderId: state.resumingOrderId,
+      cart: List<PosCartItem>.from(state.cart),
+    );
+    return list;
+  }
+
+  void _applyDraft(PosBillTabDraft draft, List<PosBillTabDraft> tabs, int index) {
+    state = state.copyWith(
+      orderType: draft.orderType,
+      selectedWarehouseId: draft.selectedWarehouseId ?? state.selectedWarehouseId,
+      selectedCustomerId: draft.selectedCustomerId ?? state.bootstrap?.defaultCustomerId,
+      selectedTableId: draft.selectedTableId,
+      clearTable: draft.selectedTableId == null,
+      priceTier: draft.priceTier,
+      orderDiscount: draft.orderDiscount,
+      packingCharge: draft.packingCharge,
+      autoRoundOff: draft.autoRoundOff,
+      kotFirstMode: draft.kotFirstMode,
+      resumingOrderId: draft.resumingOrderId,
+      clearResumingOrder: draft.resumingOrderId == null,
+      cart: List<PosCartItem>.from(draft.cart),
+      billTabs: tabs,
+      activeBillTabIndex: index,
+      clearError: true,
+    );
+  }
+
+  void createNewBillTab() {
+    final tabs = _snapshotCurrentTab();
+    _billSeq += 1;
+    final fresh = PosBillTabDraft(
+      id: 'bill_${DateTime.now().microsecondsSinceEpoch}_$_billSeq',
+      label: 'Bill #$_billSeq',
+      orderType: 'takeaway',
+      selectedWarehouseId: state.selectedWarehouseId,
+      selectedCustomerId: state.bootstrap?.defaultCustomerId,
+    );
+    tabs.add(fresh);
+    _applyDraft(fresh, tabs, tabs.length - 1);
+  }
+
+  void switchBillTab(int index) {
+    final tabs = _snapshotCurrentTab();
+    if (index < 0 || index >= tabs.length || index == state.activeBillTabIndex) return;
+    _applyDraft(tabs[index], tabs, index);
+  }
+
+  void closeBillTab(int index) {
+    final tabs = _snapshotCurrentTab();
+    if (tabs.length <= 1) {
+      clearCart();
+      return;
+    }
+    if (index < 0 || index >= tabs.length) return;
+    tabs.removeAt(index);
+    int nextIdx = state.activeBillTabIndex;
+    if (index < nextIdx || nextIdx >= tabs.length) {
+      nextIdx = (nextIdx - 1).clamp(0, tabs.length - 1);
+    }
+    _applyDraft(tabs[nextIdx], tabs, nextIdx);
+  }
 
   Future<void> loadBootstrap({int? warehouseId, bool resetSelection = false}) async {
     state = state.copyWith(isLoading: true, clearError: true);
@@ -486,15 +620,41 @@ class PosNotifier extends StateNotifier<PosTerminalState> {
         if (order.isOfflineQueued) {
           _ref.read(syncWorkerProvider).drainOutbox();
         }
-        state = state.copyWith(
-          isSubmitting: false,
-          cart: const [],
-          orderDiscount: 0,
-          packingCharge: 0,
-          clearTable: true,
-          clearResumingOrder: true,
-          lastReceipt: hold ? null : order,
-        );
+        final tabs = List<PosBillTabDraft>.from(state.billTabs);
+        if (tabs.length > 1) {
+          final removeIdx = state.activeBillTabIndex.clamp(0, tabs.length - 1);
+          tabs.removeAt(removeIdx);
+          final nextIdx = removeIdx.clamp(0, tabs.length - 1);
+          final nextDraft = tabs[nextIdx];
+          state = state.copyWith(
+            isSubmitting: false,
+            lastReceipt: hold ? null : order,
+            billTabs: tabs,
+            activeBillTabIndex: nextIdx,
+            orderType: nextDraft.orderType,
+            selectedCustomerId: nextDraft.selectedCustomerId ?? state.bootstrap?.defaultCustomerId,
+            selectedTableId: nextDraft.selectedTableId,
+            clearTable: nextDraft.selectedTableId == null,
+            priceTier: nextDraft.priceTier,
+            orderDiscount: nextDraft.orderDiscount,
+            packingCharge: nextDraft.packingCharge,
+            autoRoundOff: nextDraft.autoRoundOff,
+            kotFirstMode: nextDraft.kotFirstMode,
+            resumingOrderId: nextDraft.resumingOrderId,
+            clearResumingOrder: nextDraft.resumingOrderId == null,
+            cart: List<PosCartItem>.from(nextDraft.cart),
+          );
+        } else {
+          state = state.copyWith(
+            isSubmitting: false,
+            cart: const [],
+            orderDiscount: 0,
+            packingCharge: 0,
+            clearTable: true,
+            clearResumingOrder: true,
+            lastReceipt: hold ? null : order,
+          );
+        }
         if (!order.isOfflineQueued) {
           await loadBootstrap();
         }

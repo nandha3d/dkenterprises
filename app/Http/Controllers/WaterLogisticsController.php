@@ -11,6 +11,7 @@ use App\Models\WaterTanker;
 use App\Models\WaterTankerTrip;
 use App\Services\Accounting\AccountingService;
 use App\Services\Water\FleetDispatchService;
+use App\Services\Water\VehicleTrackAuditService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -1066,28 +1067,148 @@ class WaterLogisticsController extends Controller
             }
         }
 
+        $companyId = $this->resolveActiveCompanyId($request) ?? 1;
+        $track = app(VehicleTrackAuditService::class)->recordPoint(
+            $request->all(),
+            Auth::user(),
+            $companyId,
+            'web_ping'
+        );
+
         // Check if inside any customer geofence (Haversine formula in meters)
         $insideCustomer = null;
-        $customers = Customer::where('is_active', true)->whereNotNull('latitude')->get();
-        foreach ($customers as $c) {
-            $dist = $this->calculateDistanceMeters($lat, $lng, (float)$c->latitude, (float)$c->longitude);
-            $radius = (int)($c->geofence_radius ?: 150);
-            if ($dist <= $radius) {
-                $insideCustomer = [
-                    'id' => $c->id,
-                    'name' => $c->name,
-                    'distance_meters' => round($dist, 1),
-                    'radius_meters' => $radius
-                ];
-                break;
+        if ($track->customer_id !== null) {
+            $insideCustomer = [
+                'id' => $track->customer_id,
+                'name' => $track->customer_name,
+            ];
+        } else {
+            $customers = Customer::where('is_active', true)->whereNotNull('latitude')->get();
+            foreach ($customers as $c) {
+                $dist = $this->calculateDistanceMeters($lat, $lng, (float) $c->latitude, (float) $c->longitude);
+                $radius = (int) ($c->geofence_radius ?: 150);
+                if ($dist <= $radius) {
+                    $insideCustomer = [
+                        'id' => $c->id,
+                        'name' => $c->name,
+                        'distance_meters' => round($dist, 1),
+                        'radius_meters' => $radius,
+                    ];
+                    break;
+                }
             }
         }
 
         return response()->json([
             'success' => true,
-            'inside_geofence' => (bool)$insideCustomer,
+            'track_id' => $track->id,
+            'inside_geofence' => (bool) $insideCustomer,
             'customer' => $insideCustomer,
-            'timestamp' => now()->toIso8601String()
+            'timestamp' => $track->recorded_at?->toIso8601String() ?? now()->toIso8601String(),
+        ]);
+    }
+
+    public function fleetTrackHistory(Request $request)
+    {
+        $companyId = $this->resolveActiveCompanyId($request) ?? 0;
+        $service = app(VehicleTrackAuditService::class);
+
+        if (! $request->filled('vehicle_id')) {
+            return response()->json([
+                'success' => true,
+                'data' => $service->getFleetAuditSummary(
+                    $companyId,
+                    $request->query('date'),
+                    $request->query('vertical')
+                ),
+            ]);
+        }
+
+        $validated = $request->validate([
+            'vehicle_type' => 'required|in:tanker,route',
+            'vehicle_id' => 'required|integer|min:1',
+            'date' => 'nullable|date',
+            'from' => 'nullable|date',
+            'to' => 'nullable|date',
+            'trip_id' => 'nullable|integer',
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'data' => $service->getVehicleAuditTrack(
+                $companyId,
+                $validated['vehicle_type'],
+                (int) $validated['vehicle_id'],
+                $validated['date'] ?? null,
+                $validated['from'] ?? null,
+                $validated['to'] ?? null,
+                isset($validated['trip_id']) ? (int) $validated['trip_id'] : null
+            ),
+        ]);
+    }
+
+    public function fleetTrackExportCsv(Request $request)
+    {
+        $validated = $request->validate([
+            'vehicle_type' => 'required|in:tanker,route',
+            'vehicle_id' => 'required|integer|min:1',
+            'date' => 'nullable|date',
+        ]);
+
+        $companyId = $this->resolveActiveCompanyId($request) ?? 0;
+        $audit = app(VehicleTrackAuditService::class)->getVehicleAuditTrack(
+            $companyId,
+            $validated['vehicle_type'],
+            (int) $validated['vehicle_id'],
+            $validated['date'] ?? null
+        );
+
+        $dateStr = $audit['date'];
+        $filename = "vehicle_route_audit_{$validated['vehicle_type']}_{$validated['vehicle_id']}_{$dateStr}.csv";
+        $vehicleLabel = $audit['vehicle']['route_name']
+            ? ($audit['vehicle']['route_name'] . ' (' . $audit['vehicle']['vehicle_number'] . ')')
+            : ($audit['vehicle']['vehicle_number'] ?? ('Vehicle #' . $validated['vehicle_id']));
+
+        return response()->streamDownload(function () use ($audit, $validated, $vehicleLabel) {
+            $out = fopen('php://output', 'w');
+            fputcsv($out, [
+                'Recorded At',
+                'Vehicle Type',
+                'Vehicle / Route',
+                'Driver',
+                'Latitude',
+                'Longitude',
+                'Speed (km/h)',
+                'Segment Distance (m)',
+                'Movement State',
+                'Customer Site',
+                'GPS Enabled',
+                'Background GPS',
+                'Mock GPS',
+                'Source',
+            ]);
+
+            foreach ($audit['points'] as $pt) {
+                fputcsv($out, [
+                    $pt['recorded_at'] ?? '',
+                    $validated['vehicle_type'],
+                    $vehicleLabel,
+                    $pt['driver_name'] ?? '',
+                    $pt['latitude'] ?? '',
+                    $pt['longitude'] ?? '',
+                    $pt['speed_kmh'] ?? 0,
+                    $pt['distance_from_prev_meters'] ?? 0,
+                    $pt['movement_state'] ?? '',
+                    $pt['customer_name'] ?? '',
+                    ! empty($pt['gps_enabled']) ? 'YES' : 'NO',
+                    ! empty($pt['background_gps_enabled']) ? 'YES' : 'NO',
+                    ! empty($pt['is_mocked']) ? 'YES' : 'NO',
+                    $pt['source'] ?? 'mobile',
+                ]);
+            }
+            fclose($out);
+        }, $filename, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
         ]);
     }
 

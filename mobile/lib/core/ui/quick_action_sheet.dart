@@ -108,21 +108,21 @@ class QuickActionSheet extends ConsumerWidget {
     } else if (isDeliveryDriver) {
       actions.addAll([
         const _ActionItem(
-          title: 'Create Can Order',
-          subtitle: 'Create Sales Order & notify owner',
-          icon: Icons.add_shopping_cart_rounded,
+          title: 'Spot Can Sale',
+          subtitle: 'Instant 20L full/empty delivery & bill',
+          icon: Icons.water_drop_rounded,
           color: AppColors.aquaPrimary,
-          route: '/operations/can-order',
-          badge: 'Order',
+          route: '/operations/can-sales',
+          badge: 'Fast',
           enabled: true,
         ),
         const _ActionItem(
-          title: 'Close / Deliver Order',
-          subtitle: 'Arrive & close at customer',
-          icon: Icons.water_drop_rounded,
+          title: 'Book Pre-Order / Schedule',
+          subtitle: 'Pre-order or recurring schedule',
+          icon: Icons.add_shopping_cart_rounded,
           color: Color(0xFF0284C7),
-          route: '/operations/can-sales',
-          badge: 'Deliver',
+          route: '/operations/can-order',
+          badge: 'Order',
           enabled: true,
         ),
         const _ActionItem(

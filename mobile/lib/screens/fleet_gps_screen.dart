@@ -73,6 +73,19 @@ class _FleetGpsScreenState extends ConsumerState<FleetGpsScreen> {
   List<Map<String, dynamic>> _customers = [];
   List<Map<String, dynamic>> _vehicles = [];
 
+  // Recorded route trail & replay state
+  List<LatLng> _trailPoints = [];
+  List<Map<String, dynamic>> _trailStops = [];
+  List<Map<String, dynamic>> _trailAuditPoints = [];
+  Map<String, dynamic>? _trailSummary;
+  String? _trailVehicleLabel;
+  String? _trailVehicleType;
+  int? _trailVehicleId;
+  DateTime _trailDate = DateTime.now();
+  bool _loadingTrail = false;
+  int? _replayIndex;
+  Timer? _replayTimer;
+
   @override
   void initState() {
     super.initState();
@@ -102,10 +115,153 @@ class _FleetGpsScreenState extends ConsumerState<FleetGpsScreen> {
 
   @override
   void dispose() {
+    _replayTimer?.cancel();
     _livePollTimer?.cancel();
     _searchController.dispose();
     _mapController.dispose();
     super.dispose();
+  }
+
+  void _clearRouteTrail() {
+    _replayTimer?.cancel();
+    _replayTimer = null;
+    setState(() {
+      _trailPoints = [];
+      _trailStops = [];
+      _trailAuditPoints = [];
+      _trailSummary = null;
+      _trailVehicleLabel = null;
+      _trailVehicleType = null;
+      _trailVehicleId = null;
+      _replayIndex = null;
+      _loadingTrail = false;
+    });
+  }
+
+  Future<void> _loadVehicleRouteTrail(
+    Map<String, dynamic> vehicle, {
+    DateTime? date,
+  }) async {
+    final targetDate = date ?? _trailDate;
+    final vType = vehicle['_vtype']?.toString() == 'tanker' ? 'tanker' : 'route';
+    final vId = int.tryParse(vehicle['id']?.toString() ?? '') ?? 1;
+    final label = (vehicle['route_name'] ??
+            vehicle['vehicle_number'] ??
+            vehicle['vehicle_no'] ??
+            'Unit #$vId')
+        .toString();
+
+    _replayTimer?.cancel();
+    _replayTimer = null;
+    setState(() {
+      _loadingTrail = true;
+      _trailDate = targetDate;
+      _trailVehicleType = vType;
+      _trailVehicleId = vId;
+      _trailVehicleLabel = label;
+      _selectedVehicleKey = null;
+      _selectedCustomerId = null;
+    });
+
+    final res = await ref.read(apiClientProvider).get<Map<String, dynamic>>(
+          ApiEndpoints.fleetTracks,
+          queryParameters: {
+            'vehicle_type': vType,
+            'vehicle_id': vId,
+            'date': DateFormat('yyyy-MM-dd').format(targetDate),
+          },
+          fromJson: (raw) {
+            if (raw is Map && raw['data'] is Map) {
+              return Map<String, dynamic>.from(raw['data'] as Map);
+            }
+            if (raw is Map) {
+              return Map<String, dynamic>.from(raw);
+            }
+            return <String, dynamic>{};
+          },
+        );
+
+    if (!mounted) return;
+    if (res is ApiSuccess<Map<String, dynamic>>) {
+      final d = res.data;
+      final rawPoly = d['polyline'] as List<dynamic>? ?? const [];
+      final rawStops = d['stops'] as List<dynamic>? ?? const [];
+      final rawPts = d['points'] as List<dynamic>? ?? const [];
+      final summary = d['summary'] is Map
+          ? Map<String, dynamic>.from(d['summary'] as Map)
+          : <String, dynamic>{};
+
+      final poly = <LatLng>[];
+      for (final p in rawPoly.whereType<Map>()) {
+        final lat = _parseCoord(p['lat']);
+        final lng = _parseCoord(p['lng']);
+        if (lat != null && lng != null) {
+          poly.add(LatLng(lat, lng));
+        }
+      }
+
+      setState(() {
+        _loadingTrail = false;
+        _trailPoints = poly;
+        _trailStops =
+            rawStops.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        _trailAuditPoints =
+            rawPts.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        _trailSummary = summary;
+        _replayIndex = _trailAuditPoints.isNotEmpty ? 0 : null;
+      });
+
+      if (poly.length > 1 && _mapReady) {
+        _mapController.fitCamera(
+          CameraFit.bounds(
+            bounds: LatLngBounds.fromPoints(poly),
+            padding: const EdgeInsets.fromLTRB(48, 175, 48, 155),
+          ),
+        );
+      } else if (poly.length == 1 && _mapReady) {
+        _mapController.move(poly.first, 15.5);
+      }
+    } else if (res is ApiFailure<Map<String, dynamic>>) {
+      setState(() => _loadingTrail = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(res.failure.message)),
+      );
+    }
+  }
+
+  void _toggleTrailReplay() {
+    if (_trailAuditPoints.isEmpty) return;
+    if (_replayTimer != null) {
+      _replayTimer?.cancel();
+      setState(() => _replayTimer = null);
+      return;
+    }
+
+    var idx = _replayIndex ?? 0;
+    if (idx >= _trailAuditPoints.length - 1) idx = 0;
+
+    setState(() {
+      _replayIndex = idx;
+      _replayTimer = Timer.periodic(const Duration(milliseconds: 500), (t) {
+        if (!mounted) {
+          t.cancel();
+          return;
+        }
+        final nextIdx = (_replayIndex ?? 0) + 1;
+        if (nextIdx >= _trailAuditPoints.length) {
+          t.cancel();
+          setState(() => _replayTimer = null);
+          return;
+        }
+        setState(() => _replayIndex = nextIdx);
+        final pt = _trailAuditPoints[nextIdx];
+        final lat = _parseCoord(pt['latitude']);
+        final lng = _parseCoord(pt['longitude']);
+        if (lat != null && lng != null && _mapReady) {
+          _mapController.move(LatLng(lat, lng), _mapController.camera.zoom);
+        }
+      });
+    });
   }
 
   bool get _isModeLocked {
@@ -503,8 +659,121 @@ class _FleetGpsScreenState extends ConsumerState<FleetGpsScreen> {
                         ),
                   ],
                 ),
+              if (_trailPoints.length >= 2)
+                PolylineLayer(
+                  polylines: [
+                    Polyline(
+                      points: _trailPoints,
+                      color: const Color(0xFF4F46E5),
+                      strokeWidth: 4.5,
+                      borderColor: Colors.white,
+                      borderStrokeWidth: 1.5,
+                    ),
+                  ],
+                ),
               MarkerLayer(
                 markers: [
+                  if (_trailPoints.isNotEmpty) ...[
+                    Marker(
+                      point: _trailPoints.first,
+                      width: 24,
+                      height: 24,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: AppColors.success,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 2),
+                        ),
+                        alignment: Alignment.center,
+                        child: const Text(
+                          'S',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ),
+                    Marker(
+                      point: _trailPoints.last,
+                      width: 24,
+                      height: 24,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: AppColors.danger,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 2),
+                        ),
+                        alignment: Alignment.center,
+                        child: const Text(
+                          'E',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                  for (final st in _trailStops)
+                    if (_parseCoord(st['latitude']) != null &&
+                        _parseCoord(st['longitude']) != null)
+                      Marker(
+                        point: LatLng(
+                          _parseCoord(st['latitude'])!,
+                          _parseCoord(st['longitude'])!,
+                        ),
+                        width: 22,
+                        height: 22,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: AppColors.warning,
+                            borderRadius: BorderRadius.circular(5),
+                            border: Border.all(color: Colors.white, width: 1.5),
+                          ),
+                          alignment: Alignment.center,
+                          child: const Text(
+                            'P',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ),
+                      ),
+                  if (_replayIndex != null &&
+                      _replayIndex! >= 0 &&
+                      _replayIndex! < _trailAuditPoints.length)
+                    if (_parseCoord(_trailAuditPoints[_replayIndex!]['latitude']) !=
+                            null &&
+                        _parseCoord(
+                                _trailAuditPoints[_replayIndex!]['longitude']) !=
+                            null)
+                      Marker(
+                        point: LatLng(
+                          _parseCoord(
+                              _trailAuditPoints[_replayIndex!]['latitude'])!,
+                          _parseCoord(
+                              _trailAuditPoints[_replayIndex!]['longitude'])!,
+                        ),
+                        width: 28,
+                        height: 28,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF4F46E5),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 2.5),
+                          ),
+                          child: const Icon(
+                            Icons.navigation_rounded,
+                            color: Colors.white,
+                            size: 14,
+                          ),
+                        ),
+                      ),
                   if (_myPosition != null)
                     Marker(
                       point: _myPosition!,
@@ -611,6 +880,7 @@ class _FleetGpsScreenState extends ConsumerState<FleetGpsScreen> {
                         vehicle: selectedVehicle!,
                         isTanker: selectedVehicle['_vtype'] == 'tanker',
                         onClose: () => setState(() => _selectedVehicleKey = null),
+                        onViewRouteTrail: () => _loadVehicleRouteTrail(selectedVehicle),
                         onOpenFullDetails: () {
                           final target = selectedVehicle;
                           setState(() => _selectedVehicleKey = null);
@@ -849,6 +1119,20 @@ class _FleetGpsScreenState extends ConsumerState<FleetGpsScreen> {
                                     ),
                                   ],
                                 ),
+                                const SizedBox(width: 6),
+                                InkWell(
+                                  key: ValueKey('fleet_strip_trail_btn_${v['_vtype']}_${v['id'] ?? index}'),
+                                  borderRadius: BorderRadius.circular(8),
+                                  onTap: () => _loadVehicleRouteTrail(v),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(4),
+                                    child: Icon(
+                                      Icons.route_rounded,
+                                      size: 16,
+                                      color: skin.primary,
+                                    ),
+                                  ),
+                                ),
                               ],
                             ),
                           ),
@@ -860,11 +1144,163 @@ class _FleetGpsScreenState extends ConsumerState<FleetGpsScreen> {
               ),
             ),
 
-          // Bottom Compact Totals Summary Bar
-          Positioned(
-            left: 12,
-            right: 12,
-            bottom: 14,
+          // Bottom Compact Totals Summary Bar or Active Route Audit Replay Card
+          if (_trailSummary != null || _loadingTrail)
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: 14,
+              child: SafeArea(
+                top: false,
+                child: Container(
+                  key: const Key('fleet_route_audit_card'),
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                  decoration: BoxDecoration(
+                    color: skin.surface.withValues(alpha: 0.98),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: const Color(0xFF4F46E5), width: 1.4),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.12),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: _loadingTrail
+                      ? const Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                            SizedBox(width: 10),
+                            Text('Loading recorded vehicle route...'),
+                          ],
+                        )
+                      : Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(Icons.route_rounded, size: 17, color: Color(0xFF4F46E5)),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    '${_trailVehicleLabel ?? 'Vehicle Trail'} · ${DateFormat('dd MMM').format(_trailDate)}',
+                                    style: AppTypography.label.copyWith(color: skin.ink, fontWeight: FontWeight.w800),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: 'Previous Day',
+                                  onPressed: (_trailVehicleId == null)
+                                      ? null
+                                      : () => _loadVehicleRouteTrail(
+                                            {'_vtype': _trailVehicleType, 'id': _trailVehicleId, 'route_name': _trailVehicleLabel},
+                                            date: _trailDate.subtract(const Duration(days: 1)),
+                                          ),
+                                  icon: const Icon(Icons.chevron_left_rounded, size: 18),
+                                ),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: 'Next Day',
+                                  onPressed: (_trailVehicleId == null)
+                                      ? null
+                                      : () => _loadVehicleRouteTrail(
+                                            {'_vtype': _trailVehicleType, 'id': _trailVehicleId, 'route_name': _trailVehicleLabel},
+                                            date: _trailDate.add(const Duration(days: 1)),
+                                          ),
+                                  icon: const Icon(Icons.chevron_right_rounded, size: 18),
+                                ),
+                                IconButton(
+                                  key: const Key('fleet_route_audit_close_btn'),
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: 'Close Trail',
+                                  onPressed: _clearRouteTrail,
+                                  icon: const Icon(Icons.close_rounded, size: 18),
+                                ),
+                              ],
+                            ),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceAround,
+                              children: [
+                                _SummaryStat(
+                                  label: 'Distance',
+                                  value: '${_num(_trailSummary?['total_distance_km']).toStringAsFixed(2)} km',
+                                  color: const Color(0xFF4F46E5),
+                                ),
+                                _SummaryStat(
+                                  label: 'Points',
+                                  value: '${(_trailSummary?['total_points'] as num?)?.toInt() ?? 0}',
+                                  color: AppColors.success,
+                                ),
+                                _SummaryStat(
+                                  label: 'Stops',
+                                  value: '${(_trailSummary?['stop_count'] as num?)?.toInt() ?? 0}',
+                                  color: AppColors.warning,
+                                ),
+                                _SummaryStat(
+                                  label: 'Max Speed',
+                                  value: '${_num(_trailSummary?['max_speed_kmh']).toStringAsFixed(0)} km/h',
+                                  color: skin.primary,
+                                ),
+                              ],
+                            ),
+                            if (_trailAuditPoints.length > 1)
+                              Row(
+                                children: [
+                                  IconButton(
+                                    key: const Key('fleet_route_replay_btn'),
+                                    onPressed: _toggleTrailReplay,
+                                    icon: Icon(
+                                      _replayTimer != null
+                                          ? Icons.pause_circle_filled_rounded
+                                          : Icons.play_circle_filled_rounded,
+                                      color: const Color(0xFF4F46E5),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: Slider(
+                                      min: 0,
+                                      max: (_trailAuditPoints.length - 1).toDouble(),
+                                      value: (_replayIndex ?? 0)
+                                          .clamp(0, _trailAuditPoints.length - 1)
+                                          .toDouble(),
+                                      onChanged: (v) {
+                                        final i = v.round();
+                                        setState(() => _replayIndex = i);
+                                        final pt = _trailAuditPoints[i];
+                                        final lat = _parseCoord(pt['latitude']);
+                                        final lng = _parseCoord(pt['longitude']);
+                                        if (lat != null && lng != null && _mapReady) {
+                                          _mapController.move(
+                                            LatLng(lat, lng),
+                                            _mapController.camera.zoom,
+                                          );
+                                        }
+                                      },
+                                    ),
+                                  ),
+                                  Text(
+                                    '${(_replayIndex ?? 0) + 1}/${_trailAuditPoints.length}',
+                                    style: AppTypography.caption.copyWith(color: skin.muted),
+                                  ),
+                                ],
+                              ),
+                          ],
+                        ),
+                ),
+              ),
+            )
+          else
+            Positioned(
+              left: 12,
+              right: 12,
+              bottom: 14,
             child: SafeArea(
               top: false,
               child: Container(

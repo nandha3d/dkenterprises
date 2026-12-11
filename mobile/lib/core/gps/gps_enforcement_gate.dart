@@ -49,20 +49,29 @@ class _GpsEnforcementGateState extends ConsumerState<GpsEnforcementGate>
     }
   }
 
-  Future<void> _retryCheck({required bool openSettingsFirst}) async {
+  Future<void> _retryCheck({
+    required bool openSettingsFirst,
+    bool promptBackgroundPermission = false,
+  }) async {
     if (_checking) return;
     setState(() => _checking = true);
     try {
       final gpsService = ref.read(gpsServiceProvider);
+      final pinger = ref.read(gpsPingerProvider);
       if (openSettingsFirst) {
-        final status = ref.read(gpsPingerProvider).snapshot.status;
+        final status = pinger.snapshot.status;
         if (status == GpsHealthStatus.permissionDeniedForever) {
           await gpsService.openAppSettings();
         } else {
           await gpsService.openLocationSettings();
         }
       }
-      await ref.read(gpsPingerProvider).checkNow(requestIfDenied: true);
+      final next = await pinger.checkNow(requestIfDenied: true);
+      if (promptBackgroundPermission &&
+          (next.status == GpsHealthStatus.backgroundPermissionDenied ||
+              (next.isGpsReady && !next.hasBackgroundPermission))) {
+        await gpsService.openAppSettings();
+      }
     } finally {
       if (mounted) {
         setState(() => _checking = false);
@@ -74,9 +83,16 @@ class _GpsEnforcementGateState extends ConsumerState<GpsEnforcementGate>
     final slug = (rawRole ?? '').trim().toLowerCase();
     return slug == 'delivery_driver' ||
         slug == 'deliverydriver' ||
+        slug == 'delivery_boy' ||
+        slug == 'deliveryboy' ||
         slug == 'can_delivery' ||
         slug == 'candelivery' ||
         slug == 'can_driver' ||
+        slug == 'candriver' ||
+        slug == 'truck_driver' ||
+        slug == 'truckdriver' ||
+        slug == 'auto_driver' ||
+        slug == 'autodriver' ||
         slug == 'driver' ||
         slug == 'tanker_driver' ||
         slug == 'tankerdriver' ||
@@ -90,13 +106,14 @@ class _GpsEnforcementGateState extends ConsumerState<GpsEnforcementGate>
     final gpsService = ref.watch(gpsServiceProvider);
     final rippleRole = ref.watch(activeRippleRoleProvider);
 
-    final isDriver =
-        rippleRole == RippleRole.driver || _isDriverRoleSlug(auth.user?.role);
+    final isDriver = rippleRole == RippleRole.driver ||
+        _isDriverRoleSlug(auth.user?.role) ||
+        auth.roles.any(_isDriverRoleSlug);
     final snap = pinger.snapshot;
     final mustBlock = auth.isAuthenticated &&
         isDriver &&
         (gpsService.isMobileHardware || widget.enforceOverrideForTest) &&
-        (!snap.isGpsReady || snap.isMocked);
+        (!snap.isGpsReady || !snap.hasBackgroundPermission || snap.isMocked);
 
     if (!mustBlock) {
       return widget.child;
@@ -104,20 +121,31 @@ class _GpsEnforcementGateState extends ConsumerState<GpsEnforcementGate>
 
     final skin = RippleSkin.of(context);
     final isMock = snap.isMocked;
-    final isPermanent = snap.status == GpsHealthStatus.permissionDeniedForever;
     final isOff = snap.status == GpsHealthStatus.serviceDisabled;
+    final isPermanent = snap.status == GpsHealthStatus.permissionDeniedForever;
+    final isBackgroundDenied =
+        snap.status == GpsHealthStatus.backgroundPermissionDenied ||
+            (snap.isGpsReady && !snap.hasBackgroundPermission);
 
     final title = isMock
         ? 'Mock Location App Blocked'
         : isOff
             ? 'Turn On Device GPS'
-            : 'Location Permission Required';
+            : isBackgroundDenied
+                ? 'Background GPS Required ("Allow all the time")'
+                : 'Location Permission Required';
 
     final description = isMock
         ? 'Simulated GPS coordinates were detected. Disable all mock location apps to resume deliveries and billing.'
         : isOff
             ? 'Active duty requires continuous GPS location tracking for geofenced deliveries, trip mileage, and live supervisor safety alerts.'
-            : 'Grant "Allow all the time" location access so deliveries and route tracking remain verified even when switching apps.';
+            : isBackgroundDenied
+                ? 'Delivery boys & drivers must enable "Allow all the time" location access so live route, geofence, and trip tracking continue even when the screen is locked or another app is open.'
+                : 'Grant location access first, then select "Allow all the time" so deliveries and route tracking remain verified even in the background.';
+
+    final foregroundReady = snap.status == GpsHealthStatus.ready ||
+        snap.status == GpsHealthStatus.backgroundPermissionDenied;
+    final backgroundReady = snap.hasBackgroundPermission;
 
     return Stack(
       children: [
@@ -130,10 +158,10 @@ class _GpsEnforcementGateState extends ConsumerState<GpsEnforcementGate>
             color: skin.canvas.withValues(alpha: 0.96),
             child: SafeArea(
               child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 420),
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(24),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
                     child: Container(
                       padding: const EdgeInsets.all(24),
                       decoration: BoxDecoration(
@@ -164,7 +192,9 @@ class _GpsEnforcementGateState extends ConsumerState<GpsEnforcementGate>
                             child: Icon(
                               isMock
                                   ? Icons.gpp_bad_rounded
-                                  : Icons.location_off_rounded,
+                                  : isBackgroundDenied
+                                      ? Icons.my_location_rounded
+                                      : Icons.location_off_rounded,
                               color: AppColors.danger,
                               size: 34,
                             ),
@@ -183,7 +213,33 @@ class _GpsEnforcementGateState extends ConsumerState<GpsEnforcementGate>
                             style: AppTypography.body
                                 .copyWith(color: skin.muted, height: 1.45),
                           ),
-                          const SizedBox(height: 20),
+                          if (!isMock) ...[
+                            const SizedBox(height: 16),
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: skin.canvas,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: skin.hairline),
+                              ),
+                              child: Column(
+                                children: [
+                                  _GpsChecklistRow(
+                                    label: '1. Device GPS & Location Access',
+                                    ready: !isOff && foregroundReady,
+                                    skin: skin,
+                                  ),
+                                  const SizedBox(height: 8),
+                                  _GpsChecklistRow(
+                                    label: '2. Background GPS ("Allow all the time")',
+                                    ready: backgroundReady,
+                                    skin: skin,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 16),
                           Container(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 12, vertical: 8),
@@ -215,11 +271,15 @@ class _GpsEnforcementGateState extends ConsumerState<GpsEnforcementGate>
                             SizedBox(
                               width: double.infinity,
                               child: FilledButton.icon(
+                                key: const Key('gps_gate_primary_btn'),
                                 onPressed: _checking
                                     ? null
                                     : () => _retryCheck(
-                                        openSettingsFirst:
-                                            isOff || isPermanent),
+                                          openSettingsFirst:
+                                              isOff || isPermanent,
+                                          promptBackgroundPermission:
+                                              isBackgroundDenied,
+                                        ),
                                 icon: Icon(isPermanent
                                     ? Icons.settings_rounded
                                     : Icons.gps_fixed_rounded),
@@ -228,7 +288,9 @@ class _GpsEnforcementGateState extends ConsumerState<GpsEnforcementGate>
                                       ? 'Enable GPS in Settings'
                                       : isPermanent
                                           ? 'Open App Location Settings'
-                                          : 'Grant Continuous GPS Access',
+                                          : isBackgroundDenied
+                                              ? 'Allow Background GPS ("All the time")'
+                                              : 'Grant Continuous GPS Access',
                                 ),
                               ),
                             ),
@@ -237,6 +299,7 @@ class _GpsEnforcementGateState extends ConsumerState<GpsEnforcementGate>
                           SizedBox(
                             width: double.infinity,
                             child: OutlinedButton.icon(
+                              key: const Key('gps_gate_verify_btn'),
                               onPressed: _checking
                                   ? null
                                   : () => _retryCheck(openSettingsFirst: false),
@@ -253,6 +316,16 @@ class _GpsEnforcementGateState extends ConsumerState<GpsEnforcementGate>
                                   : 'Verify GPS Signal Now'),
                             ),
                           ),
+                          const SizedBox(height: 8),
+                          TextButton(
+                            key: const Key('gps_gate_logout_btn'),
+                            onPressed: _checking
+                                ? null
+                                : () => ref
+                                    .read(authNotifierProvider.notifier)
+                                    .logout(),
+                            child: const Text('Sign Out'),
+                          ),
                         ],
                       ),
                     ),
@@ -260,6 +333,49 @@ class _GpsEnforcementGateState extends ConsumerState<GpsEnforcementGate>
                 ),
               ),
             ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _GpsChecklistRow extends StatelessWidget {
+  final String label;
+  final bool ready;
+  final RippleSkin skin;
+
+  const _GpsChecklistRow({
+    required this.label,
+    required this.ready,
+    required this.skin,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final color = ready ? AppColors.rippleMint : AppColors.danger;
+    return Row(
+      children: [
+        Icon(
+          ready ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+          color: color,
+          size: 18,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            label,
+            style: AppTypography.caption.copyWith(
+              color: skin.ink,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        Text(
+          ready ? 'Active' : 'Required',
+          style: AppTypography.caption.copyWith(
+            color: color,
+            fontWeight: FontWeight.w800,
           ),
         ),
       ],

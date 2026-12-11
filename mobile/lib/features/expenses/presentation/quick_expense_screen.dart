@@ -10,6 +10,8 @@ import '../../../core/theme/app_typography.dart';
 
 class QuickExpenseScreen extends ConsumerStatefulWidget {
   final bool embedded;
+
+  /// Backward-compatible override: `false` opens Full Detailed mode; `null`/`true` opens Quick Multi-Row (default).
   final bool? initialBatchMode;
 
   const QuickExpenseScreen({
@@ -22,44 +24,17 @@ class QuickExpenseScreen extends ConsumerStatefulWidget {
   ConsumerState<QuickExpenseScreen> createState() => _QuickExpenseScreenState();
 }
 
-enum _ExpenseEntryMode {
-  quickRows,
-  fullDetailed,
-}
-
-class _ExpenseAccountOption {
-  final int? id;
-  final String name;
-  final double currentBalance;
-
-  const _ExpenseAccountOption({
-    this.id,
-    required this.name,
-    this.currentBalance = 0.0,
-  });
-}
-
-class _ExpenseCategoryOption {
-  final int? id;
-  final String name;
-
-  const _ExpenseCategoryOption({
-    this.id,
-    required this.name,
-  });
-}
-
 class _QuickExpenseRow {
   final TextEditingController itemCtrl;
-  final TextEditingController amountCtrl;
   String category;
   String paymentMode;
+  final TextEditingController amountCtrl;
 
   _QuickExpenseRow({
     String item = '',
-    String amount = '',
     required this.category,
-    required this.paymentMode,
+    this.paymentMode = 'Cash',
+    String amount = '',
   })  : itemCtrl = TextEditingController(text: item),
         amountCtrl = TextEditingController(text: amount);
 
@@ -71,29 +46,54 @@ class _QuickExpenseRow {
   }
 }
 
-class _SavedSessionEntry {
+class _AccountSummaryItem {
+  final int? id;
+  final String name;
+  final double opening;
+  final double current;
+
+  const _AccountSummaryItem({
+    this.id,
+    required this.name,
+    this.opening = 0.0,
+    this.current = 0.0,
+  });
+}
+
+class _SessionExpenseEntry {
   final String entryType;
   final double amount;
-  final String itemTitle;
+  final String item;
   final String category;
-  final String paymentMode;
   final String paymentAccount;
+  final String paymentMode;
+  final String companyTag;
+  final String? vehicleOrStaff;
+  final String? note;
   final DateTime createdAt;
   final bool queuedOffline;
 
-  const _SavedSessionEntry({
+  const _SessionExpenseEntry({
     required this.entryType,
     required this.amount,
-    required this.itemTitle,
+    required this.item,
     required this.category,
-    required this.paymentMode,
     required this.paymentAccount,
+    required this.paymentMode,
+    required this.companyTag,
+    this.vehicleOrStaff,
+    this.note,
     required this.createdAt,
     this.queuedOffline = false,
   });
 }
 
 class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
+  static const List<String> _fallbackAccounts = [
+    'CASH',
+    'Bank / UPI',
+  ];
+
   static const List<String> _paymentModes = [
     'Cash',
     'UPI / GPay',
@@ -102,147 +102,152 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
     'Cheque',
   ];
 
-  static const List<String> _defaultOutCategories = [
-    'Operational Expense',
+  static const List<String> _defaultExpenseCategories = [
     'Fuel / Diesel',
     'Food & Tea',
-    'Supplies',
+    'Milk / Supplies',
     'Staff / Bata',
-    'Maintenance',
-    'Utilities / Rent',
+    'Vehicle Maint.',
+    'Toll / Parking',
+    'EB / Rent',
     'Misc Expense',
   ];
 
-  static const List<String> _defaultInCategories = [
+  static const List<String> _inflowCategories = [
     'Cash Inflow',
     'Counter Deposit',
     'Owner Capital',
     'Other Receipt',
   ];
 
+  static const List<String> _defaultCompanyTags = [
+    'MAIN',
+    'COMMON',
+    'FAMILY',
+  ];
+
   static const List<int> _quickAmounts = [50, 100, 200, 500, 1000];
 
-  late _ExpenseEntryMode _mode;
-  DateTime _entryDate = DateTime.now();
-  String _entryType = 'OUT'; // 'OUT' | 'IN'
+  // False = Quick Multi-Row (Default), True = Full Detailed Expense
+  late bool _isDetailedMode;
   bool _isSubmitting = false;
   bool _isLoadingMeta = false;
 
-  // Shared Top Expense Account state
-  List<_ExpenseAccountOption> _accounts = const [
-    _ExpenseAccountOption(name: 'CASH'),
-    _ExpenseAccountOption(name: 'Bank / UPI'),
-  ];
+  // Shared Top Context Controls
+  DateTime _entryDate = DateTime.now();
+  String _entryType = 'OUT';
+  String _companyTag = 'MAIN';
   String _selectedAccount = 'CASH';
+  List<_AccountSummaryItem> _accounts = const [
+    _AccountSummaryItem(name: 'CASH'),
+    _AccountSummaryItem(name: 'Bank / UPI'),
+  ];
+  List<String> _companyTags = List<String>.from(_defaultCompanyTags);
+  List<String> _expenseCategories = List<String>.from(_defaultExpenseCategories);
+  List<String> _vehicleStaffSuggestions = [];
 
-  // Categories & optional tags loaded from API
-  List<_ExpenseCategoryOption> _apiCategories = const [];
-  List<String> _companyTags = const ['GENERAL'];
-  List<String> _vehicleStaffSuggestions = const [];
-
-  // Default Multi-Row Quick mode state
+  // Mode 1 (Default): Multiple Single-Row Add Expense
   final List<_QuickExpenseRow> _quickRows = [];
 
-  // Full Detailed mode state
+  // Mode 2: Full Detailed Expense
   final _detailedAmountCtrl = TextEditingController();
   final _detailedAmountFocus = FocusNode();
   final _detailedItemCtrl = TextEditingController();
-  final _detailedCompanyTagCtrl = TextEditingController();
-  final _detailedBillNoCtrl = TextEditingController();
   final _detailedVehicleStaffCtrl = TextEditingController();
+  final _detailedBillNoCtrl = TextEditingController();
   final _detailedNoteCtrl = TextEditingController();
-  late String _detailedCategory;
+  String _detailedCategory = 'Fuel / Diesel';
   String _detailedPaymentMode = 'Cash';
-  String _detailedCompanyTag = 'GENERAL';
 
-  final List<_SavedSessionEntry> _sessionEntries = [];
+  // Session Log (Shared across both modes)
+  final List<_SessionExpenseEntry> _sessionEntries = [];
 
   @override
   void initState() {
     super.initState();
-    // Multi-Row Quick is the default; passing initialBatchMode: false opens Full Detailed.
-    _mode = widget.initialBatchMode == false
-        ? _ExpenseEntryMode.fullDetailed
-        : _ExpenseEntryMode.quickRows;
-    _initContextDefaults();
-    _detailedCategory = _activeCategoryNames.first;
+    _isDetailedMode = widget.initialBatchMode == false;
+    _initCompanyContextDefaults();
     _quickRows.add(
       _QuickExpenseRow(
-        category: _activeCategoryNames.first,
-        paymentMode: _defaultModeForAccount(_selectedAccount),
+        category: _activeCategories.first,
+        paymentMode: _paymentModes.first,
       ),
     );
     _fetchExpenseMetadata();
   }
 
-  void _initContextDefaults() {
+  void _initCompanyContextDefaults() {
     final auth = ref.read(authNotifierProvider);
     final activeCompany = auth.activeCompany;
-    final companyTag = (activeCompany?.name ?? '').trim().toUpperCase();
-    final tags = <String>{
-      if (companyTag.isNotEmpty) companyTag,
-      for (final c in auth.companies)
-        if (c.name.trim().isNotEmpty) c.name.trim().toUpperCase(),
-      'GENERAL',
-    };
-    _companyTags = tags.toList();
-    _detailedCompanyTag = _companyTags.first;
+    final activeBranch = auth.activeBranch;
+    final companyTagSet = <String>{};
+
+    final branchCode = (activeBranch?.code ?? '').trim().toUpperCase();
+    final companyCode = (activeCompany?.code ?? '').trim().toUpperCase();
+    final companyName = (activeCompany?.name ?? '').trim();
+
+    if (branchCode.isNotEmpty) {
+      companyTagSet.add(branchCode);
+    }
+    if (companyCode.isNotEmpty) {
+      companyTagSet.add(companyCode);
+    } else if (companyName.isNotEmpty) {
+      companyTagSet.add(companyName.toUpperCase());
+    }
+
+    for (final c in auth.companies) {
+      final code = (c.code ?? '').trim().toUpperCase();
+      if (code.isNotEmpty) {
+        companyTagSet.add(code);
+      } else if (c.name.trim().isNotEmpty) {
+        companyTagSet.add(c.name.trim().toUpperCase());
+      }
+    }
+
+    companyTagSet.add('COMMON');
+    _companyTags = companyTagSet.isNotEmpty
+        ? companyTagSet.toList()
+        : List<String>.from(_defaultCompanyTags);
+    _companyTag = _companyTags.first;
   }
 
   @override
   void dispose() {
-    for (final row in _quickRows) {
-      row.dispose();
+    for (final r in _quickRows) {
+      r.dispose();
     }
     _detailedAmountCtrl.dispose();
     _detailedAmountFocus.dispose();
     _detailedItemCtrl.dispose();
-    _detailedCompanyTagCtrl.dispose();
-    _detailedBillNoCtrl.dispose();
     _detailedVehicleStaffCtrl.dispose();
+    _detailedBillNoCtrl.dispose();
     _detailedNoteCtrl.dispose();
     super.dispose();
   }
 
-  List<String> get _activeCategoryNames {
-    if (_entryType == 'IN') {
-      return _defaultInCategories;
+  List<String> get _activeCategories =>
+      _entryType == 'IN' ? _inflowCategories : _expenseCategories;
+
+  List<String> get _accountNames {
+    final names = _accounts
+        .map((a) => a.name.trim())
+        .where((n) => n.isNotEmpty)
+        .toSet()
+        .toList();
+    if (names.isEmpty) {
+      return List<String>.from(_fallbackAccounts);
     }
-    final names = <String>{};
-    for (final c in _apiCategories) {
-      if (c.name.trim().isNotEmpty) {
-        names.add(c.name.trim());
-      }
+    if (!names.contains(_selectedAccount)) {
+      names.insert(0, _selectedAccount);
     }
-    for (final d in _defaultOutCategories) {
-      names.add(d);
-    }
-    return names.toList();
+    return names;
   }
 
-  int? _categoryIdForName(String name) {
-    final lower = name.trim().toLowerCase();
-    for (final c in _apiCategories) {
-      if (c.name.trim().toLowerCase() == lower) {
-        return c.id;
-      }
+  _AccountSummaryItem? get _selectedAccountObj {
+    for (final acc in _accounts) {
+      if (acc.name == _selectedAccount) return acc;
     }
     return null;
-  }
-
-  _ExpenseAccountOption? get _selectedAccountOption {
-    for (final a in _accounts) {
-      if (a.name == _selectedAccount) return a;
-    }
-    return _accounts.isNotEmpty ? _accounts.first : null;
-  }
-
-  String _defaultModeForAccount(String accountName) {
-    return accountName.toLowerCase().contains('cash') ? 'Cash' : 'UPI / GPay';
-  }
-
-  String _backendPaymentModeValue(String uiMode) {
-    return uiMode == 'UPI / GPay' ? 'UPI' : uiMode;
   }
 
   Future<void> _fetchExpenseMetadata() async {
@@ -250,16 +255,33 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
     final client = ref.read(apiClientProvider);
 
     try {
-      final summaryRes = await client
-          .get<Map<String, dynamic>>(
-            ApiEndpoints.expensesAccountsSummary,
-            fromJson: (data) => data is Map
-                ? Map<String, dynamic>.from(data)
-                : <String, dynamic>{},
-          )
-          .timeout(const Duration(seconds: 6));
+      final results = await Future.wait([
+        client
+            .get<Map<String, dynamic>>(
+              ApiEndpoints.expensesAccountsSummary,
+              fromJson: (d) => d is Map
+                  ? Map<String, dynamic>.from(d)
+                  : <String, dynamic>{},
+            )
+            .timeout(const Duration(seconds: 6)),
+        client
+            .get<Map<String, dynamic>>(
+              ApiEndpoints.expenseCategories,
+              fromJson: (d) => d is Map
+                  ? Map<String, dynamic>.from(d)
+                  : <String, dynamic>{},
+            )
+            .timeout(const Duration(seconds: 6)),
+      ]);
 
       if (!mounted) return;
+
+      final summaryRes = results[0];
+      final catRes = results[1];
+
+      final nextAccounts = <_AccountSummaryItem>[];
+      final nextStaff = <String>{..._vehicleStaffSuggestions};
+      final nextCompanyTags = <String>{..._companyTags};
 
       if (summaryRes.isSuccess) {
         final raw = summaryRes.dataOrNull ?? const <String, dynamic>{};
@@ -267,149 +289,100 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
             ? Map<String, dynamic>.from(raw['data'] as Map)
             : raw;
 
-        final parsedAccounts = <_ExpenseAccountOption>[];
         final rawAccounts = payload['accounts'];
         if (rawAccounts is List) {
           for (final item in rawAccounts.whereType<Map>()) {
             final name = (item['name'] ?? item['account'] ?? '').toString().trim();
             if (name.isEmpty) continue;
-            if (parsedAccounts.any((a) => a.name == name)) continue;
-            final rawId = item['id'];
-            parsedAccounts.add(
-              _ExpenseAccountOption(
-                id: rawId is int ? rawId : int.tryParse(rawId?.toString() ?? ''),
+            nextAccounts.add(
+              _AccountSummaryItem(
+                id: int.tryParse((item['id'] ?? '').toString()),
                 name: name,
-                currentBalance:
-                    double.tryParse((item['current'] ?? item['balance'] ?? 0).toString()) ?? 0.0,
+                opening: double.tryParse((item['opening'] ?? 0).toString()) ?? 0.0,
+                current: double.tryParse((item['current'] ?? item['balance'] ?? 0).toString()) ?? 0.0,
               ),
             );
           }
         }
 
-        final parsedCategories = <_ExpenseCategoryOption>[];
-        final rawCategories = payload['expense_categories'];
-        if (rawCategories is List) {
-          for (final item in rawCategories.whereType<Map>()) {
-            final name = (item['name'] ?? '').toString().trim();
-            if (name.isEmpty) continue;
-            final rawId = item['id'];
-            parsedCategories.add(
-              _ExpenseCategoryOption(
-                id: rawId is int ? rawId : int.tryParse(rawId?.toString() ?? ''),
-                name: name,
-              ),
-            );
+        final rawStaff = payload['vehicle_staff_tags'] ?? payload['staff_vehicle_tags'];
+        if (rawStaff is List) {
+          for (final s in rawStaff) {
+            final t = s.toString().trim();
+            if (t.isNotEmpty) nextStaff.add(t);
           }
         }
 
-        final parsedCompanyTags = <String>{..._companyTags};
-        final rawCompanyTags = payload['company_tags'];
-        if (rawCompanyTags is List) {
-          for (final t in rawCompanyTags) {
-            final s = t.toString().trim().toUpperCase();
-            if (s.isNotEmpty) parsedCompanyTags.add(s);
+        final rawTags = payload['company_tags'];
+        if (rawTags is List) {
+          for (final tag in rawTags) {
+            final t = tag.toString().trim();
+            if (t.isNotEmpty) nextCompanyTags.add(t);
           }
         }
-
-        final parsedStaffTags = <String>[];
-        final rawStaffTags = payload['vehicle_staff_tags'] ?? payload['staff_vehicle_tags'];
-        if (rawStaffTags is List) {
-          for (final t in rawStaffTags) {
-            final s = t.toString().trim();
-            if (s.isNotEmpty && !parsedStaffTags.contains(s)) {
-              parsedStaffTags.add(s);
-            }
-          }
-        }
-
-        setState(() {
-          if (parsedAccounts.isNotEmpty) {
-            _accounts = parsedAccounts;
-            if (!_accounts.any((a) => a.name == _selectedAccount)) {
-              _selectedAccount = _accounts.first.name;
-            }
-          }
-          if (parsedCategories.isNotEmpty) {
-            _apiCategories = parsedCategories;
-          }
-          _companyTags = parsedCompanyTags.toList();
-          if (!_companyTags.contains(_detailedCompanyTag) && _companyTags.isNotEmpty) {
-            _detailedCompanyTag = _companyTags.first;
-          }
-          _vehicleStaffSuggestions = parsedStaffTags;
-          _isLoadingMeta = false;
-        });
-
-        // If summary did not embed categories, fetch /expenses/categories once cleanly.
-        if (parsedCategories.isEmpty) {
-          await _fetchCategoriesFallback();
-        }
-        return;
       }
+
+      final nextCats = <String>{};
+      if (catRes.isSuccess) {
+        final raw = catRes.dataOrNull ?? const <String, dynamic>{};
+        final listData = raw['data'];
+        if (listData is List) {
+          for (final item in listData) {
+            final name = item is Map
+                ? (item['name'] ?? '').toString().trim()
+                : item.toString().trim();
+            if (name.isNotEmpty) nextCats.add(name);
+          }
+        }
+      }
+      nextCats.addAll(_defaultExpenseCategories);
+
+      setState(() {
+        if (nextAccounts.isNotEmpty) {
+          _accounts = nextAccounts;
+          if (!nextAccounts.any((a) => a.name == _selectedAccount)) {
+            _selectedAccount = nextAccounts.first.name;
+          }
+        }
+        _expenseCategories = nextCats.toList();
+        if (!_activeCategories.contains(_detailedCategory)) {
+          _detailedCategory = _activeCategories.first;
+        }
+        for (final r in _quickRows) {
+          if (!_activeCategories.contains(r.category)) {
+            r.category = _activeCategories.first;
+          }
+        }
+        _vehicleStaffSuggestions = nextStaff.toList();
+        _companyTags = nextCompanyTags.toList();
+        _isLoadingMeta = false;
+      });
     } catch (_) {
-      // Offline / network error falls back cleanly to local options.
-    }
-
-    if (mounted) {
-      setState(() => _isLoadingMeta = false);
+      if (mounted) {
+        setState(() => _isLoadingMeta = false);
+      }
     }
   }
 
-  Future<void> _fetchCategoriesFallback() async {
-    try {
-      final res = await ref
-          .read(apiClientProvider)
-          .get<Map<String, dynamic>>(
-            ApiEndpoints.expenseCategories,
-            fromJson: (data) => data is Map
-                ? Map<String, dynamic>.from(data)
-                : <String, dynamic>{},
-          )
-          .timeout(const Duration(seconds: 5));
-      if (!mounted || !res.isSuccess) return;
-      final raw = res.dataOrNull ?? const <String, dynamic>{};
-      final list = raw['data'] is List ? raw['data'] as List : const [];
-      final parsed = <_ExpenseCategoryOption>[];
-      for (final item in list.whereType<Map>()) {
-        final name = (item['name'] ?? '').toString().trim();
-        if (name.isEmpty) continue;
-        final rawId = item['id'];
-        parsed.add(
-          _ExpenseCategoryOption(
-            id: rawId is int ? rawId : int.tryParse(rawId?.toString() ?? ''),
-            name: name,
-          ),
-        );
-      }
-      if (parsed.isNotEmpty && mounted) {
-        setState(() => _apiCategories = parsed);
-      }
-    } catch (_) {}
-  }
+  double get _quickRowsTotal =>
+      _quickRows.fold<double>(0.0, (sum, r) => sum + r.amount);
 
-  double get _multiRowTotal =>
-      _quickRows.fold<double>(0.0, (sum, row) => sum + row.amount);
+  int get _filledQuickRowCount =>
+      _quickRows.where((r) => r.amount > 0).length;
 
-  void _onAccountChanged(String? newAccount) {
-    if (newAccount == null || newAccount == _selectedAccount) return;
-    final defaultMode = _defaultModeForAccount(newAccount);
-    setState(() {
-      _selectedAccount = newAccount;
-      _detailedPaymentMode = defaultMode;
-      // Sync untouched/all empty rows or default next entries cleanly
-      for (final row in _quickRows) {
-        if (row.amount <= 0 && row.itemCtrl.text.trim().isEmpty) {
-          row.paymentMode = defaultMode;
-        }
-      }
-    });
-  }
+  double get _sessionTotalOut => _sessionEntries
+      .where((e) => e.entryType == 'OUT')
+      .fold<double>(0.0, (sum, e) => sum + e.amount);
 
-  void _onEntryTypeChanged(String nextType) {
+  double get _sessionTotalIn => _sessionEntries
+      .where((e) => e.entryType == 'IN')
+      .fold<double>(0.0, (sum, e) => sum + e.amount);
+
+  void _setEntryType(String nextType) {
     if (_entryType == nextType) return;
     setState(() {
       _entryType = nextType;
-      final cats = _activeCategoryNames;
+      final cats = _activeCategories;
       if (!cats.contains(_detailedCategory)) {
         _detailedCategory = cats.first;
       }
@@ -421,28 +394,13 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
     });
   }
 
-  Future<void> _pickEntryDate() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _entryDate,
-      firstDate: DateTime(2024, 1, 1),
-      lastDate: DateTime.now().add(const Duration(days: 30)),
-    );
-    if (picked != null && mounted) {
-      setState(() => _entryDate = picked);
-    }
-  }
-
   void _addQuickRow() {
-    final last = _quickRows.isNotEmpty ? _quickRows.last : null;
-    final cats = _activeCategoryNames;
-    final nextCat = (last != null && cats.contains(last.category)) ? last.category : cats.first;
-    final nextMode = last?.paymentMode ?? _defaultModeForAccount(_selectedAccount);
+    final prev = _quickRows.isNotEmpty ? _quickRows.last : null;
     setState(() {
       _quickRows.add(
         _QuickExpenseRow(
-          category: nextCat,
-          paymentMode: nextMode,
+          category: prev?.category ?? _activeCategories.first,
+          paymentMode: prev?.paymentMode ?? _paymentModes.first,
         ),
       );
     });
@@ -456,7 +414,19 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
     });
   }
 
-  void _addQuickAmount(int delta) {
+  Future<void> _pickDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _entryDate,
+      firstDate: DateTime(2024, 1, 1),
+      lastDate: DateTime.now().add(const Duration(days: 30)),
+    );
+    if (picked != null && mounted) {
+      setState(() => _entryDate = picked);
+    }
+  }
+
+  void _addQuickAmountChip(int delta) {
     final current = double.tryParse(_detailedAmountCtrl.text.trim()) ?? 0.0;
     final next = current + delta;
     _detailedAmountCtrl.text = (next - next.roundToDouble()).abs() < 0.001
@@ -467,15 +437,20 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
     setState(() {});
   }
 
-  Future<void> _submitMultiRows() async {
+  Future<void> _submitQuickMultiRows() async {
     final rowsToPost = <Map<String, dynamic>>[];
-    final sessionRecords = <_SavedSessionEntry>[];
-    final accountOpt = _selectedAccountOption;
+    final sessionRecords = <_SessionExpenseEntry>[];
     final dateIso = DateFormat('yyyy-MM-dd').format(_entryDate);
+    final accObj = _selectedAccountObj;
 
     for (var i = 0; i < _quickRows.length; i++) {
       final row = _quickRows[i];
+      final itemText = row.itemCtrl.text.trim();
       final amt = row.amount;
+
+      if (amt <= 0 && itemText.isEmpty && _quickRows.length > 1) {
+        continue;
+      }
       if (amt <= 0) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -486,39 +461,42 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
         return;
       }
 
-      final itemText = row.itemCtrl.text.trim();
-      final catId = _categoryIdForName(row.category);
-      final modeValue = _backendPaymentModeValue(row.paymentMode);
-      final desc = itemText.isNotEmpty ? itemText : row.category;
-
+      final descText = itemText.isNotEmpty ? itemText : row.category;
       rowsToPost.add({
         'entry_date': dateIso,
         'entry_type': _entryType,
-        'company_tag': _detailedCompanyTag,
+        'company_tag': _companyTag,
         'payment_account': _selectedAccount,
-        if (accountOpt?.id != null) 'account_id': accountOpt!.id,
-        'payment_mode': modeValue,
+        if (accObj?.id != null) 'account_id': accObj!.id,
+        'payment_mode': row.paymentMode,
         'category': row.category,
-        if (catId != null) 'expense_category_id': catId,
+        'description': descText,
+        'note': descText,
         'amount': amt,
-        'description': desc,
-        'note': desc,
       });
-
       sessionRecords.add(
-        _SavedSessionEntry(
+        _SessionExpenseEntry(
           entryType: _entryType,
           amount: amt,
-          itemTitle: desc,
+          item: descText,
           category: row.category,
-          paymentMode: row.paymentMode,
           paymentAccount: _selectedAccount,
+          paymentMode: row.paymentMode,
+          companyTag: _companyTag,
           createdAt: DateTime.now(),
         ),
       );
     }
 
-    if (rowsToPost.isEmpty) return;
+    if (rowsToPost.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Enter at least one expense row with an Amount.'),
+          backgroundColor: AppColors.warning,
+        ),
+      );
+      return;
+    }
 
     setState(() => _isSubmitting = true);
 
@@ -532,28 +510,28 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
       'client_timestamp': DateTime.now().toIso8601String(),
     };
 
-    final res = await client.post(
+    final result = await client.post(
       ApiEndpoints.expensesBatch,
       data: payload,
       idempotencyKey: idempotencyKey,
-      fromJson: (data) => data,
+      fromJson: (d) => d,
     );
 
     if (!mounted) return;
 
-    final statusCode = res.failureOrNull?.statusCode;
-    if (!res.isSuccess && (statusCode == 422 || statusCode == 403)) {
+    final statusCode = result.failureOrNull?.statusCode;
+    if (!result.isSuccess && (statusCode == 422 || statusCode == 403)) {
       setState(() => _isSubmitting = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(res.failureOrNull?.message ?? 'Validation failed on expense batch.'),
+          content: Text(result.failureOrNull?.message ?? 'Validation failed on expense rows.'),
           backgroundColor: AppColors.danger,
         ),
       );
       return;
     }
 
-    final queuedOffline = !res.isSuccess;
+    final queuedOffline = !result.isSuccess;
     if (queuedOffline) {
       await db.queueMutation(
         id: const Uuid().v4(),
@@ -568,33 +546,45 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
       ref.read(dashboardRefreshSignalProvider.notifier).state++;
     }
 
-    final lastCat = _quickRows.last.category;
-    final lastMode = _quickRows.last.paymentMode;
+    final savedList = sessionRecords
+        .map(
+          (e) => _SessionExpenseEntry(
+            entryType: e.entryType,
+            amount: e.amount,
+            item: e.item,
+            category: e.category,
+            paymentAccount: e.paymentAccount,
+            paymentMode: e.paymentMode,
+            companyTag: e.companyTag,
+            createdAt: e.createdAt,
+            queuedOffline: queuedOffline,
+          ),
+        )
+        .toList();
+
     for (final r in _quickRows) {
       r.dispose();
     }
     _quickRows
       ..clear()
-      ..add(_QuickExpenseRow(category: lastCat, paymentMode: lastMode));
+      ..add(
+        _QuickExpenseRow(
+          category: _activeCategories.first,
+          paymentMode: _paymentModes.first,
+        ),
+      );
 
     setState(() {
-      _isSubmitting = false;
-      for (final entry in sessionRecords.reversed) {
-        _sessionEntries.insert(
-          0,
-          _SavedSessionEntry(
-            entryType: entry.entryType,
-            amount: entry.amount,
-            itemTitle: entry.itemTitle,
-            category: entry.category,
-            paymentMode: entry.paymentMode,
-            paymentAccount: entry.paymentAccount,
-            createdAt: entry.createdAt,
-            queuedOffline: queuedOffline,
-          ),
-        );
+      for (final item in savedList.reversed) {
+        _sessionEntries.insert(0, item);
       }
+      _isSubmitting = false;
     });
+
+    final totalSaved = rowsToPost.fold<double>(
+      0.0,
+      (sum, r) => sum + ((r['amount'] as num?)?.toDouble() ?? 0.0),
+    );
 
     ScaffoldMessenger.of(context)
       ..clearSnackBars()
@@ -602,11 +592,10 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
         SnackBar(
           content: Text(
             queuedOffline
-                ? '${rowsToPost.length} expense row(s) queued offline for sync.'
-                : 'Saved ${rowsToPost.length} expense row(s) from $_selectedAccount!',
+                ? 'Queued ${rowsToPost.length} expense row(s) (₹${totalSaved.toStringAsFixed(0)}) offline'
+                : 'Saved ${rowsToPost.length} expense row(s) (₹${totalSaved.toStringAsFixed(0)} · $_selectedAccount)',
           ),
           backgroundColor: queuedOffline ? AppColors.warning : AppColors.success,
-          duration: const Duration(seconds: 2),
         ),
       );
 
@@ -616,11 +605,11 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
   }
 
   Future<void> _submitDetailedExpense({bool closeAfter = false}) async {
-    final amount = double.tryParse(_detailedAmountCtrl.text.trim()) ?? 0.0;
-    if (amount <= 0) {
+    final amt = double.tryParse(_detailedAmountCtrl.text.trim()) ?? 0.0;
+    if (amt <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Enter an amount (₹) greater than 0 first.'),
+          content: Text('Enter an Amount (₹) or tap a quick amount chip first.'),
           backgroundColor: AppColors.warning,
         ),
       );
@@ -637,55 +626,54 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
     final itemText = _detailedItemCtrl.text.trim();
     final vehStaff = _detailedVehicleStaffCtrl.text.trim();
     final billNo = _detailedBillNoCtrl.text.trim();
-    final noteText = _detailedNoteCtrl.text.trim();
-    final combinedDesc = [
+    final note = _detailedNoteCtrl.text.trim();
+    final dateIso = DateFormat('yyyy-MM-dd').format(_entryDate);
+    final accObj = _selectedAccountObj;
+
+    final combinedNote = [
       if (itemText.isNotEmpty) itemText,
-      if (noteText.isNotEmpty) noteText,
+      if (note.isNotEmpty) note,
     ].join(' — ');
-    final accountOpt = _selectedAccountOption;
-    final catId = _categoryIdForName(_detailedCategory);
-    final modeValue = _backendPaymentModeValue(_detailedPaymentMode);
 
     final payload = {
       'entry_type': _entryType,
-      'entry_date': DateFormat('yyyy-MM-dd').format(_entryDate),
-      'company_tag': _detailedCompanyTag,
+      'entry_date': dateIso,
+      'company_tag': _companyTag,
       'payment_account': _selectedAccount,
-      if (accountOpt?.id != null) 'account_id': accountOpt!.id,
-      'payment_mode': modeValue,
+      if (accObj?.id != null) 'account_id': accObj!.id,
+      'payment_mode': _detailedPaymentMode,
       'category': _detailedCategory,
-      if (catId != null) 'expense_category_id': catId,
-      'amount': amount,
+      'amount': amt,
       if (vehStaff.isNotEmpty) 'vehicle_or_staff_tag': vehStaff,
       if (billNo.isNotEmpty) 'bill_no': billNo,
-      if (combinedDesc.isNotEmpty) 'note': combinedDesc,
-      if (combinedDesc.isNotEmpty) 'description': combinedDesc,
+      if (combinedNote.isNotEmpty) 'note': combinedNote,
+      if (combinedNote.isNotEmpty) 'description': combinedNote,
       'client_timestamp': DateTime.now().toIso8601String(),
     };
 
     final idempotencyKey = const Uuid().v4();
-    final res = await client.post(
+    final result = await client.post(
       ApiEndpoints.expenses,
       data: payload,
       idempotencyKey: idempotencyKey,
-      fromJson: (data) => data,
+      fromJson: (d) => d,
     );
 
     if (!mounted) return;
 
-    final statusCode = res.failureOrNull?.statusCode;
-    if (!res.isSuccess && (statusCode == 422 || statusCode == 403)) {
+    final statusCode = result.failureOrNull?.statusCode;
+    if (!result.isSuccess && (statusCode == 422 || statusCode == 403)) {
       setState(() => _isSubmitting = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(res.failureOrNull?.message ?? 'Validation failed on expense entry.'),
+          content: Text(result.failureOrNull?.message ?? 'Validation failed on expense entry.'),
           backgroundColor: AppColors.danger,
         ),
       );
       return;
     }
 
-    final queuedOffline = !res.isSuccess;
+    final queuedOffline = !result.isSuccess;
     if (queuedOffline) {
       await db.queueMutation(
         id: const Uuid().v4(),
@@ -700,9 +688,19 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
       ref.read(dashboardRefreshSignalProvider.notifier).state++;
     }
 
-    final displayTitle = itemText.isNotEmpty
-        ? itemText
-        : (noteText.isNotEmpty ? noteText : _detailedCategory);
+    final savedEntry = _SessionExpenseEntry(
+      entryType: _entryType,
+      amount: amt,
+      item: itemText.isNotEmpty ? itemText : _detailedCategory,
+      category: _detailedCategory,
+      paymentAccount: _selectedAccount,
+      paymentMode: _detailedPaymentMode,
+      companyTag: _companyTag,
+      vehicleOrStaff: vehStaff.isEmpty ? null : vehStaff,
+      note: note.isEmpty ? null : note,
+      createdAt: DateTime.now(),
+      queuedOffline: queuedOffline,
+    );
 
     ScaffoldMessenger.of(context)
       ..clearSnackBars()
@@ -710,8 +708,8 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
         SnackBar(
           content: Text(
             queuedOffline
-                ? 'Queued ₹${amount.toStringAsFixed(0)} ($displayTitle) offline.'
-                : 'Saved ₹${amount.toStringAsFixed(0)} ($displayTitle · $_detailedPaymentMode)',
+                ? 'Queued ₹${amt.toStringAsFixed(0)} ($_detailedCategory) offline'
+                : 'Saved ₹${amt.toStringAsFixed(0)} ($_detailedCategory · $_detailedPaymentMode · $_selectedAccount)',
           ),
           backgroundColor: queuedOffline ? AppColors.warning : AppColors.success,
           duration: const Duration(seconds: 2),
@@ -724,20 +722,8 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
     _detailedNoteCtrl.clear();
 
     setState(() {
+      _sessionEntries.insert(0, savedEntry);
       _isSubmitting = false;
-      _sessionEntries.insert(
-        0,
-        _SavedSessionEntry(
-          entryType: _entryType,
-          amount: amount,
-          itemTitle: displayTitle,
-          category: _detailedCategory,
-          paymentMode: _detailedPaymentMode,
-          paymentAccount: _selectedAccount,
-          createdAt: DateTime.now(),
-          queuedOffline: queuedOffline,
-        ),
-      );
     });
 
     if (!queuedOffline) {
@@ -746,7 +732,10 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
 
     if (closeAfter && !widget.embedded && mounted) {
       Navigator.of(context).pop();
-    } else if (mounted) {
+      return;
+    }
+
+    if (mounted) {
       _detailedAmountFocus.requestFocus();
     }
   }
@@ -758,18 +747,12 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
     final mutedCol = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
     final borderCol = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final skin = RippleSkin.of(context);
-    final viewportWidth = MediaQuery.sizeOf(context).width;
-    final isWide = viewportWidth >= 640;
 
     return Scaffold(
       appBar: widget.embedded
           ? null
           : AppBar(
-              title: Text(
-                _mode == _ExpenseEntryMode.quickRows
-                    ? 'Quick Multi-Row Expense'
-                    : 'Full Detailed Expense',
-              ),
+              title: Text(_isDetailedMode ? 'Detailed Expense' : 'Quick Expenses'),
               actions: [
                 IconButton(
                   tooltip: 'Refresh Accounts & Categories',
@@ -781,484 +764,218 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
             child: SizedBox(
               width: double.infinity,
-              child: SegmentedButton<_ExpenseEntryMode>(
+              child: SegmentedButton<bool>(
                 showSelectedIcon: false,
                 segments: const [
-                  ButtonSegment<_ExpenseEntryMode>(
-                    value: _ExpenseEntryMode.quickRows,
-                    icon: Icon(Icons.playlist_add_rounded, size: 16),
+                  ButtonSegment<bool>(
+                    value: false,
+                    icon: Icon(Icons.view_list_rounded, size: 17),
                     label: Text(
-                      'Multi-Row Quick',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                      overflow: TextOverflow.ellipsis,
+                      'Quick Multi-Row',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
                     ),
                   ),
-                  ButtonSegment<_ExpenseEntryMode>(
-                    value: _ExpenseEntryMode.fullDetailed,
-                    icon: Icon(Icons.article_outlined, size: 16),
+                  ButtonSegment<bool>(
+                    value: true,
+                    icon: Icon(Icons.description_outlined, size: 17),
                     label: Text(
                       'Full Detailed',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
                     ),
                   ),
                 ],
-                selected: {_mode},
-                onSelectionChanged: (sel) => setState(() => _mode = sel.first),
+                selected: {_isDetailedMode},
+                onSelectionChanged: (sel) {
+                  setState(() => _isDetailedMode = sel.first);
+                },
               ),
             ),
           ),
           Expanded(
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
               children: [
-                _buildTopAccountHeaderCard(
-                  textCol: textCol,
-                  mutedCol: mutedCol,
-                  borderCol: borderCol,
-                  skin: skin,
-                  isDark: isDark,
-                  isWide: isWide,
-                ),
+                _buildTopAccountHeaderCard(textCol, mutedCol, borderCol, skin, isDark),
                 const SizedBox(height: 10),
-                if (_mode == _ExpenseEntryMode.quickRows)
-                  _buildMultiRowQuickSection(
-                    textCol: textCol,
-                    mutedCol: mutedCol,
-                    borderCol: borderCol,
-                    skin: skin,
-                    isDark: isDark,
-                    isWide: isWide,
-                  )
+                if (_isDetailedMode)
+                  _buildDetailedModeForm(textCol, mutedCol, borderCol, skin, isDark)
                 else
-                  _buildFullDetailedSection(
-                    textCol: textCol,
-                    mutedCol: mutedCol,
-                    borderCol: borderCol,
-                    skin: skin,
-                    isDark: isDark,
-                    isWide: isWide,
-                  ),
+                  _buildQuickMultiRowList(textCol, mutedCol, borderCol, skin, isDark),
                 if (_sessionEntries.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  _buildSessionHistoryCard(
-                    textCol: textCol,
-                    mutedCol: mutedCol,
-                    borderCol: borderCol,
-                  ),
+                  const SizedBox(height: 14),
+                  _buildSessionHistoryCard(textCol, mutedCol, borderCol),
                 ],
               ],
             ),
           ),
         ],
       ),
-      bottomNavigationBar: _mode == _ExpenseEntryMode.quickRows
-          ? _buildQuickRowsBottomBar(textCol, mutedCol, borderCol, skin, isDark)
-          : _buildDetailedBottomBar(textCol, mutedCol, borderCol, skin, isDark),
+      bottomNavigationBar: _isDetailedMode
+          ? _buildDetailedBottomBar(textCol, mutedCol, borderCol, skin, isDark)
+          : _buildQuickBottomBar(textCol, mutedCol, borderCol, skin, isDark),
     );
   }
 
-  Widget _buildTopAccountHeaderCard({
-    required Color textCol,
-    required Color mutedCol,
-    required Color borderCol,
-    required RippleSkin skin,
-    required bool isDark,
-    required bool isWide,
-  }) {
-    final isIn = _entryType == 'IN';
+  Widget _buildTopAccountHeaderCard(
+    Color textCol,
+    Color mutedCol,
+    Color borderCol,
+    RippleSkin skin,
+    bool isDark,
+  ) {
     final isToday = DateUtils.isSameDay(_entryDate, DateTime.now());
     final dateLabel = isToday
         ? 'Today · ${DateFormat('dd MMM').format(_entryDate)}'
         : DateFormat('dd MMM yyyy').format(_entryDate);
+    final accObj = _selectedAccountObj;
+    final accNames = _accountNames;
 
-    final accountField = DropdownButtonFormField<String>(
-      value: _accounts.any((a) => a.name == _selectedAccount)
-          ? _selectedAccount
-          : _accounts.first.name,
-      isExpanded: true,
-      decoration: InputDecoration(
-        labelText: isIn ? 'Expense / Receipt Account (Credit To)' : 'Expense Account (Paid From)',
-        prefixIcon: Icon(Icons.account_balance_wallet_rounded, size: 18, color: skin.primary),
-        isDense: true,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    return Material(
+      color: skin.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: skin.hairline),
       ),
-      items: _accounts.map((acc) {
-        final balStr = acc.currentBalance != 0
-            ? ' · ₹${acc.currentBalance.toStringAsFixed(0)}'
-            : '';
-        return DropdownMenuItem<String>(
-          value: acc.name,
-          child: Text(
-            '${acc.name}$balStr',
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-          ),
-        );
-      }).toList(),
-      onChanged: _onAccountChanged,
-    );
-
-    final controlsRow = Row(
-      children: [
-        Container(
-          decoration: BoxDecoration(
-            color: isDark ? AppColors.darkSurface : const Color(0xFFF1F5F9),
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: borderCol),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _entryTypeTogglePill('OUT', Icons.arrow_upward_rounded, AppColors.danger, isDark),
-              _entryTypeTogglePill('IN', Icons.arrow_downward_rounded, AppColors.success, isDark),
-            ],
-          ),
-        ),
-        const SizedBox(width: 6),
-        Flexible(
-          child: InkWell(
-            onTap: _pickEntryDate,
-            borderRadius: BorderRadius.circular(999),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: borderCol),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.calendar_today_rounded, size: 12, color: mutedCol),
-                  const SizedBox(width: 4),
-                  Flexible(
-                    child: Text(
-                      dateLabel,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: textCol),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(width: 4),
-        if (_isLoadingMeta)
-          const SizedBox(
-            width: 16,
-            height: 16,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          )
-        else
-          IconButton(
-            tooltip: 'Sync Accounts & Categories',
-            onPressed: _fetchExpenseMetadata,
-            visualDensity: VisualDensity.compact,
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-            icon: Icon(Icons.sync_rounded, size: 18, color: mutedCol),
-          ),
-      ],
-    );
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: isWide
-            ? Row(
-                children: [
-                  Expanded(flex: 3, child: accountField),
-                  const SizedBox(width: 12),
-                  Expanded(flex: 3, child: controlsRow),
-                ],
-              )
-            : Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  accountField,
-                  const SizedBox(height: 10),
-                  controlsRow,
-                ],
-              ),
-      ),
-    );
-  }
-
-  Widget _buildMultiRowQuickSection({
-    required Color textCol,
-    required Color mutedCol,
-    required Color borderCol,
-    required RippleSkin skin,
-    required bool isDark,
-    required bool isWide,
-  }) {
-    final categoryNames = _activeCategoryNames;
-
-    return Card(
+      clipBehavior: Clip.antiAlias,
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                Icon(Icons.table_rows_rounded, size: 17, color: skin.primary),
-                const SizedBox(width: 6),
                 Expanded(
-                  child: Text(
-                    'Single-Row Expenses (${_quickRows.length})',
-                    style: AppTypography.label.copyWith(fontSize: 13.5, color: textCol),
-                    overflow: TextOverflow.ellipsis,
+                  child: DropdownButtonFormField<String>(
+                    value: accNames.contains(_selectedAccount)
+                        ? _selectedAccount
+                        : accNames.first,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Expense Account',
+                      prefixIcon: Icon(Icons.account_balance_wallet_rounded, size: 19),
+                      isDense: true,
+                    ),
+                    items: accNames
+                        .map(
+                          (name) => DropdownMenuItem<String>(
+                            value: name,
+                            child: Text(
+                              name,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (val) {
+                      if (val != null) setState(() => _selectedAccount = val);
+                    },
                   ),
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: skin.primary.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(999),
+                if (accObj != null && accObj.current != 0) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: skin.primary.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('Bal', style: TextStyle(fontSize: 9.5, color: mutedCol, fontWeight: FontWeight.w700)),
+                        Text(
+                          '₹${accObj.current.toStringAsFixed(0)}',
+                          style: TextStyle(fontSize: 12, color: skin.primary, fontWeight: FontWeight.w800),
+                        ),
+                      ],
+                    ),
                   ),
-                  child: Text(
-                    'Total ₹${_multiRowTotal.toStringAsFixed(0)}',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w800,
-                      color: skin.primary,
+                ],
+                if (_isLoadingMeta) ...[
+                  const SizedBox(width: 8),
+                  const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Container(
+                  decoration: BoxDecoration(
+                    color: isDark ? AppColors.darkSurface : const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: borderCol),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _entryTypeTogglePill('OUT', Icons.arrow_upward_rounded, AppColors.danger, isDark),
+                      _entryTypeTogglePill('IN', Icons.arrow_downward_rounded, AppColors.success, isDark),
+                    ],
+                  ),
+                ),
+                InkWell(
+                  onTap: _pickDate,
+                  borderRadius: BorderRadius.circular(999),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: borderCol),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.calendar_today_rounded, size: 12, color: mutedCol),
+                        const SizedBox(width: 5),
+                        Text(
+                          dateLabel,
+                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: textCol),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                PopupMenuButton<String>(
+                  tooltip: 'Select Branch / Tag',
+                  initialValue: _companyTag,
+                  onSelected: (val) => setState(() => _companyTag = val),
+                  itemBuilder: (_) => _companyTags
+                      .map((c) => PopupMenuItem<String>(value: c, child: Text(c)))
+                      .toList(),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: skin.primary.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.business_rounded, size: 12, color: skin.primary),
+                        const SizedBox(width: 4),
+                        Text(
+                          _companyTag,
+                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: skin.primary),
+                        ),
+                        Icon(Icons.arrow_drop_down_rounded, size: 15, color: skin.primary),
+                      ],
                     ),
                   ),
                 ),
               ],
-            ),
-            const SizedBox(height: 10),
-            if (isWide)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                margin: const EdgeInsets.only(bottom: 8),
-                decoration: BoxDecoration(
-                  color: isDark ? AppColors.darkSurface : const Color(0xFFF8FAFC),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: borderCol),
-                ),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 30,
-                      child: Text('#', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: mutedCol)),
-                    ),
-                    Expanded(
-                      flex: 3,
-                      child: Text('Item / Expense', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: mutedCol)),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      flex: 2,
-                      child: Text('Category', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: mutedCol)),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      flex: 2,
-                      child: Text('Mode of Payment', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: mutedCol)),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      flex: 2,
-                      child: Text('Amount (₹)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: mutedCol)),
-                    ),
-                    const SizedBox(width: 36),
-                  ],
-                ),
-              ),
-            ...List.generate(_quickRows.length, (index) {
-              final row = _quickRows[index];
-              final safeCategory = categoryNames.contains(row.category)
-                  ? row.category
-                  : categoryNames.first;
-              final safeMode = _paymentModes.contains(row.paymentMode)
-                  ? row.paymentMode
-                  : _paymentModes.first;
-
-              final itemField = TextFormField(
-                controller: row.itemCtrl,
-                textInputAction: TextInputAction.next,
-                decoration: InputDecoration(
-                  labelText: isWide ? null : 'Item / Expense',
-                  hintText: 'e.g. Diesel, Milk, Tea',
-                  isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-                ),
-              );
-
-              final amountField = TextFormField(
-                controller: row.amountCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  labelText: isWide ? null : 'Amount',
-                  hintText: '0',
-                  prefixText: '₹ ',
-                  isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-                ),
-              );
-
-              final categoryDropdown = DropdownButtonFormField<String>(
-                value: safeCategory,
-                isExpanded: true,
-                decoration: InputDecoration(
-                  labelText: isWide ? null : 'Category',
-                  isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                ),
-                items: categoryNames
-                    .map(
-                      (c) => DropdownMenuItem<String>(
-                        value: c,
-                        child: Text(
-                          c,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (val) {
-                  if (val != null) setState(() => row.category = val);
-                },
-              );
-
-              final modeDropdown = DropdownButtonFormField<String>(
-                value: safeMode,
-                isExpanded: true,
-                decoration: InputDecoration(
-                  labelText: isWide ? null : 'Mode',
-                  isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                ),
-                items: _paymentModes
-                    .map(
-                      (m) => DropdownMenuItem<String>(
-                        value: m,
-                        child: Text(
-                          m,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (val) {
-                  if (val != null) setState(() => row.paymentMode = val);
-                },
-              );
-
-              final removeBtn = _quickRows.length > 1
-                  ? IconButton(
-                      tooltip: 'Remove Row #${index + 1}',
-                      onPressed: () => _removeQuickRow(index),
-                      visualDensity: VisualDensity.compact,
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                      icon: const Icon(Icons.close_rounded, size: 18, color: AppColors.danger),
-                    )
-                  : const SizedBox(width: 32);
-
-              return Container(
-                key: ValueKey('quick_expense_row_$index'),
-                margin: const EdgeInsets.only(bottom: 8),
-                padding: EdgeInsets.symmetric(horizontal: 8, vertical: isWide ? 6 : 9),
-                decoration: BoxDecoration(
-                  color: isDark ? AppColors.darkSurface : const Color(0xFFFCFDFD),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: borderCol),
-                ),
-                child: isWide
-                    ? Row(
-                        children: [
-                          Container(
-                            width: 24,
-                            height: 24,
-                            margin: const EdgeInsets.only(right: 6),
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: skin.primary.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              '${index + 1}',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800,
-                                color: skin.primary,
-                              ),
-                            ),
-                          ),
-                          Expanded(flex: 3, child: itemField),
-                          const SizedBox(width: 8),
-                          Expanded(flex: 2, child: categoryDropdown),
-                          const SizedBox(width: 8),
-                          Expanded(flex: 2, child: modeDropdown),
-                          const SizedBox(width: 8),
-                          Expanded(flex: 2, child: amountField),
-                          const SizedBox(width: 4),
-                          removeBtn,
-                        ],
-                      )
-                    : Column(
-                        children: [
-                          Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color: skin.primary.withValues(alpha: 0.12),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  '#${index + 1}',
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: skin.primary,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Expanded(flex: 3, child: itemField),
-                              const SizedBox(width: 6),
-                              Expanded(flex: 2, child: amountField),
-                              if (_quickRows.length > 1) ...[
-                                const SizedBox(width: 2),
-                                removeBtn,
-                              ],
-                            ],
-                          ),
-                          const SizedBox(height: 7),
-                          Row(
-                            children: [
-                              Expanded(child: categoryDropdown),
-                              const SizedBox(width: 8),
-                              Expanded(child: modeDropdown),
-                            ],
-                          ),
-                        ],
-                      ),
-              );
-            }),
-            const SizedBox(height: 4),
-            OutlinedButton.icon(
-              onPressed: _addQuickRow,
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size(double.infinity, 42),
-                side: BorderSide(color: skin.primary),
-              ),
-              icon: const Icon(Icons.add_rounded, size: 18),
-              label: const Text(
-                'Add Row',
-                style: TextStyle(fontWeight: FontWeight.w800),
-              ),
             ),
           ],
         ),
@@ -1266,100 +983,305 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
     );
   }
 
-  Widget _buildFullDetailedSection({
-    required Color textCol,
-    required Color mutedCol,
-    required Color borderCol,
-    required RippleSkin skin,
-    required bool isDark,
-    required bool isWide,
-  }) {
+  Widget _buildQuickMultiRowList(
+    Color textCol,
+    Color mutedCol,
+    Color borderCol,
+    RippleSkin skin,
+    bool isDark,
+  ) {
+    final width = MediaQuery.sizeOf(context).width;
+    final isWide = width >= 680;
+    final categories = _activeCategories;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (isWide) ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 30,
+                  child: Text('#', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: mutedCol)),
+                ),
+                Expanded(
+                  flex: 3,
+                  child: Text('Item / Expense', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: mutedCol)),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 2,
+                  child: Text('Category', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: mutedCol)),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 2,
+                  child: Text('Mode of Payment', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: mutedCol)),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 110,
+                  child: Text('Amount (₹)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: mutedCol)),
+                ),
+                const SizedBox(width: 36),
+              ],
+            ),
+          ),
+        ],
+        ...List.generate(_quickRows.length, (index) {
+          final row = _quickRows[index];
+          final safeCategory = categories.contains(row.category) ? row.category : categories.first;
+          final safeMode = _paymentModes.contains(row.paymentMode) ? row.paymentMode : _paymentModes.first;
+
+          return Padding(
+            key: ValueKey('quick_expense_row_$index'),
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Material(
+              color: skin.surface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(color: borderCol),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: 10, vertical: isWide ? 8 : 10),
+                child: isWide
+                    ? Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          SizedBox(
+                            width: 30,
+                            child: Text(
+                              '${index + 1}',
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: skin.primary),
+                            ),
+                          ),
+                          Expanded(
+                            flex: 3,
+                            child: TextFormField(
+                              controller: row.itemCtrl,
+                              decoration: const InputDecoration(
+                                hintText: 'Item or description',
+                                isDense: true,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            flex: 2,
+                            child: DropdownButtonFormField<String>(
+                              value: safeCategory,
+                              isExpanded: true,
+                              decoration: const InputDecoration(isDense: true),
+                              items: categories
+                                  .map(
+                                    (c) => DropdownMenuItem<String>(
+                                      value: c,
+                                      child: Text(c, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5)),
+                                    ),
+                                  )
+                                  .toList(),
+                              onChanged: (v) {
+                                if (v != null) setState(() => row.category = v);
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            flex: 2,
+                            child: DropdownButtonFormField<String>(
+                              value: safeMode,
+                              isExpanded: true,
+                              decoration: const InputDecoration(isDense: true),
+                              items: _paymentModes
+                                  .map(
+                                    (m) => DropdownMenuItem<String>(
+                                      value: m,
+                                      child: Text(m, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5)),
+                                    ),
+                                  )
+                                  .toList(),
+                              onChanged: (v) {
+                                if (v != null) setState(() => row.paymentMode = v);
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          SizedBox(
+                            width: 110,
+                            child: TextFormField(
+                              controller: row.amountCtrl,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              onChanged: (_) => setState(() {}),
+                              decoration: const InputDecoration(
+                                hintText: '0',
+                                prefixText: '₹ ',
+                                isDense: true,
+                              ),
+                            ),
+                          ),
+                          SizedBox(
+                            width: 36,
+                            child: _quickRows.length > 1
+                                ? IconButton(
+                                    tooltip: 'Remove Row',
+                                    onPressed: () => _removeQuickRow(index),
+                                    icon: const Icon(Icons.close_rounded, color: AppColors.danger, size: 18),
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(),
+                                  )
+                                : const SizedBox.shrink(),
+                          ),
+                        ],
+                      )
+                    : Column(
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: skin.primary.withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  '#${index + 1}',
+                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: skin.primary),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                flex: 5,
+                                child: TextFormField(
+                                  controller: row.itemCtrl,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Item / Expense',
+                                    hintText: 'e.g. Milk, Diesel',
+                                    isDense: true,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                flex: 3,
+                                child: TextFormField(
+                                  controller: row.amountCtrl,
+                                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                  onChanged: (_) => setState(() {}),
+                                  decoration: const InputDecoration(
+                                    labelText: 'Amount',
+                                    hintText: '0',
+                                    prefixText: '₹ ',
+                                    isDense: true,
+                                  ),
+                                ),
+                              ),
+                              if (_quickRows.length > 1) ...[
+                                const SizedBox(width: 4),
+                                IconButton(
+                                  tooltip: 'Remove Row',
+                                  onPressed: () => _removeQuickRow(index),
+                                  icon: const Icon(Icons.close_rounded, color: AppColors.danger, size: 18),
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                                ),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: DropdownButtonFormField<String>(
+                                  value: safeCategory,
+                                  isExpanded: true,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Category',
+                                    isDense: true,
+                                  ),
+                                  items: categories
+                                      .map(
+                                        (c) => DropdownMenuItem<String>(
+                                          value: c,
+                                          child: Text(c, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5)),
+                                        ),
+                                      )
+                                      .toList(),
+                                  onChanged: (v) {
+                                    if (v != null) setState(() => row.category = v);
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: DropdownButtonFormField<String>(
+                                  value: safeMode,
+                                  isExpanded: true,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Mode of Payment',
+                                    isDense: true,
+                                  ),
+                                  items: _paymentModes
+                                      .map(
+                                        (m) => DropdownMenuItem<String>(
+                                          value: m,
+                                          child: Text(m, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5)),
+                                        ),
+                                      )
+                                      .toList(),
+                                  onChanged: (v) {
+                                    if (v != null) setState(() => row.paymentMode = v);
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+              ),
+            ),
+          );
+        }),
+        const SizedBox(height: 4),
+        OutlinedButton.icon(
+          onPressed: _addQuickRow,
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(double.infinity, 44),
+            side: BorderSide(color: skin.primary),
+          ),
+          icon: const Icon(Icons.add_rounded, size: 18),
+          label: const Text('Add Row', style: TextStyle(fontWeight: FontWeight.w800)),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDetailedModeForm(
+    Color textCol,
+    Color mutedCol,
+    Color borderCol,
+    RippleSkin skin,
+    bool isDark,
+  ) {
     final isIn = _entryType == 'IN';
-    final categoryNames = _activeCategoryNames;
-    final safeCategory = categoryNames.contains(_detailedCategory)
-        ? _detailedCategory
-        : categoryNames.first;
-    final safeMode = _paymentModes.contains(_detailedPaymentMode)
-        ? _detailedPaymentMode
-        : _paymentModes.first;
-    final safeCompany = _companyTags.contains(_detailedCompanyTag)
-        ? _detailedCompanyTag
-        : _companyTags.first;
+    final categories = _activeCategories;
+    final safeCategory = categories.contains(_detailedCategory) ? _detailedCategory : categories.first;
+    final safeMode = _paymentModes.contains(_detailedPaymentMode) ? _detailedPaymentMode : _paymentModes.first;
 
-    final categoryDropdown = DropdownButtonFormField<String>(
-      value: safeCategory,
-      isExpanded: true,
-      decoration: InputDecoration(
-        labelText: isIn ? 'Receipt Category' : 'Expense Category',
-        prefixIcon: const Icon(Icons.category_outlined, size: 18),
-        isDense: true,
+    return Material(
+      color: skin.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: borderCol),
       ),
-      items: categoryNames
-          .map(
-            (c) => DropdownMenuItem<String>(
-              value: c,
-              child: Text(c, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
-            ),
-          )
-          .toList(),
-      onChanged: (val) {
-        if (val != null) setState(() => _detailedCategory = val);
-      },
-    );
-
-    final paymentModeDropdown = DropdownButtonFormField<String>(
-      value: safeMode,
-      isExpanded: true,
-      decoration: const InputDecoration(
-        labelText: 'Mode of Payment',
-        prefixIcon: Icon(Icons.payments_outlined, size: 18),
-        isDense: true,
-      ),
-      items: _paymentModes
-          .map(
-            (m) => DropdownMenuItem<String>(
-              value: m,
-              child: Text(m, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
-            ),
-          )
-          .toList(),
-      onChanged: (val) {
-        if (val != null) setState(() => _detailedPaymentMode = val);
-      },
-    );
-
-    final companyTagDropdown = DropdownButtonFormField<String>(
-      value: safeCompany,
-      isExpanded: true,
-      decoration: const InputDecoration(
-        labelText: 'Company / Unit Tag',
-        prefixIcon: Icon(Icons.business_rounded, size: 18),
-        isDense: true,
-      ),
-      items: _companyTags
-          .map(
-            (c) => DropdownMenuItem<String>(
-              value: c,
-              child: Text(c, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
-            ),
-          )
-          .toList(),
-      onChanged: (val) {
-        if (val != null) setState(() => _detailedCompanyTag = val);
-      },
-    );
-
-    return Card(
+      clipBehavior: Clip.antiAlias,
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'Detailed Expense Voucher',
-              style: AppTypography.section.copyWith(fontSize: 15, color: textCol),
-            ),
-            const SizedBox(height: 12),
             TextFormField(
               controller: _detailedAmountCtrl,
               focusNode: _detailedAmountFocus,
@@ -1376,7 +1298,7 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
                 suffixIcon: _detailedAmountCtrl.text.isNotEmpty
                     ? IconButton(
                         tooltip: 'Clear amount',
-                        icon: const Icon(Icons.clear_rounded, size: 20),
+                        icon: const Icon(Icons.clear_rounded, size: 19),
                         onPressed: () {
                           _detailedAmountCtrl.clear();
                           setState(() {});
@@ -1402,7 +1324,7 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
                           color: isIn ? AppColors.success : skin.primary,
                         ),
                       ),
-                      onPressed: () => _addQuickAmount(amt),
+                      onPressed: () => _addQuickAmountChip(amt),
                     ),
                   );
                 }).toList(),
@@ -1411,70 +1333,90 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
             const SizedBox(height: 12),
             TextFormField(
               controller: _detailedItemCtrl,
-              textInputAction: TextInputAction.next,
               decoration: const InputDecoration(
                 labelText: 'Item / Expense Name',
-                hintText: 'e.g. Delivery Van Diesel, Packaging Tape',
-                prefixIcon: Icon(Icons.shopping_bag_outlined, size: 18),
+                hintText: 'e.g. Fuel refill, Milk cans, Maintenance',
+                prefixIcon: Icon(Icons.receipt_long_rounded, size: 19),
                 isDense: true,
               ),
             ),
             const SizedBox(height: 10),
-            if (isWide)
-              Row(
-                children: [
-                  Expanded(child: categoryDropdown),
-                  const SizedBox(width: 10),
-                  Expanded(child: paymentModeDropdown),
-                ],
-              )
-            else ...[
-              categoryDropdown,
-              const SizedBox(height: 10),
-              paymentModeDropdown,
-            ],
+            Row(
+              children: [
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    value: safeCategory,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Category',
+                      isDense: true,
+                    ),
+                    items: categories
+                        .map(
+                          (c) => DropdownMenuItem<String>(
+                            value: c,
+                            child: Text(c, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setState(() => _detailedCategory = v);
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    value: safeMode,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Mode of Payment',
+                      isDense: true,
+                    ),
+                    items: _paymentModes
+                        .map(
+                          (m) => DropdownMenuItem<String>(
+                            value: m,
+                            child: Text(m, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setState(() => _detailedPaymentMode = v);
+                    },
+                  ),
+                ),
+              ],
+            ),
             const SizedBox(height: 10),
-            if (isWide)
-              Row(
-                children: [
-                  Expanded(child: companyTagDropdown),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _detailedBillNoCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Bill / Voucher No',
-                        hintText: 'e.g. INV-1024',
-                        prefixIcon: Icon(Icons.receipt_long_outlined, size: 18),
-                        isDense: true,
-                      ),
+            Row(
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: TextFormField(
+                    controller: _detailedVehicleStaffCtrl,
+                    onChanged: (_) => setState(() {}),
+                    decoration: const InputDecoration(
+                      labelText: 'Vehicle / Staff',
+                      hintText: 'Optional tag',
+                      prefixIcon: Icon(Icons.badge_outlined, size: 18),
+                      isDense: true,
                     ),
                   ),
-                ],
-              )
-            else ...[
-              companyTagDropdown,
-              const SizedBox(height: 10),
-              TextFormField(
-                controller: _detailedBillNoCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Bill / Voucher No',
-                  hintText: 'e.g. INV-1024',
-                  prefixIcon: Icon(Icons.receipt_long_outlined, size: 18),
-                  isDense: true,
                 ),
-              ),
-            ],
-            const SizedBox(height: 10),
-            TextFormField(
-              controller: _detailedVehicleStaffCtrl,
-              onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(
-                labelText: 'Vehicle / Staff (Optional)',
-                hintText: 'Enter vehicle no or staff name',
-                prefixIcon: Icon(Icons.badge_outlined, size: 18),
-                isDense: true,
-              ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 2,
+                  child: TextFormField(
+                    controller: _detailedBillNoCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Bill No',
+                      hintText: 'INV / Bill #',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+              ],
             ),
             if (_vehicleStaffSuggestions.isNotEmpty) ...[
               const SizedBox(height: 8),
@@ -1489,10 +1431,7 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
                       child: ChoiceChip(
                         selected: selected,
                         visualDensity: VisualDensity.compact,
-                        label: Text(
-                          tag,
-                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
-                        ),
+                        label: Text(tag, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
                         onSelected: (_) {
                           setState(() {
                             _detailedVehicleStaffCtrl.text = selected ? '' : tag;
@@ -1509,9 +1448,10 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
               controller: _detailedNoteCtrl,
               maxLines: 2,
               decoration: const InputDecoration(
-                labelText: 'Full Remarks / Description',
-                hintText: 'Add vendor details, quantity, or justification...',
-                prefixIcon: Icon(Icons.notes_rounded, size: 18),
+                labelText: 'Full Details / Remarks (Optional)',
+                hintText: 'Vendor name, location, or voucher notes...',
+                prefixIcon: Icon(Icons.notes_rounded, size: 19),
+                isDense: true,
               ),
             ),
           ],
@@ -1520,21 +1460,23 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
     );
   }
 
-  Widget _buildSessionHistoryCard({
-    required Color textCol,
-    required Color mutedCol,
-    required Color borderCol,
-  }) {
-    return Card(
+  Widget _buildSessionHistoryCard(Color textCol, Color mutedCol, Color borderCol) {
+    return Material(
+      color: Theme.of(context).cardColor,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: borderCol),
+      ),
+      clipBehavior: Clip.antiAlias,
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Flexible(
+                Expanded(
                   child: Text(
                     'Saved This Session (${_sessionEntries.length})',
                     style: AppTypography.label.copyWith(color: textCol),
@@ -1542,8 +1484,8 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
                   ),
                 ),
                 Text(
-                  DateFormat('dd MMM').format(_entryDate),
-                  style: AppTypography.caption.copyWith(color: mutedCol),
+                  'OUT ₹${_sessionTotalOut.toStringAsFixed(0)}${_sessionTotalIn > 0 ? ' · IN ₹${_sessionTotalIn.toStringAsFixed(0)}' : ''}',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: mutedCol),
                 ),
               ],
             ),
@@ -1571,12 +1513,18 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            entry.itemTitle,
-                            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: textCol),
+                            '${entry.item} (${entry.category})',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: textCol),
                             overflow: TextOverflow.ellipsis,
                           ),
                           Text(
-                            '${entry.category} · ${entry.paymentMode} · ${entry.paymentAccount}',
+                            [
+                              entry.paymentAccount,
+                              entry.paymentMode,
+                              entry.companyTag,
+                              if (entry.vehicleOrStaff != null) entry.vehicleOrStaff!,
+                              DateFormat('h:mm a').format(entry.createdAt),
+                            ].join(' · '),
                             style: AppTypography.caption.copyWith(color: mutedCol, fontSize: 10.5),
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -1592,7 +1540,7 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
                           style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: col),
                         ),
                         Text(
-                          entry.queuedOffline ? 'Offline' : 'Saved',
+                          entry.queuedOffline ? 'Offline' : 'Saved ✓',
                           style: TextStyle(
                             fontSize: 10,
                             fontWeight: FontWeight.w700,
@@ -1611,7 +1559,7 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
     );
   }
 
-  Widget _buildQuickRowsBottomBar(
+  Widget _buildQuickBottomBar(
     Color textCol,
     Color mutedCol,
     Color borderCol,
@@ -1638,13 +1586,13 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '${_quickRows.length} ${_quickRows.length == 1 ? 'Row' : 'Rows'} · $_selectedAccount',
+                    '$_selectedAccount · ${_quickRows.length} ${_quickRows.length == 1 ? 'Row' : 'Rows'}',
                     style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: mutedCol),
                     overflow: TextOverflow.ellipsis,
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    'Total ₹${_multiRowTotal.toStringAsFixed(0)}',
+                    'Total ₹${_quickRowsTotal.toStringAsFixed(0)}',
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w800,
@@ -1656,22 +1604,24 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
               ),
             ),
             const SizedBox(width: 10),
-            ElevatedButton.icon(
-              onPressed: _isSubmitting ? null : _submitMultiRows,
-              style: ElevatedButton.styleFrom(
+            FilledButton.icon(
+              onPressed: _isSubmitting ? null : _submitQuickMultiRows,
+              style: FilledButton.styleFrom(
                 backgroundColor: accentColor,
                 foregroundColor: accentInk,
-                minimumSize: const Size(148, 46),
+                minimumSize: const Size(148, 48),
               ),
               icon: _isSubmitting
                   ? SizedBox(
                       width: 18,
                       height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: accentInk),
+                      child: CircularProgressIndicator(strokeWidth: 2.2, color: accentInk),
                     )
                   : const Icon(Icons.check_circle_outline_rounded, size: 18),
               label: Text(
-                _isSubmitting ? 'Saving...' : 'Save All (${_quickRows.length})',
+                _isSubmitting
+                    ? 'Saving...'
+                    : 'Save All (${_filledQuickRowCount > 0 ? _filledQuickRowCount : _quickRows.length})',
               ),
             ),
           ],
@@ -1708,7 +1658,9 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '$_selectedAccount · $_detailedPaymentMode',
+                    _sessionEntries.isEmpty
+                        ? '${isIn ? 'Receipt' : 'Expense'} · $_selectedAccount'
+                        : 'Session: ${_sessionEntries.length} saved',
                     style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: mutedCol),
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -1716,9 +1668,11 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
                   Text(
                     currentAmt > 0
                         ? '₹${currentAmt.toStringAsFixed(0)} ready'
-                        : 'Session: ${_sessionEntries.length} saved',
+                        : (_sessionEntries.isNotEmpty
+                            ? 'OUT ₹${_sessionTotalOut.toStringAsFixed(0)}'
+                            : 'Enter detailed expense'),
                     style: TextStyle(
-                      fontSize: 13.5,
+                      fontSize: 13,
                       fontWeight: FontWeight.w800,
                       color: isIn ? AppColors.success : textCol,
                     ),
@@ -1739,25 +1693,25 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
                         }
                       },
                 style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(64, 46),
+                  minimumSize: const Size(68, 48),
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                 ),
                 child: Text(currentAmt > 0 ? 'Save & Exit' : 'Done'),
               ),
               const SizedBox(width: 8),
             ],
-            ElevatedButton.icon(
+            FilledButton.icon(
               onPressed: _isSubmitting ? null : () => _submitDetailedExpense(closeAfter: false),
-              style: ElevatedButton.styleFrom(
+              style: FilledButton.styleFrom(
                 backgroundColor: accentColor,
                 foregroundColor: accentInk,
-                minimumSize: const Size(138, 46),
+                minimumSize: const Size(140, 48),
               ),
               icon: _isSubmitting
                   ? SizedBox(
                       width: 18,
                       height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: accentInk),
+                      child: CircularProgressIndicator(strokeWidth: 2.2, color: accentInk),
                     )
                   : const Icon(Icons.bolt_rounded, size: 18),
               label: Text(_isSubmitting ? 'Saving...' : 'Save & Next'),
@@ -1771,10 +1725,10 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
   Widget _entryTypeTogglePill(String type, IconData icon, Color color, bool isDark) {
     final selected = _entryType == type;
     return InkWell(
-      onTap: () => _onEntryTypeChanged(type),
+      onTap: () => _setEntryType(type),
       borderRadius: BorderRadius.circular(999),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         decoration: BoxDecoration(
           color: selected ? color : Colors.transparent,
           borderRadius: BorderRadius.circular(999),

@@ -288,7 +288,7 @@ class _CanDeliveryDriverDashboardScreenState
                           height: 50,
                           child: FilledButton.icon(
                             onPressed: () async {
-                              await context.push('/operations/can-order');
+                              await context.push('/operations/can-sales');
                               if (mounted) _loadManifest();
                             },
                             style: FilledButton.styleFrom(
@@ -297,10 +297,10 @@ class _CanDeliveryDriverDashboardScreenState
                               shape: const StadiumBorder(),
                               elevation: 0,
                             ),
-                            icon: const Icon(Icons.add_shopping_cart_rounded,
+                            icon: const Icon(Icons.water_drop_rounded,
                                 size: 20),
                             label: const Text(
-                              '+ Create Order',
+                              '+ Spot Can Sale',
                               style: TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w800,
@@ -312,9 +312,34 @@ class _CanDeliveryDriverDashboardScreenState
                     ],
                   ),
                   const SizedBox(height: 10),
-                  // 3a. Bakery & Biscuit Van Supply Quick Toggle + Pending GPay Proofs
+                  // 3a. Pre-Order + Bakery Supply + Pending GPay Proofs
                   Row(
                     children: [
+                      Flexible(
+                        child: SizedBox(
+                          height: 44,
+                          child: OutlinedButton.icon(
+                            onPressed: () async {
+                              await context.push('/operations/can-order');
+                              if (mounted) _loadManifest();
+                            },
+                            style: OutlinedButton.styleFrom(
+                              backgroundColor: skin.surface,
+                              foregroundColor: AppColors.aquaPrimary,
+                              side: BorderSide(color: AppColors.aquaPrimary.withValues(alpha: 0.45)),
+                              shape: const StadiumBorder(),
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                            ),
+                            icon: const Icon(Icons.event_note_rounded, size: 16),
+                            label: const Text(
+                              'Pre-Order',
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
                       Expanded(
                         child: SizedBox(
                           height: 44,
@@ -331,39 +356,44 @@ class _CanDeliveryDriverDashboardScreenState
                               foregroundColor: AppColors.chaiPrimary,
                               side: BorderSide(color: AppColors.chaiPrimary.withValues(alpha: 0.45)),
                               shape: const StadiumBorder(),
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
                             ),
-                            icon: const Icon(Icons.bakery_dining_rounded, size: 18),
+                            icon: const Icon(Icons.bakery_dining_rounded, size: 16),
                             label: const Text(
-                              'Bakery / Biscuit Supply',
+                              'Bakery',
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
                             ),
                           ),
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      SizedBox(
-                        height: 44,
-                        child: OutlinedButton.icon(
-                          onPressed: () => _showPendingGpayProofsSheet(
-                            skin: skin,
-                            pendingProofs: pendingGpayProofs,
-                            pendingCount: pendingGpayCount,
-                          ),
-                          style: OutlinedButton.styleFrom(
-                            backgroundColor: pendingGpayCount > 0
-                                ? AppColors.warning.withValues(alpha: 0.12)
-                                : skin.surface,
-                            foregroundColor: pendingGpayCount > 0 ? AppColors.warning : skin.ink,
-                            side: BorderSide(
-                              color: pendingGpayCount > 0 ? AppColors.warning : skin.hairline,
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: SizedBox(
+                          height: 44,
+                          child: OutlinedButton.icon(
+                            onPressed: () => _showPendingGpayProofsSheet(
+                              skin: skin,
+                              pendingProofs: pendingGpayProofs,
+                              pendingCount: pendingGpayCount,
                             ),
-                            shape: const StadiumBorder(),
-                          ),
-                          icon: const Icon(Icons.qr_code_2_rounded, size: 17),
-                          label: Text(
-                            pendingGpayCount > 0 ? 'GPay ($pendingGpayCount)' : 'GPay Proofs',
-                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                            style: OutlinedButton.styleFrom(
+                              backgroundColor: pendingGpayCount > 0
+                                  ? AppColors.warning.withValues(alpha: 0.12)
+                                  : skin.surface,
+                              foregroundColor: pendingGpayCount > 0 ? AppColors.warning : skin.ink,
+                              side: BorderSide(
+                                color: pendingGpayCount > 0 ? AppColors.warning : skin.hairline,
+                              ),
+                              shape: const StadiumBorder(),
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                            ),
+                            icon: const Icon(Icons.qr_code_2_rounded, size: 16),
+                            label: Text(
+                              pendingGpayCount > 0 ? 'GPay ($pendingGpayCount)' : 'GPay Proofs',
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                            ),
                           ),
                         ),
                       ),

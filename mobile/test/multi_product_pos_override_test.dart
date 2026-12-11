@@ -208,6 +208,16 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    final addExtraFinder = find.text('+ Add Extra Item (500ml / 1L / Bottle Box)');
+    await tester.dragUntilVisible(
+      addExtraFinder,
+      find.byType(ListView).first,
+      const Offset(0, -250),
+    );
+    await tester.ensureVisible(addExtraFinder);
+    await tester.tap(addExtraFinder);
+    await tester.pumpAndSettle();
+
     final addMultiFinder = find.text('Add to Multi-Product Bill (Sell More SKUs)');
     await tester.dragUntilVisible(
       addMultiFinder,

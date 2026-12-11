@@ -20,6 +20,9 @@ enum GpsHealthStatus {
 
   /// Location permission was permanently denied in OS settings.
   permissionDeniedForever,
+
+  /// Foreground location granted, but "Allow all the time" background permission is missing.
+  backgroundPermissionDenied,
 }
 
 class GpsSnapshot {
@@ -27,6 +30,7 @@ class GpsSnapshot {
   final double? latitude;
   final double? longitude;
   final double speedKmh;
+  final double headingDeg;
   final double accuracyMeters;
   final bool isMocked;
   final bool hasBackgroundPermission;
@@ -38,6 +42,7 @@ class GpsSnapshot {
     this.latitude,
     this.longitude,
     this.speedKmh = 0.0,
+    this.headingDeg = 0.0,
     this.accuracyMeters = 0.0,
     this.isMocked = false,
     this.hasBackgroundPermission = false,
@@ -46,10 +51,13 @@ class GpsSnapshot {
   bool get isGpsReady =>
       status == GpsHealthStatus.ready || status == GpsHealthStatus.desktopBypass;
 
+  bool get isBackgroundGpsReady => isGpsReady && hasBackgroundPermission;
+
   bool get requiresUserAction =>
       status == GpsHealthStatus.serviceDisabled ||
       status == GpsHealthStatus.permissionDenied ||
-      status == GpsHealthStatus.permissionDeniedForever;
+      status == GpsHealthStatus.permissionDeniedForever ||
+      status == GpsHealthStatus.backgroundPermissionDenied;
 }
 
 /// Abstract platform adapter so tests can override OS location hardware deterministically.
@@ -60,9 +68,10 @@ abstract class GpsHardwareAdapter {
   Future<LocationPermission> requestPermission();
   Future<bool> hasAlwaysPermission();
   Future<bool> requestAlwaysPermission();
+  Future<void> ensureNotificationPermissionForForegroundService();
   Future<Position?> getCurrentPosition();
   Future<Position?> getLastKnownPosition();
-  Stream<Position> positionStream();
+  Stream<Position> positionStream({bool enableBackgroundForegroundService = false});
   Stream<ServiceStatus> serviceStatusStream();
   Future<bool> openLocationSettings();
   Future<bool> openAppSettings();
@@ -107,6 +116,8 @@ class DeviceGpsHardwareAdapter implements GpsHardwareAdapter {
   Future<bool> hasAlwaysPermission() async {
     if (!isMobileHardware) return true;
     try {
+      final geoPerm = await checkPermission();
+      if (geoPerm == LocationPermission.always) return true;
       return await Permission.locationAlways.isGranted;
     } catch (_) {
       return false;
@@ -118,9 +129,22 @@ class DeviceGpsHardwareAdapter implements GpsHardwareAdapter {
     if (!isMobileHardware) return true;
     try {
       final status = await Permission.locationAlways.request();
-      return status.isGranted;
+      if (status.isGranted) return true;
+      return (await checkPermission()) == LocationPermission.always;
     } catch (_) {
       return false;
+    }
+  }
+
+  @override
+  Future<void> ensureNotificationPermissionForForegroundService() async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    try {
+      if (await Permission.notification.isDenied) {
+        await Permission.notification.request();
+      }
+    } catch (_) {
+      // Non-fatal: Android <= 12 does not require runtime POST_NOTIFICATIONS.
     }
   }
 
@@ -146,11 +170,39 @@ class DeviceGpsHardwareAdapter implements GpsHardwareAdapter {
   }
 
   @override
-  Stream<Position> positionStream() {
+  Stream<Position> positionStream({bool enableBackgroundForegroundService = false}) {
+    if (!kIsWeb && Platform.isAndroid && enableBackgroundForegroundService) {
+      return Geolocator.getPositionStream(
+        locationSettings: AndroidSettings(
+          accuracy: LocationAccuracy.high,
+          distanceFilter: 10,
+          intervalDuration: const Duration(seconds: 10),
+          foregroundNotificationConfig: const ForegroundNotificationConfig(
+            notificationTitle: 'DK Track Live Duty GPS Active',
+            notificationText:
+                'Background location tracking is active for your delivery shift.',
+            enableWakeLock: true,
+            setOngoing: true,
+          ),
+        ),
+      );
+    }
+    if (!kIsWeb && Platform.isIOS && enableBackgroundForegroundService) {
+      return Geolocator.getPositionStream(
+        locationSettings: AppleSettings(
+          accuracy: LocationAccuracy.high,
+          activityType: ActivityType.automotiveNavigation,
+          distanceFilter: 10,
+          pauseLocationUpdatesAutomatically: false,
+          showBackgroundLocationIndicator: true,
+          allowBackgroundLocationUpdates: true,
+        ),
+      );
+    }
     return Geolocator.getPositionStream(
       locationSettings: const LocationSettings(
         accuracy: LocationAccuracy.high,
-        distanceFilter: 15,
+        distanceFilter: 10,
       ),
     );
   }
@@ -176,7 +228,10 @@ class GpsService {
 
   bool get isMobileHardware => _adapter.isMobileHardware;
 
-  Future<GpsSnapshot> evaluate({bool requestIfDenied = false}) async {
+  Future<GpsSnapshot> evaluate({
+    bool requestIfDenied = false,
+    bool requireBackground = true,
+  }) async {
     final now = DateTime.now();
     if (!_adapter.isMobileHardware) {
       return GpsSnapshot(
@@ -206,7 +261,8 @@ class GpsService {
       return GpsSnapshot(status: GpsHealthStatus.permissionDenied, checkedAt: now);
     }
 
-    var hasAlways = await _adapter.hasAlwaysPermission();
+    var hasAlways = perm == LocationPermission.always ||
+        await _adapter.hasAlwaysPermission();
     if (!hasAlways && requestIfDenied) {
       hasAlways = await _adapter.requestAlwaysPermission();
     }
@@ -214,21 +270,43 @@ class GpsService {
     final pos = await _adapter.getCurrentPosition() ??
         await _adapter.getLastKnownPosition();
 
+    if (requireBackground && !hasAlways) {
+      return GpsSnapshot(
+        status: GpsHealthStatus.backgroundPermissionDenied,
+        checkedAt: now,
+        latitude: pos?.latitude,
+        longitude: pos?.longitude,
+        speedKmh: pos != null ? (pos.speed * 3.6).clamp(0.0, 140.0) : 0.0,
+        headingDeg: pos?.heading ?? 0.0,
+        accuracyMeters: pos?.accuracy ?? 0.0,
+        isMocked: pos?.isMocked ?? false,
+        hasBackgroundPermission: false,
+      );
+    }
+
     return GpsSnapshot(
       status: GpsHealthStatus.ready,
       checkedAt: now,
       latitude: pos?.latitude,
       longitude: pos?.longitude,
       speedKmh: pos != null ? (pos.speed * 3.6).clamp(0.0, 140.0) : 0.0,
+      headingDeg: pos?.heading ?? 0.0,
       accuracyMeters: pos?.accuracy ?? 0.0,
       isMocked: pos?.isMocked ?? false,
       hasBackgroundPermission: hasAlways,
     );
   }
 
-  Stream<Position>? mobilePositionStream() {
+  Future<void> ensureNotificationPermissionForForegroundService() =>
+      _adapter.ensureNotificationPermissionForForegroundService();
+
+  Stream<Position>? mobilePositionStream({
+    bool enableBackgroundForegroundService = false,
+  }) {
     if (!_adapter.isMobileHardware) return null;
-    return _adapter.positionStream();
+    return _adapter.positionStream(
+      enableBackgroundForegroundService: enableBackgroundForegroundService,
+    );
   }
 
   Stream<ServiceStatus>? mobileServiceStatusStream() {

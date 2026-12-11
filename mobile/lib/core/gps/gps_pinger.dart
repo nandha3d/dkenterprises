@@ -1,17 +1,24 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 import '../../features/auth/domain/auth_models.dart';
 import '../../models/models.dart';
 import '../network/api_client.dart';
 import '../network/api_endpoints.dart';
+import '../network/api_result.dart';
+import '../storage/local_database.dart';
 import 'gps_service.dart';
 
-/// Continuously monitors driver GPS health & transmits live location pings
-/// (including `gps_enabled=false` or `is_mocked=true` compliance alerts) to the ERP.
+/// Continuously monitors driver GPS health, records every movement & stop,
+/// buffers offline breadcrumbs zero-loss, and transmits telemetry to the ERP.
 class GpsPinger extends ChangeNotifier {
+  static const String _pendingTracksCacheKey = 'pending_gps_track_points';
+  static const int _maxPendingPoints = 2000;
+
   final ApiClient _client;
   final GpsService _gpsService;
+  final LocalDatabase? _localDb;
 
   Timer? _heartbeatTimer;
   StreamSubscription<Position>? _posSub;
@@ -27,10 +34,33 @@ class GpsPinger extends ChangeNotifier {
   bool _isAuthenticated = false;
   int? _vehicleId;
   String? _vehicleType;
+  int? _activeTripId;
   DateTime? _lastPingSentAt;
+  double? _lastRecordedLat;
+  double? _lastRecordedLng;
+  bool? _lastRecordedGpsReady;
+  bool? _lastRecordedMocked;
+  final List<Map<String, dynamic>> _pendingPoints = [];
+  bool _pendingHydrated = false;
+  bool _flushingPending = false;
   bool _disposed = false;
 
-  GpsPinger(this._client, this._gpsService);
+  int get pendingTrackCount => _pendingPoints.length;
+
+  GpsPinger(this._client, this._gpsService, {LocalDatabase? localDb})
+      : _localDb = localDb;
+
+  void setActiveVehicle({
+    required String vehicleType,
+    required int vehicleId,
+    int? tripId,
+  }) {
+    _vehicleType = vehicleType == 'tanker' ? 'tanker' : 'route';
+    _vehicleId = vehicleId;
+    if (tripId != null) {
+      _activeTripId = tripId;
+    }
+  }
 
   UserRole? _resolveRole(AuthState auth) {
     final candidates = <String>[
@@ -47,9 +77,16 @@ class GpsPinger extends ChangeNotifier {
       }
       if (slug == 'delivery_driver' ||
           slug == 'deliverydriver' ||
+          slug == 'delivery_boy' ||
+          slug == 'deliveryboy' ||
           slug == 'can_delivery' ||
           slug == 'candelivery' ||
           slug == 'can_driver' ||
+          slug == 'candriver' ||
+          slug == 'truck_driver' ||
+          slug == 'truckdriver' ||
+          slug == 'auto_driver' ||
+          slug == 'autodriver' ||
           slug == 'driver') {
         return UserRole.deliveryDriver;
       }
@@ -101,30 +138,41 @@ class GpsPinger extends ChangeNotifier {
         },
         onError: (_) {},
       );
-      _posSub = _gpsService.mobilePositionStream()?.listen(
-        (pos) {
-          _snapshot = GpsSnapshot(
-            status: GpsHealthStatus.ready,
-            checkedAt: DateTime.now(),
-            latitude: pos.latitude,
-            longitude: pos.longitude,
-            speedKmh: (pos.speed * 3.6).clamp(0.0, 140.0),
-            accuracyMeters: pos.accuracy,
-            isMocked: pos.isMocked,
-            hasBackgroundPermission: _snapshot.hasBackgroundPermission,
-          );
-          if (!_disposed) notifyListeners();
-          _throttledSendPing();
-        },
-        onError: (_) {
-          unawaited(checkNow(requestIfDenied: false));
-        },
-      );
+      if (_snapshot.isGpsReady && _snapshot.hasBackgroundPermission) {
+        await _gpsService.ensureNotificationPermissionForForegroundService();
+        _attachPositionStream();
+      }
     }
 
     _heartbeatTimer = Timer.periodic(
       const Duration(seconds: 30),
       (_) => unawaited(checkNow(requestIfDenied: false)),
+    );
+  }
+
+  void _attachPositionStream() {
+    if (_posSub != null || _disposed) return;
+    _posSub = _gpsService
+        .mobilePositionStream(enableBackgroundForegroundService: true)
+        ?.listen(
+      (pos) {
+        _snapshot = GpsSnapshot(
+          status: GpsHealthStatus.ready,
+          checkedAt: DateTime.now(),
+          latitude: pos.latitude,
+          longitude: pos.longitude,
+          speedKmh: (pos.speed * 3.6).clamp(0.0, 140.0),
+          headingDeg: pos.heading,
+          accuracyMeters: pos.accuracy,
+          isMocked: pos.isMocked,
+          hasBackgroundPermission: _snapshot.hasBackgroundPermission,
+        );
+        if (!_disposed) notifyListeners();
+        _onMovementSample(_snapshot);
+      },
+      onError: (_) {
+        unawaited(checkNow(requestIfDenied: false));
+      },
     );
   }
 
@@ -134,23 +182,137 @@ class GpsPinger extends ChangeNotifier {
   /// Evaluates current GPS state and reports telemetry or GPS-off security events.
   Future<GpsSnapshot> checkNow({bool requestIfDenied = false}) async {
     if (_disposed) return _snapshot;
-    final next = await _gpsService.evaluate(requestIfDenied: requestIfDenied);
+    final mandatory = _requiresMandatoryGps(_activeRole);
+    final next = await _gpsService.evaluate(
+      requestIfDenied: requestIfDenied,
+      requireBackground: mandatory,
+    );
     _snapshot = next;
     if (!_disposed) notifyListeners();
 
-    if (_isAuthenticated && _requiresMandatoryGps(_activeRole)) {
+    if (_isAuthenticated && mandatory && _gpsService.isMobileHardware) {
+      if (next.isGpsReady && next.hasBackgroundPermission) {
+        if (_posSub == null) {
+          await _gpsService.ensureNotificationPermissionForForegroundService();
+          _attachPositionStream();
+        }
+      } else if (_posSub != null) {
+        await _posSub?.cancel();
+        _posSub = null;
+      }
+    }
+
+    if (_isAuthenticated && mandatory) {
       await _sendTelemetryPing(next);
     }
     return next;
   }
 
-  void _throttledSendPing() {
-    final last = _lastPingSentAt;
-    if (last != null &&
-        DateTime.now().difference(last) < const Duration(seconds: 20)) {
+  double _haversineMeters(double lat1, double lng1, double lat2, double lng2) {
+    const earthRadius = 6371000.0;
+    final dLat = (lat2 - lat1) * (math.pi / 180.0);
+    final dLng = (lng2 - lng1) * (math.pi / 180.0);
+    final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+        math.cos(lat1 * (math.pi / 180.0)) *
+            math.cos(lat2 * (math.pi / 180.0)) *
+            math.sin(dLng / 2) *
+            math.sin(dLng / 2);
+    final c = 2 * math.atan2(math.sqrt(a), math.sqrt(math.max(0.0, 1.0 - a)));
+    return earthRadius * c;
+  }
+
+  void _onMovementSample(GpsSnapshot snap) {
+    final now = DateTime.now();
+    final lastAt = _lastPingSentAt;
+    final elapsedSec = lastAt == null ? 999 : now.difference(lastAt).inSeconds;
+    final statusChanged = _lastRecordedGpsReady != snap.isGpsReady ||
+        _lastRecordedMocked != snap.isMocked;
+
+    var movedMeters = 0.0;
+    if (snap.latitude != null &&
+        snap.longitude != null &&
+        _lastRecordedLat != null &&
+        _lastRecordedLng != null) {
+      movedMeters = _haversineMeters(
+        _lastRecordedLat!,
+        _lastRecordedLng!,
+        snap.latitude!,
+        snap.longitude!,
+      );
+    }
+
+    if (statusChanged || movedMeters >= 10.0 || elapsedSec >= 15) {
+      unawaited(_sendTelemetryPing(snap));
+    }
+  }
+
+  Future<void> _hydratePendingIfNeeded() async {
+    if (_pendingHydrated || _localDb == null) {
+      _pendingHydrated = true;
       return;
     }
-    unawaited(_sendTelemetryPing(_snapshot));
+    _pendingHydrated = true;
+    try {
+      final cached = await _localDb!.getCache(_pendingTracksCacheKey);
+      if (cached is List) {
+        final existingTimes =
+            _pendingPoints.map((e) => e['recorded_at']?.toString()).toSet();
+        for (final item in cached.whereType<Map>()) {
+          final m = Map<String, dynamic>.from(item);
+          if (!existingTimes.contains(m['recorded_at']?.toString())) {
+            _pendingPoints.add(m);
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _persistPending() async {
+    if (_localDb == null) return;
+    try {
+      await _localDb!.saveCache(_pendingTracksCacheKey, _pendingPoints);
+    } catch (_) {}
+  }
+
+  Future<void> _enqueuePendingPoint(Map<String, dynamic> payload) async {
+    await _hydratePendingIfNeeded();
+    if (_pendingPoints.length >= _maxPendingPoints) {
+      _pendingPoints.removeAt(0);
+    }
+    _pendingPoints.add(payload);
+    await _persistPending();
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> flushPendingTracks() async {
+    if (_flushingPending || !_isAuthenticated) return;
+    await _hydratePendingIfNeeded();
+    if (_pendingPoints.isEmpty) return;
+
+    _flushingPending = true;
+    try {
+      while (_pendingPoints.isNotEmpty) {
+        final chunk = _pendingPoints.take(100).toList();
+        final res = await _client.post<Map<String, dynamic>>(
+          ApiEndpoints.fleetPingBatch,
+          data: {'points': chunk},
+          fromJson: (raw) => raw is Map
+              ? Map<String, dynamic>.from(raw)
+              : <String, dynamic>{},
+        );
+        if (res is ApiSuccess<Map<String, dynamic>>) {
+          _pendingPoints.removeRange(0, chunk.length);
+          await _persistPending();
+          if (!_disposed) notifyListeners();
+        } else {
+          break;
+        }
+      }
+    } catch (_) {
+      // Keep buffered for next flush
+    } finally {
+      _flushingPending = false;
+    }
   }
 
   Future<void> _sendTelemetryPing(GpsSnapshot snap) async {
@@ -159,26 +321,46 @@ class GpsPinger extends ChangeNotifier {
     if (vType == null || vId == null) return;
     if (!_gpsService.isMobileHardware && snap.latitude == null) return;
 
-    _lastPingSentAt = DateTime.now();
+    final now = DateTime.now();
+    _lastPingSentAt = now;
+    _lastRecordedGpsReady = snap.isGpsReady;
+    _lastRecordedMocked = snap.isMocked;
+    if (snap.latitude != null && snap.longitude != null) {
+      _lastRecordedLat = snap.latitude;
+      _lastRecordedLng = snap.longitude;
+    }
+
+    final payload = <String, dynamic>{
+      'vehicle_type': vType,
+      'vehicle_id': vId,
+      if (_activeTripId != null) 'trip_id': _activeTripId,
+      'recorded_at': now.toUtc().toIso8601String(),
+      'latitude': snap.latitude,
+      'longitude': snap.longitude,
+      'speed': snap.speedKmh,
+      'heading': snap.headingDeg,
+      'accuracy': snap.accuracyMeters,
+      'gps_enabled': snap.isGpsReady,
+      'background_gps_enabled': snap.hasBackgroundPermission,
+      'gps_status': snap.status.name,
+      'is_mocked': snap.isMocked,
+    };
+
     try {
-      await _client.post<Map<String, dynamic>>(
+      final res = await _client.post<Map<String, dynamic>>(
         ApiEndpoints.fleetPing,
-        data: {
-          'vehicle_type': vType,
-          'vehicle_id': vId,
-          'latitude': snap.latitude,
-          'longitude': snap.longitude,
-          'speed': snap.speedKmh,
-          'accuracy': snap.accuracyMeters,
-          'gps_enabled': snap.isGpsReady,
-          'is_mocked': snap.isMocked,
-        },
+        data: payload,
         fromJson: (raw) => raw is Map
             ? Map<String, dynamic>.from(raw)
             : <String, dynamic>{},
       );
+      if (res is ApiSuccess<Map<String, dynamic>>) {
+        await flushPendingTracks();
+      } else {
+        await _enqueuePendingPoint(payload);
+      }
     } catch (_) {
-      // Non-fatal: background connectivity errors handled cleanly by ApiClient
+      await _enqueuePendingPoint(payload);
     }
   }
 

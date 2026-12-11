@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import '../gps/gps_enforcement_gate.dart';
 import '../providers.dart';
 import '../routing/role_navigation.dart';
 import '../sync/sync_worker.dart';
@@ -367,40 +366,38 @@ class AppScaffold extends ConsumerWidget {
           ),
         ],
       ),
-      body: GpsEnforcementGate(
-        child: useTabletRail
-            ? Row(
-                children: [
-                  _RippleTabletSideRail(
-                    key: const Key('ripple_tablet_side_rail'),
-                    tabs: roleTabs,
-                    currentIndex: currentIndex.clamp(0, roleTabs.length - 1),
-                    expanded: expandedRail,
-                    syncColor: syncColor,
-                    syncLabel: syncState.pendingCount > 0
-                        ? '${syncState.pendingCount} Pending'
-                        : 'Synced',
-                    onTabSelected: (index) {
-                      final tab = roleTabs[index];
-                      if (!tab.isCenterAction && tab.route.isNotEmpty) {
-                        context.go(tab.route);
-                      }
-                    },
-                    onQuickActionTap: () => QuickActionSheet.show(context),
+      body: useTabletRail
+          ? Row(
+              children: [
+                _RippleTabletSideRail(
+                  key: const Key('ripple_tablet_side_rail'),
+                  tabs: roleTabs,
+                  currentIndex: currentIndex.clamp(0, roleTabs.length - 1),
+                  expanded: expandedRail,
+                  syncColor: syncColor,
+                  syncLabel: syncState.pendingCount > 0
+                      ? '${syncState.pendingCount} Pending'
+                      : 'Synced',
+                  onTabSelected: (index) {
+                    final tab = roleTabs[index];
+                    if (!tab.isCenterAction && tab.route.isNotEmpty) {
+                      context.go(tab.route);
+                    }
+                  },
+                  onQuickActionTap: () => QuickActionSheet.show(context),
+                ),
+                Expanded(
+                  child: AdaptivePageConstraint(
+                    maxWidth: 1520,
+                    child: child,
                   ),
-                  Expanded(
-                    child: AdaptivePageConstraint(
-                      maxWidth: 1520,
-                      child: child,
-                    ),
-                  ),
-                ],
-              )
-            : AdaptivePageConstraint(
-                maxWidth: 1600,
-                child: child,
-              ),
-      ),
+                ),
+              ],
+            )
+          : AdaptivePageConstraint(
+              maxWidth: 1600,
+              child: child,
+            ),
       bottomNavigationBar: useTabletRail
           ? null
           : SafeArea(

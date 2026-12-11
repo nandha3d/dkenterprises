@@ -50,26 +50,35 @@ class AttendanceController extends Controller
                 ->get()
                 ->groupBy(['date','employee_id']);
 
-            $lims_attendance_all= [];
-            foreach ($lims_attendance_data as  $attendance_data) {
+            $lims_attendance_all = [];
+            foreach ($lims_attendance_data as $attendance_data) {
                 foreach ($attendance_data as $data) {
                     $checkin_checkout = '';
+                    $lastRow = null;
                     foreach ($data as $key => $dt) {
                         $date = $dt->date;
                         $employee_name = $dt->employee_name;
-                        $checkin_checkout .= (($dt->checkin != null) ? $dt->checkin : 'N/A'). ' - ' .(($dt->checkout != null) ? $dt->checkout : 'N/A'). '<br>';
+                        $checkin_checkout .= (($dt->checkin != null) ? $dt->checkin : 'N/A') . ' - ' . (($dt->checkout != null) ? $dt->checkout : 'N/A') . '<br>';
                         $status = $dt->status;
                         $user_name = $dt->user_name;
                         $employee_id = $dt->employee_id;
+                        $lastRow = $dt;
                     }
                     $lims_attendance_all[] = [
-                        'date'=>$date,
-                        'employee_name'=>$employee_name,
-                        'checkin_checkout'=>$checkin_checkout,
-                        'status'=>$status,
-                        'user_name'=>$user_name,
-                        'employee_id'=>$employee_id,
-                        'warehouse_id'=>$dt->warehouse_id // warehouse_id
+                        'date' => $date,
+                        'employee_name' => $employee_name,
+                        'checkin_checkout' => $checkin_checkout,
+                        'status' => $status,
+                        'user_name' => $user_name,
+                        'employee_id' => $employee_id,
+                        'warehouse_id' => $lastRow?->warehouse_id,
+                        'source' => $lastRow?->source ?? 'web',
+                        'latitude' => $lastRow?->latitude,
+                        'longitude' => $lastRow?->longitude,
+                        'within_geofence' => $lastRow?->within_geofence,
+                        'distance_meters' => $lastRow?->distance_meters ?? null,
+                        'geofence_zone_name' => $lastRow?->geofence_zone_name ?? null,
+                        'is_mock_gps' => (bool) ($lastRow?->is_mock_gps ?? false),
                     ];
                 }
             }

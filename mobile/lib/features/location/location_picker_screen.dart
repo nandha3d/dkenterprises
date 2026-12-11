@@ -19,12 +19,14 @@ class PickedLocation {
 class LocationPickerScreen extends ConsumerStatefulWidget {
   final double? initialLat;
   final double? initialLng;
+  final double radiusMeters;
   final String title;
 
   const LocationPickerScreen({
     super.key,
     this.initialLat,
     this.initialLng,
+    this.radiusMeters = 150.0,
     this.title = 'Pin Customer GPS Location',
   });
 
@@ -119,7 +121,7 @@ class _LocationPickerScreenState extends ConsumerState<LocationPickerScreen> {
                 circles: [
                   CircleMarker(
                     point: _selected,
-                    radius: 150,
+                    radius: widget.radiusMeters.clamp(25.0, 10000.0),
                     useRadiusInMeter: true,
                     color: skin.primary.withValues(alpha: 0.14),
                     borderColor: skin.primary,
@@ -183,7 +185,7 @@ class _LocationPickerScreenState extends ConsumerState<LocationPickerScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'Tap map to move 150m geofence center',
+                                'Tap map to move ${widget.radiusMeters.round()}m geofence center',
                                 style: AppTypography.caption.copyWith(
                                   color: skin.muted,
                                   fontWeight: FontWeight.w600,

@@ -12,6 +12,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/ui/adaptive_layout.dart';
 import '../../auth/domain/auth_models.dart';
+import '../../location/location_picker_screen.dart';
 
 /// Stitch D-14 / T-09 / C-42: Geofenced Attendance, Plant Radar, Biometric Liveness & Shift Log.
 class AttendanceScreen extends ConsumerStatefulWidget {
@@ -44,7 +45,17 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
   double? _currentLng;
   int? _distanceMeters;
   bool _withinGeofence = false;
+  bool _isConfigured = false;
+  bool _geofenceEnabled = true;
+  bool _strictMode = false;
+  bool _blockMockGps = true;
+  bool _isMockGps = false;
+  bool _canManageGeofence = false;
+  String _scope = 'company';
+  int? _selectedBranchId;
 
+  List<Map<String, dynamic>> _zones = const [];
+  List<Map<String, dynamic>> _branches = const [];
   List<Map<String, dynamic>> _timeline = const [];
   List<Map<String, dynamic>> _weeklyHours = const [];
 
@@ -74,6 +85,64 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
     return (earthRadius * c).round();
   }
 
+  bool _hasAdminPrivileges(AuthState authState) {
+    final user = authState.user;
+    if (user == null) return false;
+    final role = user.role.trim().toLowerCase();
+    return role == 'admin' ||
+        role == 'owner' ||
+        role == 'superadmin' ||
+        role == 'super_admin' ||
+        role == 'superuser' ||
+        role == 'manager' ||
+        authState.hasPermission('attendance.geofence');
+  }
+
+  void _evaluateLocalPosition(double lat, double lng) {
+    final enabledZones = _zones
+        .where((z) => z['geofence_enabled'] != false && z['latitude'] != null && z['longitude'] != null)
+        .toList();
+
+    if (enabledZones.isEmpty) {
+      if (_depotLat != null && _depotLng != null) {
+        _distanceMeters = _computeHaversineMeters(lat, lng, _depotLat!, _depotLng!);
+        _withinGeofence = !_geofenceEnabled || (!(_isMockGps && _blockMockGps) && _distanceMeters! <= _radiusMeters);
+      }
+      return;
+    }
+
+    Map<String, dynamic>? nearest;
+    int? nearestDist;
+    Map<String, dynamic>? matched;
+    int? matchedDist;
+
+    for (final z in enabledZones) {
+      final zLat = (z['latitude'] as num).toDouble();
+      final zLng = (z['longitude'] as num).toDouble();
+      final zRad = (z['radius_meters'] as num?)?.toInt() ?? 150;
+      final d = _computeHaversineMeters(lat, lng, zLat, zLng);
+
+      if (nearestDist == null || d < nearestDist) {
+        nearestDist = d;
+        nearest = z;
+      }
+      if (d <= zRad && (matchedDist == null || d < matchedDist)) {
+        matchedDist = d;
+        matched = z;
+      }
+    }
+
+    final active = matched ?? nearest;
+    if (active != null) {
+      _depotName = active['name']?.toString() ?? _depotName;
+      _depotLat = (active['latitude'] as num).toDouble();
+      _depotLng = (active['longitude'] as num).toDouble();
+      _radiusMeters = (active['radius_meters'] as num?)?.toInt() ?? _radiusMeters;
+      _distanceMeters = matched != null ? matchedDist : nearestDist;
+      _withinGeofence = !_geofenceEnabled || (!(_isMockGps && _blockMockGps) && matched != null);
+    }
+  }
+
   Future<void> _loadAttendanceStatus() async {
     if (!mounted) return;
     setState(() => _isLoadingStatus = true);
@@ -84,6 +153,8 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
       queryParameters: {
         if (_currentLat != null) 'latitude': _currentLat,
         if (_currentLng != null) 'longitude': _currentLng,
+        if (_selectedBranchId != null) 'branch_id': _selectedBranchId,
+        if (_isMockGps) 'is_mock_gps': true,
       },
       fromJson: (d) => d is Map<String, dynamic>
           ? (d['data'] is Map<String, dynamic> ? d['data'] as Map<String, dynamic> : d)
@@ -106,6 +177,8 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
               ? _computeHaversineMeters(curLat, curLng, depotLat, depotLng)
               : null);
 
+      final rawZones = geo['zones'] is List ? geo['zones'] as List : const [];
+      final rawBranches = geo['branches'] is List ? geo['branches'] as List : const [];
       final rawTimeline = data['today_timeline'] is List ? data['today_timeline'] as List : const [];
       final rawWeekly = data['weekly_hours'] is List ? data['weekly_hours'] as List : const [];
 
@@ -118,6 +191,13 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
         _checkOutTime = data['checkout']?.toString();
         _baseWorkedSeconds = (data['worked_seconds'] as num?)?.toInt() ?? 0;
         _statusLoadedAt = DateTime.now();
+        _isConfigured = geo['is_configured'] == true;
+        _geofenceEnabled = geo['geofence_enabled'] != false;
+        _strictMode = geo['strict_mode'] == true;
+        _blockMockGps = geo['block_mock_gps'] != false;
+        _scope = geo['scope']?.toString() ?? _scope;
+        _selectedBranchId = (geo['branch_id'] as num?)?.toInt();
+        _canManageGeofence = data['can_manage_geofence'] == true || _hasAdminPrivileges(ref.read(authNotifierProvider));
         _depotName = geo['depot_name']?.toString() ?? _depotName;
         _depotLat = depotLat;
         _depotLng = depotLng;
@@ -125,7 +205,11 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
         _currentLat = curLat;
         _currentLng = curLng;
         _distanceMeters = dist;
-        _withinGeofence = dist != null ? dist <= _radiusMeters : (data['within_geofence'] == true);
+        _zones = rawZones.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        _branches = rawBranches.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        _withinGeofence = loc['within_geofence'] is bool
+            ? loc['within_geofence'] == true
+            : (dist != null ? (!_geofenceEnabled || dist <= _radiusMeters) : (data['within_geofence'] == true));
         if (rawTimeline.isNotEmpty) {
           _timeline = rawTimeline.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
         }
@@ -136,9 +220,8 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
     } else {
       setState(() {
         _isLoadingStatus = false;
-        if (_currentLat != null && _currentLng != null && _depotLat != null && _depotLng != null) {
-          _distanceMeters = _computeHaversineMeters(_currentLat!, _currentLng!, _depotLat!, _depotLng!);
-          _withinGeofence = _distanceMeters! <= _radiusMeters;
+        if (_currentLat != null && _currentLng != null) {
+          _evaluateLocalPosition(_currentLat!, _currentLng!);
         }
       });
     }
@@ -181,19 +264,19 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
       setState(() {
         _currentLat = pos.latitude;
         _currentLng = pos.longitude;
-        if (_depotLat != null && _depotLng != null) {
-          _distanceMeters = _computeHaversineMeters(pos.latitude, pos.longitude, _depotLat!, _depotLng!);
-          _withinGeofence = _distanceMeters! <= _radiusMeters;
-        }
+        _isMockGps = pos.isMocked;
+        _evaluateLocalPosition(pos.latitude, pos.longitude);
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            _distanceMeters != null
-                ? 'GPS locked: ${_distanceMeters}m from $_depotName (±${pos.accuracy.toStringAsFixed(1)}m)'
-                : 'Live GPS fixed (${pos.latitude.toStringAsFixed(4)}, ${pos.longitude.toStringAsFixed(4)})',
+            pos.isMocked
+                ? 'Warning: Mock/Fake GPS location detected on device.'
+                : (_distanceMeters != null
+                    ? 'GPS locked: ${_distanceMeters}m from $_depotName (±${pos.accuracy.toStringAsFixed(1)}m)'
+                    : 'Live GPS fixed (${pos.latitude.toStringAsFixed(4)}, ${pos.longitude.toStringAsFixed(4)})'),
           ),
-          backgroundColor: AppColors.rippleMint,
+          backgroundColor: pos.isMocked ? AppColors.danger : AppColors.rippleMint,
           duration: const Duration(seconds: 2),
         ),
       );
@@ -211,11 +294,20 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
 
   Future<void> _submitPunch() async {
     if (_isSubmitting) return;
-    if (_distanceMeters != null && !_withinGeofence) {
+    if (_isMockGps && _blockMockGps && _geofenceEnabled) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Mock/Fake GPS detected. Disable mock location apps before punching attendance.'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+      return;
+    }
+    if (_isConfigured && _geofenceEnabled && _strictMode && _distanceMeters != null && !_withinGeofence) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Outside plant geofence (${_distanceMeters}m > ${_radiusMeters}m). Tap "Lock GPS" near depot to re-verify.',
+            'Strict Geofence Active: Outside $_depotName (${_distanceMeters}m > ${_radiusMeters}m). Move inside perimeter or tap Lock GPS.',
           ),
           backgroundColor: AppColors.danger,
         ),
@@ -231,7 +323,9 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
     final payload = <String, dynamic>{
       if (_currentLat != null) 'latitude': _currentLat,
       if (_currentLng != null) 'longitude': _currentLng,
+      if (_selectedBranchId != null) 'branch_id': _selectedBranchId,
       if (odometerKm != null) 'odometer_km': odometerKm,
+      'is_mock_gps': _isMockGps,
       'biometric_verified': _biometricVerified,
       'note': _noteController.text.trim().isEmpty
           ? (isCheckingOut ? 'Shift Check-Out Verified' : 'Geofence & Biometric Check-In Verified')
@@ -304,11 +398,50 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
     }
   }
 
+  Future<void> _showConfigureGeofenceSheet() async {
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => _ConfigureGeofenceSheet(
+        onSave: (payload) async {
+          final client = ref.read(apiClientProvider);
+          return client.post<Map<String, dynamic>>(
+            ApiEndpoints.attendanceGeofence,
+            data: payload,
+            fromJson: (d) => d is Map<String, dynamic>
+                ? (d['data'] is Map<String, dynamic> ? d['data'] as Map<String, dynamic> : d)
+                : <String, dynamic>{},
+          );
+        },
+        initialScope: _scope == 'branch' && _selectedBranchId != null ? 'branch' : 'company',
+        initialBranchId: _selectedBranchId,
+        initialDepotName: _depotName,
+        initialLat: _depotLat ?? _currentLat ?? 11.3410,
+        initialLng: _depotLng ?? _currentLng ?? 77.7172,
+        initialRadiusMeters: _radiusMeters,
+        initialGeofenceEnabled: _geofenceEnabled,
+        initialStrictMode: _strictMode,
+        initialBlockMockGps: _blockMockGps,
+        branches: _branches,
+        currentLat: _currentLat,
+        currentLng: _currentLng,
+      ),
+    );
+    if (saved == true && mounted) {
+      await _loadAttendanceStatus();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final skin = RippleSkin.of(context);
     final authState = ref.watch(authNotifierProvider);
     final roleSlug = authState.user?.role ?? 'staff';
+    final canManageGeofence = _canManageGeofence || _hasAdminPrivileges(authState);
     final userName = (_employeeName.isNotEmpty && !UserProfile.looksLikeRoleSlug(_employeeName))
         ? _employeeName
         : (authState.user?.displayName ?? UserProfile.humanizeName('', roleSlug));
@@ -337,6 +470,13 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
           ],
         ),
         actions: [
+          if (canManageGeofence)
+            IconButton(
+              key: const Key('attendance_configure_geofence_btn'),
+              icon: const Icon(Icons.tune_rounded),
+              tooltip: 'Set Fence Point',
+              onPressed: _showConfigureGeofenceSheet,
+            ),
           IconButton(
             icon: const Icon(Icons.my_location_rounded),
             tooltip: 'Refresh GPS Lock',
@@ -370,13 +510,13 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Expanded(child: _buildGeofenceRadarCard(skin)),
+                            Expanded(child: _buildGeofenceRadarCard(skin, canManageGeofence)),
                             const SizedBox(width: 14),
                             Expanded(child: _buildBiometricAndOdometerCard(skin)),
                           ],
                         )
                       else ...[
-                        _buildGeofenceRadarCard(skin),
+                        _buildGeofenceRadarCard(skin, canManageGeofence),
                         const SizedBox(height: 14),
                         _buildBiometricAndOdometerCard(skin),
                       ],
@@ -623,7 +763,9 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
     );
   }
 
-  Widget _buildGeofenceRadarCard(RippleSkin skin) {
+  Widget _buildGeofenceRadarCard(RippleSkin skin, bool canManageGeofence) {
+    final blockedLocally = (_isMockGps && _blockMockGps && _geofenceEnabled) ||
+        (_isConfigured && _geofenceEnabled && _strictMode && _distanceMeters != null && !_withinGeofence);
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -757,8 +899,10 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
             child: Row(
               children: [
                 Icon(
-                  _withinGeofence ? Icons.verified_user_rounded : Icons.warning_amber_rounded,
-                  color: _withinGeofence ? AppColors.rippleMint : AppColors.danger,
+                  _isMockGps
+                      ? Icons.gpp_bad_rounded
+                      : (_withinGeofence ? Icons.verified_user_rounded : Icons.warning_amber_rounded),
+                  color: (_withinGeofence && !_isMockGps) ? AppColors.rippleMint : AppColors.danger,
                   size: 20,
                 ),
                 const SizedBox(width: 10),
@@ -767,23 +911,35 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        _withinGeofence
-                            ? 'Inside Approved Plant Geofence'
-                            : (_distanceMeters == null
-                                ? 'Tap Lock GPS to verify perimeter'
-                                : 'Outside Plant Geofence Perimeter'),
+                        _isMockGps
+                            ? 'Mock GPS App Detected (Blocked)'
+                            : (!_geofenceEnabled
+                                ? 'Geofence Monitoring Paused by Admin'
+                                : (_withinGeofence
+                                    ? 'Inside Approved Plant Geofence'
+                                    : (_distanceMeters == null
+                                        ? 'Tap Lock GPS to verify perimeter'
+                                        : (blockedLocally
+                                            ? 'Outside Geofence · Strict Mode Blocking'
+                                            : 'Outside Geofence · Soft Warning')))),
                         style: AppTypography.label.copyWith(
                           color: skin.ink,
                           fontWeight: FontWeight.w800,
                         ),
                       ),
                       Text(
-                        '$_depotName · Radius ${_radiusMeters}m',
+                        '$_depotName · Radius ${_radiusMeters}m${_isConfigured ? (_strictMode ? ' · Strict' : ' · Soft') : ' · Default Pin'}',
                         style: AppTypography.caption.copyWith(color: skin.muted),
                       ),
                     ],
                   ),
                 ),
+                if (canManageGeofence)
+                  TextButton(
+                    key: const Key('attendance_set_fence_card_btn'),
+                    onPressed: _showConfigureGeofenceSheet,
+                    child: const Text('Set Fence'),
+                  ),
                 TextButton(
                   onPressed: _refreshGpsLock,
                   child: const Text('Lock GPS'),
@@ -791,6 +947,31 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
               ],
             ),
           ),
+          if (_zones.length > 1) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: _zones.map((z) {
+                final active = z['name']?.toString() == _depotName;
+                return Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: active ? skin.primary.withValues(alpha: 0.14) : skin.canvas,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: active ? skin.primary : skin.hairline),
+                  ),
+                  child: Text(
+                    '${z['name']} (${z['radius_meters']}m)',
+                    style: AppTypography.caption.copyWith(
+                      color: active ? skin.primary : skin.muted,
+                      fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
         ],
       ),
     );
@@ -1301,5 +1482,391 @@ class _GeofenceRadarPainter extends CustomPainter {
     return oldDelegate.primaryColor != primaryColor ||
         oldDelegate.withinGeofence != withinGeofence ||
         oldDelegate.distanceRatio != distanceRatio;
+  }
+}
+
+class _ConfigureGeofenceSheet extends StatefulWidget {
+  final Future<ApiResult<Map<String, dynamic>>> Function(Map<String, dynamic> payload) onSave;
+  final String initialScope;
+  final int? initialBranchId;
+  final String initialDepotName;
+  final double initialLat;
+  final double initialLng;
+  final int initialRadiusMeters;
+  final bool initialGeofenceEnabled;
+  final bool initialStrictMode;
+  final bool initialBlockMockGps;
+  final List<Map<String, dynamic>> branches;
+  final double? currentLat;
+  final double? currentLng;
+
+  const _ConfigureGeofenceSheet({
+    required this.onSave,
+    required this.initialScope,
+    required this.initialBranchId,
+    required this.initialDepotName,
+    required this.initialLat,
+    required this.initialLng,
+    required this.initialRadiusMeters,
+    required this.initialGeofenceEnabled,
+    required this.initialStrictMode,
+    required this.initialBlockMockGps,
+    required this.branches,
+    required this.currentLat,
+    required this.currentLng,
+  });
+
+  @override
+  State<_ConfigureGeofenceSheet> createState() => _ConfigureGeofenceSheetState();
+}
+
+class _ConfigureGeofenceSheetState extends State<_ConfigureGeofenceSheet> {
+  late final TextEditingController _nameController;
+  late final TextEditingController _latController;
+  late final TextEditingController _lngController;
+
+  late String _scope;
+  int? _branchId;
+  late double _radius;
+  late bool _geofenceEnabled;
+  late bool _strictMode;
+  late bool _blockMockGps;
+  bool _saving = false;
+  bool _acquiringGps = false;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    _scope = widget.initialScope;
+    _branchId = widget.initialBranchId;
+    _nameController = TextEditingController(text: widget.initialDepotName);
+    _latController = TextEditingController(text: widget.initialLat.toStringAsFixed(6));
+    _lngController = TextEditingController(text: widget.initialLng.toStringAsFixed(6));
+    _radius = widget.initialRadiusMeters.clamp(25, 10000).toDouble();
+    _geofenceEnabled = widget.initialGeofenceEnabled;
+    _strictMode = widget.initialStrictMode;
+    _blockMockGps = widget.initialBlockMockGps;
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _latController.dispose();
+    _lngController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _useCurrentGps() async {
+    setState(() {
+      _acquiringGps = true;
+      _errorText = null;
+    });
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        if (!mounted) return;
+        setState(() {
+          _acquiringGps = false;
+          _errorText = 'GPS is disabled on this device.';
+        });
+        return;
+      }
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
+        if (!mounted) return;
+        setState(() {
+          _acquiringGps = false;
+          _errorText = 'Location permission denied.';
+        });
+        return;
+      }
+      final pos = await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.high,
+        timeLimit: const Duration(seconds: 8),
+      );
+      if (!mounted) return;
+      setState(() {
+        _acquiringGps = false;
+        _latController.text = pos.latitude.toStringAsFixed(6);
+        _lngController.text = pos.longitude.toStringAsFixed(6);
+      });
+    } catch (e) {
+      if (!mounted) return;
+      if (widget.currentLat != null && widget.currentLng != null) {
+        setState(() {
+          _acquiringGps = false;
+          _latController.text = widget.currentLat!.toStringAsFixed(6);
+          _lngController.text = widget.currentLng!.toStringAsFixed(6);
+        });
+      } else {
+        setState(() {
+          _acquiringGps = false;
+          _errorText = 'Unable to get live GPS: $e';
+        });
+      }
+    }
+  }
+
+  Future<void> _pickOnMap() async {
+    final initLat = double.tryParse(_latController.text.trim()) ?? widget.initialLat;
+    final initLng = double.tryParse(_lngController.text.trim()) ?? widget.initialLng;
+    final picked = await Navigator.of(context).push<PickedLocation>(
+      MaterialPageRoute(
+        builder: (_) => LocationPickerScreen(
+          initialLat: initLat,
+          initialLng: initLng,
+          radiusMeters: _radius,
+          title: 'Set Attendance Fence Pin',
+        ),
+      ),
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _latController.text = picked.latitude.toStringAsFixed(6);
+        _lngController.text = picked.longitude.toStringAsFixed(6);
+        _errorText = null;
+      });
+    }
+  }
+
+  Future<void> _save() async {
+    final lat = double.tryParse(_latController.text.trim());
+    final lng = double.tryParse(_lngController.text.trim());
+    if (lat == null || lat < -90 || lat > 90 || lng == null || lng < -180 || lng > 180) {
+      setState(() => _errorText = 'Enter valid latitude (-90..90) and longitude (-180..180).');
+      return;
+    }
+
+    setState(() {
+      _saving = true;
+      _errorText = null;
+    });
+
+    final res = await widget.onSave({
+      'scope': _scope,
+      if (_scope == 'branch' && _branchId != null) 'branch_id': _branchId,
+      'depot_name': _nameController.text.trim(),
+      'latitude': lat,
+      'longitude': lng,
+      'radius_meters': _radius.round(),
+      'geofence_enabled': _geofenceEnabled,
+      'strict_mode': _strictMode,
+      'block_mock_gps': _blockMockGps,
+    });
+
+    if (!mounted) return;
+    setState(() => _saving = false);
+
+    if (res is ApiSuccess<Map<String, dynamic>>) {
+      Navigator.of(context).pop(true);
+    } else if (res is ApiFailure<Map<String, dynamic>>) {
+      setState(() => _errorText = res.failure.message);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(20, 16, 20, 20 + bottomInset),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.location_on_rounded, color: AppColors.primary),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Configure Attendance Geofence',
+                    style: AppTypography.section,
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.of(context).pop(false),
+                  icon: const Icon(Icons.close_rounded),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (widget.branches.isNotEmpty) ...[
+              DropdownButtonFormField<String>(
+                key: const Key('geofence_scope_dropdown'),
+                initialValue: (_scope == 'branch' && _branchId != null) ? 'branch:$_branchId' : 'company',
+                decoration: const InputDecoration(
+                  labelText: 'Target Scope',
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  const DropdownMenuItem(value: 'company', child: Text('Company HQ / Default Fence')),
+                  ...widget.branches.map((b) => DropdownMenuItem(
+                        value: 'branch:${b['id']}',
+                        child: Text('Branch: ${b['name']}'),
+                      )),
+                ],
+                onChanged: (val) {
+                  if (val == null) return;
+                  setState(() {
+                    if (val == 'company') {
+                      _scope = 'company';
+                      _branchId = null;
+                    } else if (val.startsWith('branch:')) {
+                      _scope = 'branch';
+                      _branchId = int.tryParse(val.substring(7));
+                      final br = widget.branches.firstWhere(
+                        (b) => (b['id'] as num?)?.toInt() == _branchId,
+                        orElse: () => <String, dynamic>{},
+                      );
+                      if (br.isNotEmpty) {
+                        _nameController.text = br['name']?.toString() ?? _nameController.text;
+                        if (br['latitude'] != null && br['longitude'] != null) {
+                          _latController.text = (br['latitude'] as num).toDouble().toStringAsFixed(6);
+                          _lngController.text = (br['longitude'] as num).toDouble().toStringAsFixed(6);
+                        }
+                        if (br['radius_meters'] != null) {
+                          _radius = (br['radius_meters'] as num).toDouble().clamp(25, 10000);
+                        }
+                        _geofenceEnabled = br['geofence_enabled'] != false;
+                        _strictMode = br['strict_mode'] == true;
+                      }
+                    }
+                  });
+                },
+              ),
+              const SizedBox(height: 12),
+            ],
+            TextField(
+              key: const Key('geofence_zone_name_input'),
+              controller: _nameController,
+              decoration: const InputDecoration(
+                labelText: 'Fence Zone Label',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    key: const Key('geofence_use_current_gps_btn'),
+                    onPressed: _acquiringGps ? null : _useCurrentGps,
+                    icon: const Icon(Icons.my_location_rounded),
+                    label: Text(_acquiringGps ? 'Reading GPS...' : 'Use Current GPS'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    key: const Key('geofence_pick_on_map_btn'),
+                    onPressed: _pickOnMap,
+                    icon: const Icon(Icons.map_rounded),
+                    label: const Text('Pick on Map'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const Key('geofence_lat_input'),
+                    controller: _latController,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+                    decoration: const InputDecoration(
+                      labelText: 'Latitude',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    key: const Key('geofence_lng_input'),
+                    controller: _lngController,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+                    decoration: const InputDecoration(
+                      labelText: 'Longitude',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Text('Allowed Radius: ${_radius.round()} meters', style: AppTypography.label),
+            Slider(
+              key: const Key('geofence_radius_slider'),
+              min: 50,
+              max: 2000,
+              divisions: 39,
+              value: _radius.clamp(50, 2000),
+              label: '${_radius.round()}m',
+              onChanged: (v) => setState(() => _radius = v),
+            ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [50, 100, 150, 300, 500, 1000].map((preset) {
+                final selected = _radius.round() == preset;
+                return ChoiceChip(
+                  label: Text('${preset}m'),
+                  selected: selected,
+                  onSelected: (_) => setState(() => _radius = preset.toDouble()),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 8),
+            SwitchListTile(
+              key: const Key('geofence_enabled_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Enable Geofencing'),
+              subtitle: const Text('Evaluate staff GPS distance on Check-In / Check-Out'),
+              value: _geofenceEnabled,
+              onChanged: (v) => setState(() => _geofenceEnabled = v),
+            ),
+            SwitchListTile(
+              key: const Key('geofence_strict_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Strict Mode (Block Outside Fence)'),
+              subtitle: const Text('Reject attendance punches outside allowed radius'),
+              value: _strictMode,
+              onChanged: (v) => setState(() => _strictMode = v),
+            ),
+            SwitchListTile(
+              key: const Key('geofence_mock_switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Block Mock / Fake GPS'),
+              value: _blockMockGps,
+              onChanged: (v) => setState(() => _blockMockGps = v),
+            ),
+            if (_errorText != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _errorText!,
+                style: AppTypography.caption.copyWith(color: AppColors.danger, fontWeight: FontWeight.w700),
+              ),
+            ],
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              height: 48,
+              child: ElevatedButton.icon(
+                key: const Key('geofence_save_btn'),
+                onPressed: _saving ? null : _save,
+                icon: const Icon(Icons.save_rounded),
+                label: Text(_saving ? 'Saving Fence...' : 'Save Fence Point'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }

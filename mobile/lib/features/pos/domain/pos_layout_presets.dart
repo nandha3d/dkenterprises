@@ -182,6 +182,209 @@ class PosDisplayProfile {
   String get shortSummary => '$label (${width.round()}×${height.round()})';
 }
 
+class PosLayoutDimensions {
+  final double ticketWidthPct;
+  final double bottomDockHeightPct;
+  final double catRailWidthPx;
+  final double cardMinWidthPx;
+  final double cardHeightPx;
+  final double cartItemsMinHeightPx;
+
+  const PosLayoutDimensions({
+    required this.ticketWidthPct,
+    required this.bottomDockHeightPct,
+    required this.catRailWidthPx,
+    required this.cardMinWidthPx,
+    required this.cardHeightPx,
+    required this.cartItemsMinHeightPx,
+  });
+
+  factory PosLayoutDimensions.defaultsFor(
+    PosLayoutPreset preset, {
+    bool compactBoxesLegacy = true,
+  }) {
+    return switch (preset) {
+      PosLayoutPreset.barcodeExpress => const PosLayoutDimensions(
+          ticketWidthPct: 45,
+          bottomDockHeightPct: 36,
+          catRailWidthPx: 112,
+          cardMinWidthPx: 128,
+          cardHeightPx: 74,
+          cartItemsMinHeightPx: 165,
+        ),
+      PosLayoutPreset.widescreenThreeCol => const PosLayoutDimensions(
+          ticketWidthPct: 33,
+          bottomDockHeightPct: 36,
+          catRailWidthPx: 132,
+          cardMinWidthPx: 128,
+          cardHeightPx: 78,
+          cartItemsMinHeightPx: 160,
+        ),
+      PosLayoutPreset.ultraDenseKeypad => const PosLayoutDimensions(
+          ticketWidthPct: 33,
+          bottomDockHeightPct: 34,
+          catRailWidthPx: 98,
+          cardMinWidthPx: 108,
+          cardHeightPx: 58,
+          cartItemsMinHeightPx: 160,
+        ),
+      PosLayoutPreset.topTabsSpacious => const PosLayoutDimensions(
+          ticketWidthPct: 37,
+          bottomDockHeightPct: 36,
+          catRailWidthPx: 114,
+          cardMinWidthPx: 146,
+          cardHeightPx: 92,
+          cartItemsMinHeightPx: 155,
+        ),
+      PosLayoutPreset.largeTouchHandheld => const PosLayoutDimensions(
+          ticketWidthPct: 38,
+          bottomDockHeightPct: 36,
+          catRailWidthPx: 106,
+          cardMinWidthPx: 164,
+          cardHeightPx: 108,
+          cartItemsMinHeightPx: 150,
+        ),
+      PosLayoutPreset.bottomDockKiosk => const PosLayoutDimensions(
+          ticketWidthPct: 37,
+          bottomDockHeightPct: 36,
+          catRailWidthPx: 108,
+          cardMinWidthPx: 126,
+          cardHeightPx: 76,
+          cartItemsMinHeightPx: 140,
+        ),
+      _ => PosLayoutDimensions(
+          ticketWidthPct: 37,
+          bottomDockHeightPct: 36,
+          catRailWidthPx: 114,
+          cardMinWidthPx: compactBoxesLegacy ? 126 : 146,
+          cardHeightPx: compactBoxesLegacy ? 74 : 92,
+          cartItemsMinHeightPx: 155,
+        ),
+    };
+  }
+
+  PosLayoutDimensions copyWith({
+    double? ticketWidthPct,
+    double? bottomDockHeightPct,
+    double? catRailWidthPx,
+    double? cardMinWidthPx,
+    double? cardHeightPx,
+    double? cartItemsMinHeightPx,
+  }) {
+    return PosLayoutDimensions(
+      ticketWidthPct: ticketWidthPct ?? this.ticketWidthPct,
+      bottomDockHeightPct: bottomDockHeightPct ?? this.bottomDockHeightPct,
+      catRailWidthPx: catRailWidthPx ?? this.catRailWidthPx,
+      cardMinWidthPx: cardMinWidthPx ?? this.cardMinWidthPx,
+      cardHeightPx: cardHeightPx ?? this.cardHeightPx,
+      cartItemsMinHeightPx: cartItemsMinHeightPx ?? this.cartItemsMinHeightPx,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'ticketWidthPct': ticketWidthPct,
+        'bottomDockHeightPct': bottomDockHeightPct,
+        'catRailWidthPx': catRailWidthPx,
+        'cardMinWidthPx': cardMinWidthPx,
+        'cardHeightPx': cardHeightPx,
+        'cartItemsMinHeightPx': cartItemsMinHeightPx,
+      };
+
+  static PosLayoutDimensions fromJson(
+    Map<String, dynamic>? json,
+    PosLayoutPreset preset, {
+    bool compactBoxesLegacy = true,
+  }) {
+    final fallback = PosLayoutDimensions.defaultsFor(
+      preset,
+      compactBoxesLegacy: compactBoxesLegacy,
+    );
+    if (json == null) return fallback;
+    double readNum(String k, double def, double min, double max) {
+      final raw = json[k];
+      if (raw is num) return raw.toDouble().clamp(min, max);
+      return def;
+    }
+
+    return PosLayoutDimensions(
+      ticketWidthPct: readNum('ticketWidthPct', fallback.ticketWidthPct, 22, 60),
+      bottomDockHeightPct: readNum('bottomDockHeightPct', fallback.bottomDockHeightPct, 22, 65),
+      catRailWidthPx: readNum('catRailWidthPx', fallback.catRailWidthPx, 72, 220),
+      cardMinWidthPx: readNum('cardMinWidthPx', fallback.cardMinWidthPx, 84, 220),
+      cardHeightPx: readNum('cardHeightPx', fallback.cardHeightPx, 52, 160),
+      cartItemsMinHeightPx: readNum('cartItemsMinHeightPx', fallback.cartItemsMinHeightPx, 100, 380),
+    );
+  }
+}
+
+class PosElementPref {
+  final String id;
+  final String label;
+  final bool visible;
+
+  const PosElementPref({
+    required this.id,
+    required this.label,
+    required this.visible,
+  });
+
+  PosElementPref copyWith({bool? visible}) => PosElementPref(
+        id: id,
+        label: label,
+        visible: visible ?? this.visible,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'visible': visible,
+      };
+}
+
+const List<PosElementPref> kDefaultPosTopElements = [
+  PosElementPref(id: 'orderType', label: 'Dine-In / Takeaway / Delivery', visible: true),
+  PosElementPref(id: 'customer', label: 'Customer Picker', visible: true),
+  PosElementPref(id: 'table', label: 'Dining Table Picker', visible: true),
+  PosElementPref(id: 'search', label: 'Search & Barcode Scanner', visible: true),
+];
+
+const List<PosElementPref> kDefaultPosCartElements = [
+  PosElementPref(id: 'cart_header', label: 'Ticket Title, Count & Clear', visible: true),
+  PosElementPref(id: 'cart_items', label: 'Ordered Items Scrollable List', visible: true),
+  PosElementPref(id: 'cart_subtotal', label: 'Subtotal Row', visible: true),
+  PosElementPref(id: 'cart_discount', label: 'Order Discount Input', visible: true),
+  PosElementPref(id: 'cart_packing', label: 'Packing / Parcel Input', visible: true),
+  PosElementPref(id: 'cart_roundoff', label: 'Auto Round-Off Switch', visible: true),
+  PosElementPref(id: 'cart_grand_total', label: 'Grand Total Display', visible: true),
+  PosElementPref(id: 'cart_tender', label: 'Tender Modes (Cash / UPI / Card / Credit)', visible: true),
+  PosElementPref(id: 'cart_actions', label: 'Hold Bill & Instant Print Buttons', visible: true),
+  PosElementPref(id: 'cart_pay', label: 'Primary Pay CTA Button', visible: true),
+];
+
+List<PosElementPref> mergePosElementPrefs(
+  List<dynamic>? rawList,
+  List<PosElementPref> defaults,
+) {
+  final out = <PosElementPref>[];
+  final seen = <String>{};
+  if (rawList != null) {
+    for (final entry in rawList) {
+      if (entry is! Map) continue;
+      final id = entry['id']?.toString();
+      if (id == null || seen.contains(id)) continue;
+      final defIndex = defaults.indexWhere((d) => d.id == id);
+      if (defIndex < 0) continue;
+      seen.add(id);
+      out.add(defaults[defIndex].copyWith(visible: entry['visible'] != false));
+    }
+  }
+  for (final def in defaults) {
+    if (!seen.contains(def.id)) {
+      out.add(def);
+    }
+  }
+  return out;
+}
+
 class EffectivePosLayout {
   final PosLayoutPreset requestedPreset;
   final PosLayoutPreset resolvedPreset;
@@ -195,6 +398,11 @@ class EffectivePosLayout {
   final int catalogColumns;
   final bool emphasizeBarcode;
   final bool minimalChrome;
+  final double bottomDockHeightPct;
+  final double catRailWidthPx;
+  final double cardMinWidthPx;
+  final double cardHeightPx;
+  final double cartItemsMinHeightPx;
 
   const EffectivePosLayout({
     required this.requestedPreset,
@@ -209,6 +417,11 @@ class EffectivePosLayout {
     required this.catalogColumns,
     required this.emphasizeBarcode,
     required this.minimalChrome,
+    this.bottomDockHeightPct = 36,
+    this.catRailWidthPx = 114,
+    this.cardMinWidthPx = 126,
+    this.cardHeightPx = 74,
+    this.cartItemsMinHeightPx = 155,
   });
 }
 
@@ -301,7 +514,7 @@ PosDisplayProfile detectPosDisplayProfile(Size size) {
   );
 }
 
-/// Resolves user preset + fine-tune overrides + live screen geometry into concrete UI layout rules.
+/// Resolves user preset + fine-tune overrides + per-layout dimensions into concrete UI rules.
 EffectivePosLayout resolveEffectivePosLayout({
   required Size viewportSize,
   required PosLayoutPreset preset,
@@ -309,6 +522,7 @@ EffectivePosLayout resolveEffectivePosLayout({
   PosCategoryPlacement categoryOverride = PosCategoryPlacement.auto,
   PosCardDensity densityOverride = PosCardDensity.auto,
   bool compactBoxesLegacy = true,
+  PosLayoutDimensions? customDimensions,
 }) {
   final profile = detectPosDisplayProfile(viewportSize);
   final w = viewportSize.width;
@@ -369,22 +583,36 @@ EffectivePosLayout resolveEffectivePosLayout({
       resolvedCategoryPlacement != PosCategoryPlacement.topBar &&
       resolvedCategoryPlacement != PosCategoryPlacement.hidden;
 
-  final double ticketFraction = switch (resolvedPreset) {
-    PosLayoutPreset.barcodeExpress => 0.45,
-    PosLayoutPreset.widescreenThreeCol => 0.33,
-    PosLayoutPreset.ultraDenseKeypad => 0.33,
-    _ => 0.37,
-  };
+  final defaults = PosLayoutDimensions.defaultsFor(
+    resolvedPreset,
+    compactBoxesLegacy: compactBoxesLegacy,
+  );
+  final dims = customDimensions ?? defaults;
+
+  final double ticketFraction = customDimensions != null
+      ? (dims.ticketWidthPct / 100.0).clamp(0.22, 0.60)
+      : switch (resolvedPreset) {
+          PosLayoutPreset.barcodeExpress => 0.45,
+          PosLayoutPreset.widescreenThreeCol => 0.33,
+          PosLayoutPreset.ultraDenseKeypad => 0.33,
+          _ => 0.37,
+        };
+
+  final double catRailWidthPx = customDimensions != null
+      ? dims.catRailWidthPx.clamp(72.0, 220.0)
+      : (w >= 720 ? 116.0 : 88.0);
 
   final railReserve = (resolvedCategoryPlacement == PosCategoryPlacement.leftRail ||
           resolvedCategoryPlacement == PosCategoryPlacement.rightRail)
-      ? (w >= 720 ? 116.0 : 88.0)
+      ? catRailWidthPx
       : 0.0;
   final availableCatalogW = (useSplitTicket ? w * (1 - ticketFraction) : w) - railReserve;
 
   int columns;
   if (resolvedDensity == PosCardDensity.listRows) {
     columns = 1;
+  } else if (customDimensions != null) {
+    columns = (availableCatalogW / dims.cardMinWidthPx.clamp(84.0, 220.0)).floor().clamp(1, 8);
   } else if (resolvedDensity == PosCardDensity.micro) {
     columns = (availableCatalogW / 118).floor().clamp(3, 7);
   } else if (resolvedDensity == PosCardDensity.large) {
@@ -410,5 +638,10 @@ EffectivePosLayout resolveEffectivePosLayout({
     catalogColumns: columns,
     emphasizeBarcode: resolvedPreset == PosLayoutPreset.barcodeExpress,
     minimalChrome: resolvedPreset == PosLayoutPreset.largeTouchHandheld,
+    bottomDockHeightPct: dims.bottomDockHeightPct,
+    catRailWidthPx: catRailWidthPx,
+    cardMinWidthPx: dims.cardMinWidthPx,
+    cardHeightPx: dims.cardHeightPx,
+    cartItemsMinHeightPx: dims.cartItemsMinHeightPx,
   );
 }

@@ -10,6 +10,9 @@
     <button class="btn btn-secondary" type="button" data-toggle="collapse" data-target="#importCsv" aria-expanded="false" aria-controls="importCsv">
         <i class="fa fa-upload"></i> {{ __('db.Import CSV') }}
     </button>
+    <a href="{{ route('setting.hrm') }}#geofence-config-card" class="btn btn-info">
+        <i class="fa fa-map-marker"></i> Geofence Setup
+    </a>
     <button class="btn btn-primary" data-toggle="modal" data-target="#createModal">
         <i class="dripicons-plus"></i> {{ __('db.Add Attendance') }}
     </button>
@@ -117,6 +120,7 @@
                         <th>{{ __('db.CheckIn') }} - {{ __('db.CheckOut') }}</th>
                         <th>{{ __('db.status') }}</th>
                         <th>{{ __('db.Created By') }}</th>
+                        <th>Geofence / GPS</th>
                         <th class="not-exported">{{ __('db.action') }}</th>
                     </tr>
                 </thead>
@@ -137,6 +141,27 @@
                             @endif
                         </td>
                         <td>{{ $attendance['user_name'] }}</td>
+                        <td>
+                            @if (!empty($attendance['is_mock_gps']))
+                                <span class="badge badge-danger">Mock GPS Flagged</span>
+                            @elseif (!empty($attendance['latitude']) && !empty($attendance['longitude']))
+                                @if ($attendance['within_geofence'])
+                                    <span class="badge badge-success">Inside Geo</span>
+                                @else
+                                    <span class="badge badge-warning">Outside Geo</span>
+                                @endif
+                                @if ($attendance['distance_meters'] !== null)
+                                    <small class="text-muted d-block">{{ (int) round($attendance['distance_meters']) }}m{{ !empty($attendance['geofence_zone_name']) ? ' · ' . $attendance['geofence_zone_name'] : '' }}</small>
+                                @elseif (!empty($attendance['geofence_zone_name']))
+                                    <small class="text-muted d-block">{{ $attendance['geofence_zone_name'] }}</small>
+                                @endif
+                                <a href="https://maps.google.com/?q={{ $attendance['latitude'] }},{{ $attendance['longitude'] }}" target="_blank" rel="noopener" class="small text-primary">
+                                    <i class="fa fa-map-pin"></i> Map
+                                </a>
+                            @else
+                                <span class="badge badge-light border text-muted">{{ strtoupper((string) ($attendance['source'] ?? 'web')) }}</span>
+                            @endif
+                        </td>
                         <td>
                             <div class="btn-group">
                                 {{ Form::open(['route' => ['attendances.delete', [$attendance['date'], $attendance['employee_id']]], 'method' => 'post']) }}
@@ -238,7 +263,7 @@
         'columnDefs': [
             {
                 "orderable": false,
-                'targets': [0, 6]
+                'targets': [0, 7]
             },
             {
                 'render': function(data, type, row, meta){

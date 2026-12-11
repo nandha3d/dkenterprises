@@ -195,7 +195,10 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // On-page layout bar is visible directly on the POS page
+        // Expand retracted toolbar bar to verify on-page 10-layout switcher
+        expect(find.byKey(const Key('pos_onpage_layout_bar')), findsNothing);
+        await tester.tap(find.byKey(const Key('pos_retract_toolbar_btn')));
+        await tester.pumpAndSettle();
         expect(find.byKey(const Key('pos_onpage_layout_bar')), findsOneWidget);
 
         // Catalog workspace & right order ticket share equal top-edge alignment
@@ -245,6 +248,150 @@ void main() {
         await tester.tap(find.byIcon(Icons.dashboard_customize_outlined));
         await tester.pumpAndSettle();
         expect(find.text('POS Adaptive Layout Studio (10)'), findsOneWidget);
+      },
+    );
+
+    test('resolveEffectivePosLayout applies custom per-layout dimensions cleanly', () {
+      const dims = PosLayoutDimensions(
+        ticketWidthPct: 50,
+        bottomDockHeightPct: 28,
+        catRailWidthPx: 140,
+        cardMinWidthPx: 150,
+        cardHeightPx: 96,
+        cartItemsMinHeightPx: 200,
+      );
+      final resolved = resolveEffectivePosLayout(
+        viewportSize: const Size(1280, 800),
+        preset: PosLayoutPreset.rightTicketLeftMenu,
+        customDimensions: dims,
+      );
+      expect(resolved.ticketFraction, closeTo(0.50, 0.001));
+      expect(resolved.bottomDockHeightPct, 28);
+      expect(resolved.catRailWidthPx, 140);
+      expect(resolved.cardHeightPx, 96);
+      expect(resolved.catalogColumns, 3);
+    });
+
+    testWidgets(
+      'Short tablet viewport (1024x600) renders without clipping and customizer tabs reorder/toggle elements',
+      (tester) async {
+        tester.view.physicalSize = const Size(1024, 600);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await prefs.remove('pos_layout_preset');
+        await prefs.remove('pos_layout_dims_v1');
+        await prefs.remove('pos_cart_elements_v1');
+        await prefs.remove('pos_top_elements_v1');
+        await prefs.remove('pos_collapse_charges');
+
+        final repo = _AdaptiveTestPosRepo(client, db);
+        final fakePrinter = _FakeThermalPrinterService();
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              sharedPreferencesProvider.overrideWithValue(prefs),
+              localDatabaseProvider.overrideWithValue(db),
+              posRepositoryProvider.overrideWithValue(repo),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.themeForRole(RippleRole.cafe, Brightness.light),
+              home: CafePosScreen(printerService: fakePrinter),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.byKey(const Key('pos_order_ticket_pane')), findsOneWidget);
+
+        // Open 3-Tab Customize sheet from Order Ticket header
+        await tester.tap(find.byTooltip('Customize Cart Size & Elements'));
+        await tester.pumpAndSettle();
+        expect(find.text('Sizes'), findsOneWidget);
+        expect(find.text('Workspace'), findsOneWidget);
+        expect(find.text('Order Cart'), findsOneWidget);
+
+        // Switch to Order Cart tab & move/toggle items (defaults collapsed = true)
+        await tester.tap(find.text('Order Cart'));
+        await tester.pumpAndSettle();
+        expect(find.text('ARRANGE & TOGGLE CART ELEMENTS'), findsOneWidget);
+        await tester.tap(find.text('Collapse Discount / Packing / Round-Off'));
+        await tester.pumpAndSettle();
+        expect(prefs.getBool('pos_collapse_charges'), isFalse);
+      },
+    );
+
+    testWidgets(
+      'Toolbar starts retracted with Card Size slider, Card pill is removed while Cash/UPI/Credit stay, and rush bill tabs isolate drafts',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await prefs.remove('pos_retract_toolbar_bar');
+        await prefs.remove('pos_layout_preset');
+
+        final repo = _AdaptiveTestPosRepo(client, db);
+        final fakePrinter = _FakeThermalPrinterService();
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              sharedPreferencesProvider.overrideWithValue(prefs),
+              localDatabaseProvider.overrideWithValue(db),
+              posRepositoryProvider.overrideWithValue(repo),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.themeForRole(RippleRole.cafe, Brightness.light),
+              home: CafePosScreen(printerService: fakePrinter),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Inline Card pill is removed while Cash, UPI and Credit stay in the streamlined single row
+        expect(find.text('Card'), findsNothing);
+        expect(find.text('Cash'), findsOneWidget);
+        expect(find.text('UPI'), findsOneWidget);
+        expect(find.text('Credit'), findsOneWidget);
+
+        // Toolbar starts retracted by default with inline Card Size slider accessible
+        expect(find.byKey(const Key('pos_onpage_layout_bar')), findsNothing);
+        expect(find.byKey(const Key('pos_quick_card_size_slider')), findsOneWidget);
+
+        // Expand then retract toolbar cleanly
+        await tester.tap(find.byKey(const Key('pos_retract_toolbar_btn')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('pos_onpage_layout_bar')), findsOneWidget);
+        expect(prefs.getBool('pos_retract_toolbar_bar'), isFalse);
+
+        final retractBtn = find.byKey(const Key('pos_retract_toolbar_btn'));
+        await tester.ensureVisible(retractBtn);
+        await tester.tap(retractBtn);
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('pos_onpage_layout_bar')), findsNothing);
+        expect(prefs.getBool('pos_retract_toolbar_bar'), isTrue);
+
+        // Simultaneous rush-hour billing tabs: build Bill #1, open New Bill #2, switch back to Bill #1
+        await tester.tap(find.text('Aran Spl Tea').first);
+        await tester.pumpAndSettle();
+        expect(find.text('Bill #1 (1)'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('pos_add_bill_tab_btn')));
+        await tester.pumpAndSettle();
+        expect(find.text('0 items'), findsOneWidget);
+
+        await tester.tap(find.text('Egg Puffs').first);
+        await tester.pumpAndSettle();
+        expect(find.text('1 items'), findsOneWidget);
+
+        await tester.tap(find.text('Bill #1 (1)'));
+        await tester.pumpAndSettle();
+        expect(find.text('1 items'), findsOneWidget);
       },
     );
   });
