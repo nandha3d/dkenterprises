@@ -171,14 +171,41 @@ class _PosPrintPreviewSheetState extends State<PosPrintPreviewSheet> {
   Future<void> _loadSavedPrinterTargets() async {
     try {
       final saved = await _printerService.loadSavedTargets();
+      final cfg = await _printerService.loadInstantPrintConfig();
       if (!mounted) return;
       setState(() {
         _btAddress = saved.btAddress;
         _btName = saved.btName;
         _lanIpController.text = saved.lanIp;
         _lanPortController.text = saved.lanPort.toString();
+        _copies = cfg.copies;
+        if (cfg.transport == 'bluetooth') {
+          _printerPort = 'Bluetooth Thermal';
+        } else if (cfg.transport == 'lan') {
+          _printerPort = 'LAN IP:9100';
+        } else if (cfg.transport == 'usb') {
+          _printerPort = 'USB / POS Direct';
+        } else if (cfg.transport == 'system') {
+          _printerPort = 'System / WiFi Print';
+        }
+        if (cfg.format == '58mm') {
+          _selectedFormat = PosPrintFormat.thermal58mm;
+        } else if (cfg.format == '80mm') {
+          _selectedFormat = PosPrintFormat.thermal80mm;
+        }
       });
     } catch (_) {}
+  }
+
+  String _transportKeyForPort(String port) {
+    if (port == 'Bluetooth Thermal') return 'bluetooth';
+    if (port == 'LAN IP:9100') return 'lan';
+    if (port == 'System / WiFi Print') return 'system';
+    return 'usb';
+  }
+
+  String _formatKeyForSelection(PosPrintFormat fmt) {
+    return fmt == PosPrintFormat.thermal58mm ? '58mm' : '80mm';
   }
 
   Future<ThermalPrinterDevice?> _pickBluetoothPrinterDialog() async {
@@ -308,7 +335,13 @@ class _PosPrintPreviewSheetState extends State<PosPrintPreviewSheet> {
     ThermalPrintResult result;
 
     try {
+      await _printerService.saveInstantPrintConfig(
+        transport: _transportKeyForPort(_printerPort),
+        format: _formatKeyForSelection(_selectedFormat),
+        copies: _copies,
+      );
       if (_printerPort == 'System / WiFi Print') {
+        final fmtKey = _formatKeyForSelection(_selectedFormat);
         final html = ThermalPrinterService.buildReceiptHtml(
           companyName: widget.companyName,
           branchName: widget.branchName,
@@ -326,10 +359,12 @@ class _PosPrintPreviewSheetState extends State<PosPrintPreviewSheet> {
           taxAmount: widget.taxAmount,
           grandTotal: widget.grandTotal,
           is58mm: _selectedFormat == PosPrintFormat.thermal58mm,
+          format: fmtKey,
         );
         result = await _printerService.printViaSystem(
           jobName: 'DK-${widget.referenceNo}',
           html: html,
+          format: fmtKey,
         );
       } else if (_printerPort == 'Bluetooth Thermal') {
         var targetAddr = _btAddress;

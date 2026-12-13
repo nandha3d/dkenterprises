@@ -92,11 +92,12 @@
             }
 
             @page {
-                margin: 1.5cm 0.5cm 0.5cm;
+                size: 80mm auto;
+                margin: 1.5mm;
             }
 
             @page: first {
-                margin-top: 0.5cm;
+                margin-top: 1.5mm;
             }
 
             /*tbody::after {

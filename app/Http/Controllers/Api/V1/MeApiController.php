@@ -35,11 +35,8 @@ class MeApiController extends BaseApiController
         $roleLabel = StaffIdentityResolver::resolveRoleLabel($roleSlug);
         $allowedCompanyIds = StaffIdentityResolver::resolveAllowedCompanyIds($user, $roleSlug);
 
-        $permissions = $user->getAllPermissions()->pluck('name')->values()->all();
-        if ($isSuperAdmin) {
-            $allPerms = DB::table('permissions')->pluck('name')->values()->all();
-            $permissions = array_values(array_unique(array_merge($permissions, $allPerms)));
-        }
+        $permissions = app(\App\Services\Platform\PermissionResolverService::class)
+            ->effectivePermissionsForUser($user);
 
         // 2. Accessible Companies (Super Admin = all active group companies; Staff/Drivers = single assigned vertical)
         $memberships = DB::table('companies')
@@ -79,16 +76,28 @@ class MeApiController extends BaseApiController
             $industry = $industrySetting ? $industrySetting->profile_key : 'general';
             $subtype = $industrySetting ? $industrySetting->subtype : null;
 
-            // Branches accessible by user in this company
+            // Branches accessible by user in this company (respecting company_user_branches + warehouse branch fallback)
             $userBranchIds = DB::table('company_user_branches')
                 ->where('company_id', $membership->id)
                 ->where('user_id', $user->id)
                 ->pluck('branch_id');
 
+            $warehouseBranchId = $user->warehouse_id
+                ? DB::table('warehouses')
+                    ->where('id', $user->warehouse_id)
+                    ->where('company_id', $membership->id)
+                    ->value('branch_id')
+                : null;
+
+            if ($userBranchIds->isEmpty() && $warehouseBranchId && !$isSuperAdmin) {
+                $userBranchIds = collect([(int) $warehouseBranchId]);
+            }
+
             $branches = DB::table('company_branches')
                 ->where('company_id', $membership->id)
                 ->where('is_active', true)
                 ->when($userBranchIds->isNotEmpty(), fn ($q) => $q->whereIn('id', $userBranchIds))
+                ->when($warehouseBranchId, fn ($q) => $q->orderByRaw('CASE WHEN id = ? THEN 0 ELSE 1 END', [(int) $warehouseBranchId]))
                 ->orderByRaw("CASE WHEN branch_type = 'main' THEN 0 ELSE 1 END")
                 ->orderBy('id')
                 ->get(['id', 'code', 'name', 'branch_type', 'address', 'phone', 'email', 'is_active']);
@@ -140,8 +149,12 @@ class MeApiController extends BaseApiController
                 ? $requestedCompanyId
                 : (int) ($defaultCompanyId ?? $companiesData[0]['id']));
         $activeCompany = $activeCompanyId !== null ? collect($companiesData)->firstWhere('id', $activeCompanyId) : null;
+        $requestedBranchId = $request->header('X-Branch-ID') ? (int) $request->header('X-Branch-ID') : null;
+        $permittedBranches = $activeCompany !== null ? collect($activeCompany['branches'] ?? []) : collect();
         $activeBranchId = $activeCompany !== null
-            ? (int) ($request->header('X-Branch-ID') ?? ($activeCompany['branches'][0]->id ?? 1))
+            ? (int) (($requestedBranchId && $permittedBranches->firstWhere('id', $requestedBranchId))
+                ? $requestedBranchId
+                : ($permittedBranches->first()?->id ?? 1))
             : null;
         $activeFiscalYearId = $activeCompany !== null
             ? (int) ($request->header('X-Financial-Year-ID') ?? ($activeCompany['fiscal_years'][0]->id ?? 1))
@@ -149,6 +162,9 @@ class MeApiController extends BaseApiController
 
         $primaryRole = $roles[0] ?? 'Staff';
         $displayName = StaffIdentityResolver::resolveDisplayName($user, $roleSlug, $activeCompanyId);
+
+        $geoService = app(\App\Services\Hrm\GeofenceAttendanceService::class);
+        $geoCfg = $activeCompanyId ? $geoService->getConfig($activeCompanyId, $activeBranchId) : [];
 
         return $this->sendResponse([
             'user' => [
@@ -167,6 +183,10 @@ class MeApiController extends BaseApiController
             ],
             'roles' => $roles,
             'permissions' => $permissions,
+            'can_mark_team_attendance' => $activeCompanyId
+                ? $geoService->canUserTakeTeamAttendance($user, $activeCompanyId, $activeBranchId)
+                : false,
+            'geofence_auto_enabled' => (bool) (($geoCfg['auto_geofence_checkin'] ?? false) || ($geoCfg['auto_geofence_checkout'] ?? false)),
             'needs_company_setup' => !$hasCompanies,
             'can_switch_companies' => $isSuperAdmin && count($companiesData) > 1,
             'can_create_companies' => app(CompanySetupService::class)->canCreateCompanies($user->id),
@@ -190,6 +210,7 @@ class MeApiController extends BaseApiController
         }
 
         $roles = StaffIdentityResolver::resolveUserRoles($user);
+        $isSuperAdmin = StaffIdentityResolver::isSuperAdmin($user, $roles);
         $roleSlug = StaffIdentityResolver::resolveRoleSlug($user, $roles);
         $allowedCompanyIds = StaffIdentityResolver::resolveAllowedCompanyIds($user, $roleSlug);
 
@@ -202,10 +223,29 @@ class MeApiController extends BaseApiController
             ->where('status', 'active')
             ->orderBy('id')
             ->get()
-            ->map(function ($c) {
+            ->map(function ($c) use ($user, $isSuperAdmin) {
                 $industrySetting = Schema::hasTable('company_industry_settings')
                     ? DB::table('company_industry_settings')->where('company_id', $c->id)->first()
                     : null;
+
+                $branches = $this->enrichedCompanyBranches((int) $c->id);
+                if (!$isSuperAdmin) {
+                    $userBranchIds = DB::table('company_user_branches')
+                        ->where('company_id', $c->id)
+                        ->where('user_id', $user->id)
+                        ->pluck('branch_id')
+                        ->map(fn ($id) => (int) $id)
+                        ->all();
+                    if ($userBranchIds === [] && $user->warehouse_id) {
+                        $whBranch = DB::table('warehouses')->where('id', $user->warehouse_id)->where('company_id', $c->id)->value('branch_id');
+                        if ($whBranch) {
+                            $userBranchIds = [(int) $whBranch];
+                        }
+                    }
+                    if ($userBranchIds !== []) {
+                        $branches = collect($branches)->filter(fn ($b) => in_array((int) ($b->id ?? $b['id'] ?? 0), $userBranchIds, true))->values()->all();
+                    }
+                }
 
                 return [
                     'id' => (int) $c->id,
@@ -219,7 +259,7 @@ class MeApiController extends BaseApiController
                     'country_code' => $c->country_code ?? 'IN',
                     'state_code' => $c->state_code ?? null,
                     'status' => $c->status,
-                    'branches' => $this->enrichedCompanyBranches((int) $c->id),
+                    'branches' => $branches,
                     'fiscal_years' => DB::table('fiscal_years')
                         ->where('company_id', $c->id)
                         ->orderByDesc('start_date')

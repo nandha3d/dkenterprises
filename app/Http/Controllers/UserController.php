@@ -111,7 +111,17 @@ class UserController extends Controller
         $data['password'] = bcrypt($data['password']);
         $data['phone'] = $data['phone_number'];
         $user_data = User::create($data);
-        $this->grantCompanyAccess($user_data);
+        $this->grantCompanyAccess($user_data, $request);
+        if ($user_data->role_id) {
+            try {
+                $spatieRole = Role::find($user_data->role_id);
+                if ($spatieRole) {
+                    $user_data->syncRoles([$spatieRole->name]);
+                }
+            } catch (\Throwable $e) {
+                // Keep legacy role_id intact if Spatie role name lookup fails.
+            }
+        }
         if($data['role_id'] == 5) {
             $data['user_id'] = $user_data->id;
             $data['name'] = $data['customer_name'];
@@ -122,18 +132,48 @@ class UserController extends Controller
         return redirect('user')->with('message1', $message);
     }
 
-    /** A user created inside a company context joins that company with the creator's branch grants. */
-    private function grantCompanyAccess(User $user): void
+    /** A user created inside a company context joins that company with explicit or warehouse-derived branch grants. */
+    private function grantCompanyAccess(User $user, ?Request $request = null): void
     {
-        $context = request()->attributes->get(\App\Services\Platform\CompanyContext::class);
+        $request ??= request();
+        $context = $request->attributes->get(\App\Services\Platform\CompanyContext::class);
         if (!$context) {
             return;
         }
-        \Illuminate\Support\Facades\DB::transaction(function () use ($user, $context) {
+        \Illuminate\Support\Facades\DB::transaction(function () use ($user, $context, $request) {
             \Illuminate\Support\Facades\DB::table('company_user')->updateOrInsert(
                 ['company_id' => $context->companyId, 'user_id' => $user->id], ['is_default' => true, 'updated_at' => now(), 'created_at' => now()]);
-            $branches = \Illuminate\Support\Facades\DB::table('company_user_branches')->where('company_id', $context->companyId)
-                ->where('user_id', Auth::id())->pluck('branch_id');
+
+            $explicitBranches = collect((array) $request->input('branch_ids', []))
+                ->map(fn ($id) => (int) $id)
+                ->filter(fn ($id) => $id > 0)
+                ->unique()
+                ->values();
+
+            if ($explicitBranches->isEmpty() && $user->warehouse_id) {
+                $warehouseBranchId = \Illuminate\Support\Facades\DB::table('warehouses')
+                    ->where('id', $user->warehouse_id)
+                    ->where('company_id', $context->companyId)
+                    ->value('branch_id');
+                if ($warehouseBranchId) {
+                    $explicitBranches = collect([(int) $warehouseBranchId]);
+                }
+            }
+
+            if ($explicitBranches->isNotEmpty()) {
+                $validBranches = \Illuminate\Support\Facades\DB::table('company_branches')
+                    ->where('company_id', $context->companyId)
+                    ->where('is_active', true)
+                    ->whereIn('id', $explicitBranches)
+                    ->pluck('id');
+                $branches = $validBranches;
+            } else {
+                $branches = \Illuminate\Support\Facades\DB::table('company_user_branches')
+                    ->where('company_id', $context->companyId)
+                    ->where('user_id', Auth::id())
+                    ->pluck('branch_id');
+            }
+
             foreach ($branches as $branchId) {
                 \Illuminate\Support\Facades\DB::table('company_user_branches')->updateOrInsert(
                     ['company_id' => $context->companyId, 'user_id' => $user->id, 'branch_id' => $branchId], ['updated_at' => now(), 'created_at' => now()]);
@@ -185,7 +225,19 @@ class UserController extends Controller
             $input['password'] = bcrypt($request['password']);
         \Illuminate\Support\Facades\DB::transaction(function () use ($request, $lims_user_data, $input) {
             $lims_user_data->update($input);
-            if ($request->boolean('branch_access')) $this->syncBranchAccess($lims_user_data->id, (array) $request->input('branch_ids', []));
+            if ($request->boolean('branch_access')) {
+                $this->syncBranchAccess($lims_user_data->id, (array) $request->input('branch_ids', []));
+            }
+            if ($lims_user_data->role_id) {
+                try {
+                    $spatieRole = Role::find($lims_user_data->role_id);
+                    if ($spatieRole) {
+                        $lims_user_data->syncRoles([$spatieRole->name]);
+                    }
+                } catch (\Throwable $e) {
+                    // Keep legacy role_id intact if Spatie role name lookup fails.
+                }
+            }
         });
 
         cache()->forget('user_role');

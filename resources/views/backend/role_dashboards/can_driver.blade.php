@@ -30,12 +30,18 @@
                             </p>
                         </div>
                         <div class="col-md-4 text-right">
+                            <a href="{{ route('water-logistics.driver-ledger') }}" class="btn btn-outline-dark btn-sm mr-2">
+                                <i class="fa fa-book mr-1"></i> Driver Ledger
+                            </a>
                             <a href="{{ route('water-logistics.schedules.index', ['vertical' => 'can']) }}" class="btn btn-outline-info btn-sm mr-2">
                                 <i class="fa fa-calendar mr-1"></i> Recurring Schedules
                             </a>
                             <a href="{{ route('fleet.tracking') }}" class="btn btn-outline-primary btn-sm mr-2">
                                 <i class="fa fa-map-marker mr-1"></i> Live Route GPS
                             </a>
+                            <button type="button" class="btn btn-outline-primary btn-sm mr-2" data-toggle="modal" data-target="#plantIntakeModal">
+                                <i class="fa fa-tint mr-1"></i> Plant Intake
+                            </button>
                             <button type="button" class="btn btn-success btn-sm" data-toggle="modal" data-target="#canOrderModal">
                                 <i class="fa fa-plus mr-1"></i> Create Order
                             </button>
@@ -70,9 +76,17 @@
                             <small class="text-muted">Available Stock</small>
                         </div>
                         <div class="col-md-2 text-center">
-                            <span class="text-muted small font-weight-600 text-uppercase">Route Cash in Van</span>
-                            <h4 class="font-weight-bold text-success m-0 mt-1">₹ {{ number_format($manifest['inventory']['cash_collected'] ?? ($manifest['cash']['cash_collected_today'] ?? 0), 2) }}</h4>
-                            <small class="text-muted">Ready for surrender</small>
+                            <span class="text-muted small font-weight-600 text-uppercase">Route Cash Pending</span>
+                            <h4 class="font-weight-bold text-success m-0 mt-1">₹ {{ number_format($manifest['cash']['in_hand'] ?? ($manifest['inventory']['cash_collected'] ?? 0), 2) }}</h4>
+                            <form method="POST" action="{{ route('water-logistics.driver-surrender.store') }}" class="mt-2">
+                                @csrf
+                                <input type="hidden" name="route_id" value="{{ $manifest['route']['id'] ?? 1 }}">
+                                <input type="hidden" name="surrender_mode" value="quick_full">
+                                <input type="hidden" name="settlement_type" value="can_route">
+                                <button type="submit" class="btn btn-xs btn-success" @disabled(($manifest['cash']['in_hand'] ?? 0) <= 0)>
+                                    <i class="fa fa-bolt mr-1"></i> Quick Surrender
+                                </button>
+                            </form>
                         </div>
                     </div>
                 </div>
@@ -447,6 +461,77 @@
     </div>
 </section>
 
+<!-- Multi-Product Plant Intake Modal -->
+<div class="modal fade" id="plantIntakeModal" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered" role="document">
+        <div class="modal-content border-0 shadow-lg rounded-lg">
+            <div class="modal-header border-0 pb-0">
+                <h5 class="modal-title font-weight-bold"><i class="fa fa-tint text-primary mr-2"></i>Multi-Product Plant Intake</h5>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+            </div>
+            <form method="POST" action="{{ route('water-logistics.plant-intakes.store') }}">
+                @csrf
+                <div class="modal-body">
+                    <div class="row">
+                        <div class="col-md-6 form-group">
+                            <label class="small font-weight-bold">Vehicle / Route Van</label>
+                            <select name="vehicle_id" class="form-control form-control-sm">
+                                @forelse($manifest['vehicles'] ?? [] as $veh)
+                                    <option value="{{ $veh['id'] }}" @selected(!empty($veh['is_assigned_to_me']))>{{ $veh['vehicle_number'] ?? $veh['vehicle_name'] }} ({{ $veh['vehicle_type_label'] ?? 'Van' }})</option>
+                                @empty
+                                    <option value="">{{ $manifest['vehicle']['vehicle_number'] ?? 'Assigned Route Van' }}</option>
+                                @endforelse
+                            </select>
+                            <input type="hidden" name="route_id" value="{{ $manifest['route']['id'] ?? 1 }}">
+                        </div>
+                        <div class="col-md-6 form-group">
+                            <label class="small font-weight-bold">Plant / Source Name</label>
+                            <input type="text" name="plant_name" class="form-control form-control-sm" value="Main RO Water Treatment Plant" required>
+                        </div>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <label class="small font-weight-bold m-0">Loaded Items (20L Cans, 300ml Bottle Cases, etc.)</label>
+                        <button type="button" class="btn btn-xs btn-outline-primary" id="btnAddIntakeRow"><i class="fa fa-plus mr-1"></i>Add Item</button>
+                    </div>
+                    <div id="plantIntakeItemsList">
+                        <div class="form-row align-items-center mb-2">
+                            <div class="col-5">
+                                <input type="text" name="items[0][name]" class="form-control form-control-sm" value="20L Can" placeholder="Product / Size" required>
+                                <input type="hidden" name="items[0][can_size]" value="20L Can">
+                            </div>
+                            <div class="col-3">
+                                <input type="number" name="items[0][qty]" min="1" value="60" class="form-control form-control-sm" placeholder="Qty" required>
+                            </div>
+                            <div class="col-3">
+                                <input type="number" name="items[0][unit_price]" step="0.5" min="0" value="8" class="form-control form-control-sm" placeholder="Cost/Unit">
+                            </div>
+                            <div class="col-1"></div>
+                        </div>
+                    </div>
+                    <div class="row mt-2">
+                        <div class="col-md-4 form-group">
+                            <label class="small font-weight-bold">Empties Handed Over</label>
+                            <input type="number" name="empty_cans_handed_over" min="0" value="0" class="form-control form-control-sm">
+                        </div>
+                        <div class="col-md-4 form-group">
+                            <label class="small font-weight-bold">Damaged Cans</label>
+                            <input type="number" name="damaged_cans" min="0" value="0" class="form-control form-control-sm">
+                        </div>
+                        <div class="col-md-4 form-group">
+                            <label class="small font-weight-bold">Slip / Odometer</label>
+                            <input type="text" name="slip_number" class="form-control form-control-sm" placeholder="Auto if blank">
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer border-0 pt-0">
+                    <button type="button" class="btn btn-secondary btn-sm" data-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary btn-sm">Log Plant Intake</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
 @push('scripts')
 <script>
 document.addEventListener('DOMContentLoaded', function () {
@@ -485,6 +570,24 @@ document.addEventListener('DOMContentLoaded', function () {
             row.remove();
         });
     });
+
+    var intakeList = document.getElementById('plantIntakeItemsList');
+    var addIntakeBtn = document.getElementById('btnAddIntakeRow');
+    if (intakeList && addIntakeBtn) {
+        var iIdx = 1;
+        addIntakeBtn.addEventListener('click', function () {
+            var r = document.createElement('div');
+            r.className = 'form-row align-items-center mb-2';
+            r.innerHTML =
+                '<div class="col-5"><input type="text" name="items[' + iIdx + '][name]" class="form-control form-control-sm" value="300ml Bottle Case" placeholder="Product / Size" required></div>' +
+                '<div class="col-3"><input type="number" name="items[' + iIdx + '][qty]" min="1" value="5" class="form-control form-control-sm" placeholder="Qty" required></div>' +
+                '<div class="col-3"><input type="number" name="items[' + iIdx + '][unit_price]" step="0.5" min="0" value="0" class="form-control form-control-sm" placeholder="Cost/Unit"></div>' +
+                '<div class="col-1 text-right"><button type="button" class="btn btn-xs btn-outline-danger js-rem-intake">&times;</button></div>';
+            intakeList.appendChild(r);
+            iIdx++;
+            r.querySelector('.js-rem-intake')?.addEventListener('click', function () { r.remove(); });
+        });
+    }
 });
 </script>
 @endpush

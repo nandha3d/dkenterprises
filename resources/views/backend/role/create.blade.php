@@ -6,6 +6,7 @@
 <error-message key="not_permitted" />
 
 <x-settings-command-bar active="role">
+    <a href="{{ route('permissions.matrix') }}" class="btn btn-outline-primary mr-2"><i class="dripicons-lock"></i> Read/Write Matrix</a>
     <a href="#" data-toggle="modal" data-target="#createModal" class="btn btn-primary"><i class="dripicons-plus"></i> {{__('db.Add Role')}}</a>
 </x-settings-command-bar>
 

@@ -24,13 +24,30 @@ class CafeOperationsController extends Controller
         $this->accountingService = $accountingService;
     }
 
-    public function index()
+    public function index(Request $request)
     {
-        $rawMaterials = DB::table('cafe_raw_materials')->latest()->take(20)->get();
-        $cashDrawers = DB::table('cafe_cash_drawers')->latest()->take(15)->get();
-        $products = Product::where('is_active', true)->select('id', 'name', 'code', 'cost', 'qty')->get();
+        $context = $request->attributes->get(CompanyContext::class);
+        $companyId = $context?->companyId;
+        $branchId = $context?->branchId;
 
-        $warehouses = Warehouse::where('is_active', true)->get();
+        $rawMaterialsQuery = DB::table('cafe_raw_materials')->latest();
+        $cashDrawersQuery = DB::table('cafe_cash_drawers')->latest();
+        $productsQuery = Product::where('is_active', true)->select('id', 'name', 'code', 'cost', 'qty');
+        $warehousesQuery = Warehouse::where('is_active', true);
+
+        if ($companyId) {
+            $productsQuery->where('company_id', $companyId);
+            if ($branchId) {
+                $warehousesQuery->accessibleInBranch($companyId, $branchId);
+            } else {
+                $warehousesQuery->where('company_id', $companyId);
+            }
+        }
+
+        $rawMaterials = $rawMaterialsQuery->take(20)->get();
+        $cashDrawers = $cashDrawersQuery->take(15)->get();
+        $products = $productsQuery->get();
+        $warehouses = $warehousesQuery->get();
         return view('backend.cafe.index', compact('rawMaterials', 'cashDrawers', 'products', 'warehouses'));
     }
 
@@ -87,10 +104,20 @@ class CafeOperationsController extends Controller
         ]);
 
         $date = $request->drawer_date ?? now()->toDateString();
+        $context = $request->attributes->get(CompanyContext::class);
+        $companyId = $context?->companyId;
+        $branchId = $context?->branchId;
 
-        // Query today's sales from system
-        $systemCash = DB::table('payments')->whereDate('created_at', $date)->where('paying_method', 'Cash')->sum('amount');
-        $systemUpi = DB::table('payments')->whereDate('created_at', $date)->whereIn('paying_method', ['UPI', 'Online', 'Card'])->sum('amount');
+        // Query today's sales from system scoped to company and branch
+        $paymentsBase = DB::table('payments')
+            ->join('sales', 'sales.id', '=', 'payments.sale_id')
+            ->whereDate('payments.created_at', $date)
+            ->whereNull('sales.deleted_at')
+            ->when($companyId, fn ($q) => $q->where('sales.company_id', $companyId))
+            ->when($branchId, fn ($q) => $q->where('sales.branch_id', $branchId));
+
+        $systemCash = (float) (clone $paymentsBase)->where('payments.paying_method', 'Cash')->sum('payments.amount');
+        $systemUpi = (float) (clone $paymentsBase)->whereIn('payments.paying_method', ['UPI', 'Online', 'Card'])->sum('payments.amount');
         $totalSystem = $systemCash + $systemUpi;
 
         $totalPhysical = (float)$request->physical_cash_counted + (float)$request->upi_settlement_counted - (float)$request->opening_float;
@@ -125,6 +152,10 @@ class CafeOperationsController extends Controller
         $bootstrap = $bootstrapResponse['data'] ?? [];
 
         $companyId = (int) ($bootstrap['company_id'] ?? 1);
+        $branchId = isset($bootstrap['branch_id']) ? (int) $bootstrap['branch_id'] : null;
+        $branchRow = $branchId ? DB::table('company_branches')->where('id', $branchId)->first(['id', 'code', 'name']) : null;
+        $activeBranchName = $branchRow?->name ?? ($bootstrap['branch_name'] ?? null);
+        $activeBranchCode = $branchRow?->code ?? ($bootstrap['branch_code'] ?? null);
         $companyModel = \App\Models\Company::find($companyId);
         $companySettings = is_array($companyModel?->settings_json) ? $companyModel->settings_json : [];
         $companyName = $bootstrap['company_name']
@@ -143,11 +174,11 @@ class CafeOperationsController extends Controller
             ->where('company_id', $companyId)
             ->orderByDesc('featured')
             ->orderBy('name')
-            ->select('id', 'name', 'code', 'price', 'image', 'category_id', 'qty', 'type', 'featured')
+            ->select('id', 'name', 'code', 'price', 'image', 'category_id', 'qty', 'type', 'featured', 'pos_color_hex')
             ->get();
-        $warehouses = Warehouse::where('is_active', true)
-            ->where('company_id', $companyId)
-            ->get();
+        $warehouses = $branchId
+            ? Warehouse::where('is_active', true)->accessibleInBranch($companyId, $branchId)->get()
+            : Warehouse::where('is_active', true)->where('company_id', $companyId)->get();
 
         return view('backend.cafe.quick_pos', compact(
             'categories',
@@ -156,6 +187,9 @@ class CafeOperationsController extends Controller
             'bootstrap',
             'companyName',
             'companyId',
+            'branchId',
+            'activeBranchName',
+            'activeBranchCode',
             'upiVpa',
             'companyGstin'
         ));
@@ -199,6 +233,11 @@ class CafeOperationsController extends Controller
     public function reconcileDrawer(Request $request)
     {
         return $this->storeDrawerReconcile($request);
+    }
+
+    public function saveColors(Request $request)
+    {
+        return app(\App\Http\Controllers\Api\V1\PosApiController::class)->saveColors($request);
     }
 
     public function storeOrder(Request $request)

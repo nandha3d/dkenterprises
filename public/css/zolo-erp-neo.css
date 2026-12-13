@@ -4968,10 +4968,108 @@ nav.side-navbar.icon-only { overflow: visible !important; }
 .side-navbar li a i { transition: background-color 0.1s ease, color 0.1s ease !important; }
 .side-navbar li a:hover { transform: none !important; }
 
-/* POS (own layout, no app-shell class): right column is one screen high, product grid fills the rest. */
-@media (min-width: 768px) {
-    body.pos-page #pos-layout .col-md-5.order-first { height: calc(100vh - 10px); display: flex; flex-direction: column; }
+/* POS (own layout, no app-shell class): right column is one screen high on desktop, unlocks for tablet scroll. */
+@media (min-width: 1200px) {
+    body.pos-page #pos-layout .col-md-5.order-first { height: calc(100dvh - 10px); display: flex; flex-direction: column; }
     body.pos-page #pos-layout .col-md-5.order-first > .row:last-child { flex: 1 1 0; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+}
+
+@media (max-width: 1199.98px) {
+    html:has(.settings-workspace-view),
+    body:has(.settings-workspace-view),
+    html:has(.expense-workspace-view),
+    body:has(.expense-workspace-view),
+    html:has(.expense-cat-workspace-view),
+    body:has(.expense-cat-workspace-view),
+    html:has(.income-workspace-view),
+    body:has(.income-workspace-view),
+    html:has(.income-cat-workspace-view),
+    body:has(.income-cat-workspace-view),
+    html:has(.transfer-workspace-view),
+    body:has(.transfer-workspace-view),
+    html:has(.account-workspace-view),
+    body:has(.account-workspace-view),
+    html:has(.coa-workspace-view),
+    body:has(.coa-workspace-view),
+    html:has(.journal-workspace-view),
+    body:has(.journal-workspace-view),
+    html:has(.ledger-workspace-view),
+    body:has(.ledger-workspace-view),
+    html:has(.tb-workspace-view),
+    body:has(.tb-workspace-view),
+    html:has(.pl-workspace-view),
+    body:has(.pl-workspace-view),
+    html:has(.bs-workspace-view),
+    body:has(.bs-workspace-view),
+    html:has(.finance-desk-view),
+    body:has(.finance-desk-view) {
+        height: auto !important;
+        max-height: none !important;
+        overflow-y: auto !important;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    body:has(.settings-workspace-view) #content,
+    body:has(.expense-workspace-view) #content,
+    body:has(.expense-cat-workspace-view) #content,
+    body:has(.income-workspace-view) #content,
+    body:has(.income-cat-workspace-view) #content,
+    body:has(.transfer-workspace-view) #content,
+    body:has(.account-workspace-view) #content,
+    body:has(.coa-workspace-view) #content,
+    body:has(.journal-workspace-view) #content,
+    body:has(.ledger-workspace-view) #content,
+    body:has(.tb-workspace-view) #content,
+    body:has(.pl-workspace-view) #content,
+    body:has(.bs-workspace-view) #content,
+    body:has(.finance-desk-view) #content {
+        height: auto !important;
+        max-height: none !important;
+        overflow: visible !important;
+        padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+
+    .settings-workspace-view,
+    .expense-workspace-view,
+    .expense-cat-workspace-view,
+    .income-workspace-view,
+    .income-cat-workspace-view,
+    .transfer-workspace-view,
+    .account-workspace-view,
+    .coa-workspace-view,
+    .journal-workspace-view,
+    .ledger-workspace-view,
+    .tb-workspace-view,
+    .pl-workspace-view,
+    .bs-workspace-view,
+    .finance-desk-view,
+    .desk-card-wrapper,
+    .desk-card-wrapper > .table-responsive,
+    .desk-card-wrapper .dataTables_wrapper {
+        height: auto !important;
+        max-height: none !important;
+        flex: none !important;
+        overflow: visible !important;
+    }
+
+    .desk-card-wrapper > .table-responsive {
+        overflow-x: auto !important;
+    }
+
+    body.pos-page #pos-layout,
+    body.pos-page section.pos-section {
+        height: auto !important;
+        overflow-y: auto !important;
+        padding-bottom: 96px !important;
+    }
+    body.pos-page #pos-layout .col-md-5.order-first {
+        height: auto !important;
+    }
+    body.pos-page .transaction-list,
+    body.pos-page .table-container {
+        height: auto !important;
+        max-height: none !important;
+    }
 }
 
 /* ====================================================================

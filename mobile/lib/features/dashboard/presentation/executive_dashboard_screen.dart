@@ -92,6 +92,16 @@ class _ExecutiveDashboardScreenState
   DateTime? _ledgerStartDate;
   DateTime? _ledgerEndDate;
 
+  String _settlementPeriod = 'today';
+  DateTime? _settlementStartDate;
+  DateTime? _settlementEndDate;
+  Map<String, dynamic>? _settlementsPayload;
+  bool _loadingSettlements = false;
+
+  String _attendanceDate = DateFormat('yyyy-MM-dd').format(DateTime.now());
+  Map<String, dynamic>? _attendanceSummaryPayload;
+  bool _loadingAttendance = false;
+
   Map<String, dynamic>? _fleetLiveSnapshot;
   late final MapController _ownerMapController;
   bool _ownerMapReady = false;
@@ -343,6 +353,12 @@ class _ExecutiveDashboardScreenState
             _financials = liveData;
             _isFromCache = false;
             _lastRefreshedAt = DateTime.now();
+            if (liveData['driver_settlements'] is Map) {
+              _settlementsPayload = Map<String, dynamic>.from(liveData['driver_settlements'] as Map);
+            }
+            if (liveData['attendance_today'] is Map) {
+              _attendanceSummaryPayload = Map<String, dynamic>.from(liveData['attendance_today'] as Map);
+            }
           });
         }
       } else if (_financials == null && mounted) {
@@ -818,6 +834,19 @@ class _ExecutiveDashboardScreenState
                   ),
                   const SizedBox(height: 16),
                 ],
+
+                // 6B. Driver Cash Settlements Card (Daily + Custom Date Range)
+                _buildDriverSettlementsCard(
+                  skin: skin,
+                  isDark: isDark,
+                ),
+                const SizedBox(height: 16),
+
+                // 6C. Live Staff Attendance Summary Card (Present / Late / Leave / Absent)
+                _buildAttendanceOverviewCard(
+                  skin: skin,
+                ),
+                const SizedBox(height: 16),
 
                 // 7. Quick Modules 2x2 Grid (Scoped by Industry)
                 _buildQuickModulesGrid(
@@ -2105,6 +2134,491 @@ class _ExecutiveDashboardScreenState
             ),
           ),
       ],
+    );
+  }
+
+  Future<void> _fetchDriverSettlements(String period, {DateTime? start, DateTime? end}) async {
+    setState(() {
+      _settlementPeriod = period;
+      _settlementStartDate = start;
+      _settlementEndDate = end;
+      _loadingSettlements = true;
+    });
+
+    final client = ref.read(apiClientProvider);
+    final query = <String, dynamic>{'period': period};
+    if (period == 'custom' && start != null) {
+      final df = DateFormat('yyyy-MM-dd').format(start);
+      final dt = DateFormat('yyyy-MM-dd').format(end ?? start);
+      query['date_from'] = df;
+      query['date_to'] = dt;
+      query['start_date'] = df;
+      query['end_date'] = dt;
+    }
+
+    final res = await client.get<Map<String, dynamic>>(
+      ApiEndpoints.driverSettlements,
+      queryParameters: query,
+      fromJson: (raw) {
+        if (raw is Map && raw['data'] is Map) {
+          return Map<String, dynamic>.from(raw['data'] as Map);
+        }
+        return raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
+      },
+    );
+
+    if (!mounted) return;
+    setState(() {
+      _loadingSettlements = false;
+      if (res.isSuccess && res.dataOrNull != null) {
+        _settlementsPayload = res.dataOrNull;
+      }
+    });
+  }
+
+  Future<void> _pickSettlementDateRange() async {
+    final now = DateTime.now();
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(now.year - 2),
+      lastDate: DateTime(now.year + 1),
+      initialDateRange: _settlementStartDate != null && _settlementEndDate != null
+          ? DateTimeRange(start: _settlementStartDate!, end: _settlementEndDate!)
+          : DateTimeRange(start: now.subtract(const Duration(days: 6)), end: now),
+    );
+    if (picked != null && mounted) {
+      await _fetchDriverSettlements('custom', start: picked.start, end: picked.end);
+    }
+  }
+
+  Widget _buildDriverSettlementsCard({
+    required RippleSkin skin,
+    required bool isDark,
+  }) {
+    final payload = _settlementsPayload ??
+        (_financials?['driver_settlements'] is Map
+            ? Map<String, dynamic>.from(_financials!['driver_settlements'] as Map)
+            : const <String, dynamic>{});
+    final summary = payload['summary'] is Map
+        ? Map<String, dynamic>.from(payload['summary'] as Map)
+        : const <String, dynamic>{};
+    final rangeMap = payload['range'] is Map
+        ? Map<String, dynamic>.from(payload['range'] as Map)
+        : const <String, dynamic>{};
+    final activities = (payload['activities'] as List<dynamic>? ?? const [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+
+    final totalSurrendered = _numVal(summary['total_surrendered']);
+    final pendingCash = _numVal(summary['total_pending_cash']);
+    final settlementCount = int.tryParse((summary['settlement_count'] ?? 0).toString()) ?? 0;
+    final quickCount = int.tryParse((summary['quick_count'] ?? 0).toString()) ?? 0;
+    final manualCount = int.tryParse((summary['manual_count'] ?? 0).toString()) ?? 0;
+    final rangeLabel = (rangeMap['label'] ?? 'Today').toString();
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: skin.surface,
+        borderRadius: BorderRadius.circular(skin.cardRadius),
+        border: Border.all(color: skin.hairline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: skin.primary.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(Icons.payments_outlined, color: skin.primary, size: 18),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Driver Cash Settlements',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: skin.ink,
+                      ),
+                    ),
+                    Text(
+                      '$rangeLabel · $settlementCount settlements ($quickCount quick / $manualCount manual)',
+                      style: TextStyle(fontSize: 11, color: skin.muted),
+                    ),
+                  ],
+                ),
+              ),
+              if (_loadingSettlements)
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final opt in const [
+                  ('today', 'Today'),
+                  ('yesterday', 'Yesterday'),
+                  ('7d', '7D'),
+                  ('this_month', 'Month'),
+                ])
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: Text(opt.$2, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                      selected: _settlementPeriod == opt.$1,
+                      onSelected: (_) => _fetchDriverSettlements(opt.$1),
+                    ),
+                  ),
+                ActionChip(
+                  avatar: const Icon(Icons.date_range_rounded, size: 14),
+                  label: Text(
+                    _settlementPeriod == 'custom' && _settlementStartDate != null
+                        ? '${DateFormat('dd MMM').format(_settlementStartDate!)} - ${DateFormat('dd MMM').format(_settlementEndDate ?? _settlementStartDate!)}'
+                        : 'Custom Range',
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                  ),
+                  onPressed: _pickSettlementDateRange,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: AppColors.success.withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('SURRENDERED', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: skin.muted)),
+                      const SizedBox(height: 2),
+                      Text(
+                        '₹${totalSurrendered.toStringAsFixed(0)}',
+                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: AppColors.success),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: (pendingCash > 0 ? AppColors.warning : AppColors.success).withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('PENDING HAND', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: skin.muted)),
+                      const SizedBox(height: 2),
+                      Text(
+                        '₹${pendingCash.toStringAsFixed(0)}',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w900,
+                          color: pendingCash > 0 ? AppColors.warning : AppColors.success,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (activities.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                'No driver settlements recorded in this date range.',
+                style: TextStyle(fontSize: 12, color: skin.muted),
+              ),
+            )
+          else
+            Column(
+              children: activities.take(6).map((a) {
+                final cash = _numVal(a['cash_surrendered']);
+                final variance = _numVal(a['variance_amount']);
+                final isQuick = (a['surrender_mode'] ?? 'manual').toString() == 'quick_full';
+                final hasShortage = variance < -0.5;
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    (a['driver_name'] ?? 'Driver').toString(),
+                                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: skin.ink),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: (isQuick ? AppColors.rippleMint : skin.primary).withValues(alpha: 0.15),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    isQuick ? 'QUICK' : 'MANUAL',
+                                    style: TextStyle(
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.w800,
+                                      color: isQuick ? AppColors.rippleMint : skin.primary,
+                                    ),
+                                  ),
+                                ),
+                                if (hasShortage) ...[
+                                  const SizedBox(width: 4),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.danger.withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      'SHORT ₹${variance.abs().toStringAsFixed(0)}',
+                                      style: const TextStyle(
+                                        fontSize: 9,
+                                        fontWeight: FontWeight.w800,
+                                        color: AppColors.danger,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            Text(
+                              '${a['vehicle_no'] ?? ''} · ${a['date'] ?? ''} ${a['time'] ?? ''}',
+                              style: TextStyle(fontSize: 11, color: skin.muted),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Text(
+                        '₹${cash.toStringAsFixed(2)}',
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.success,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }).toList(),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _fetchAttendanceSummary(DateTime date) async {
+    final dateStr = DateFormat('yyyy-MM-dd').format(date);
+    setState(() {
+      _attendanceDate = dateStr;
+      _loadingAttendance = true;
+    });
+    final res = await ref.read(apiClientProvider).get<Map<String, dynamic>>(
+      ApiEndpoints.attendanceDailySummary,
+      queryParameters: {'date': dateStr},
+      fromJson: (raw) {
+        if (raw is Map && raw['data'] is Map) {
+          return Map<String, dynamic>.from(raw['data'] as Map);
+        }
+        return raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
+      },
+    );
+    if (!mounted) return;
+    setState(() {
+      _loadingAttendance = false;
+      if (res.isSuccess && res.dataOrNull != null) {
+        _attendanceSummaryPayload = res.dataOrNull;
+      }
+    });
+  }
+
+  Widget _buildAttendanceOverviewCard({required RippleSkin skin}) {
+    final payload = _attendanceSummaryPayload ??
+        (_financials?['attendance_today'] is Map
+            ? Map<String, dynamic>.from(_financials!['attendance_today'] as Map)
+            : const <String, dynamic>{});
+    final counts = payload['counts'] is Map
+        ? Map<String, dynamic>.from(payload['counts'] as Map)
+        : const <String, dynamic>{};
+    final totalStaff = int.tryParse((counts['total_staff'] ?? 0).toString()) ?? 0;
+    final presentCount = int.tryParse((counts['present_count'] ?? 0).toString()) ?? 0;
+    final lateCount = int.tryParse((counts['late_count'] ?? 0).toString()) ?? 0;
+    final leaveCount = int.tryParse((counts['on_leave_count'] ?? 0).toString()) ?? 0;
+    final absentCount = int.tryParse((counts['absent_count'] ?? 0).toString()) ?? 0;
+
+    List<Map<String, dynamic>> bucketList(String key) =>
+        (payload[key] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+
+    final lateList = bucketList('late');
+    final leaveList = bucketList('on_leave');
+    final presentList = bucketList('present');
+    final absentList = bucketList('absent');
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: skin.surface,
+        borderRadius: BorderRadius.circular(skin.cardRadius),
+        border: Border.all(color: skin.hairline),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppColors.success.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(Icons.groups_rounded, color: AppColors.success, size: 18),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Staff Attendance Overview',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: skin.ink),
+                    ),
+                    Text(
+                      '$_attendanceDate · $totalStaff total staff',
+                      style: TextStyle(fontSize: 11, color: skin.muted),
+                    ),
+                  ],
+                ),
+              ),
+              if (_loadingAttendance)
+                const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+              else
+                IconButton(
+                  tooltip: 'Pick Date',
+                  icon: const Icon(Icons.calendar_today_rounded, size: 17),
+                  onPressed: () async {
+                    final now = DateTime.now();
+                    final picked = await showDatePicker(
+                      context: context,
+                      initialDate: DateTime.tryParse(_attendanceDate) ?? now,
+                      firstDate: DateTime(now.year - 1),
+                      lastDate: now.add(const Duration(days: 7)),
+                    );
+                    if (picked != null && mounted) {
+                      await _fetchAttendanceSummary(picked);
+                    }
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              _attCountBox('Present', presentCount, AppColors.success, skin),
+              const SizedBox(width: 6),
+              _attCountBox('Late', lateCount, AppColors.warning, skin),
+              const SizedBox(width: 6),
+              _attCountBox('Leave', leaveCount, AppColors.info, skin),
+              const SizedBox(width: 6),
+              _attCountBox('Absent', absentCount, AppColors.danger, skin),
+            ],
+          ),
+          if (presentList.isNotEmpty || lateList.isNotEmpty || leaveList.isNotEmpty || absentList.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            if (presentList.isNotEmpty)
+              _attBucketNames('Present: ', presentList.map((e) => (e['name'] ?? '').toString()).toList(), AppColors.success, skin),
+            if (lateList.isNotEmpty)
+              _attBucketNames('Late: ', lateList.map((e) => (e['name'] ?? '').toString()).toList(), AppColors.warning, skin),
+            if (leaveList.isNotEmpty)
+              _attBucketNames('On Leave: ', leaveList.map((e) => '${e['name'] ?? ''} (${e['leave_type'] ?? 'Leave'})').toList(), AppColors.info, skin),
+            if (absentList.isNotEmpty)
+              _attBucketNames('Absent: ', absentList.map((e) => (e['name'] ?? '').toString()).toList(), AppColors.danger, skin),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _attCountBox(String label, int count, Color color, RippleSkin skin) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Column(
+          children: [
+            Text(
+              '$count',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: color),
+            ),
+            Text(
+              label,
+              style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: skin.muted),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _attBucketNames(String prefix, List<String> names, Color color, RippleSkin skin) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: RichText(
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        text: TextSpan(
+          children: [
+            TextSpan(
+              text: prefix,
+              style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: color),
+            ),
+            TextSpan(
+              text: names.join(', '),
+              style: TextStyle(fontSize: 11.5, color: skin.ink),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

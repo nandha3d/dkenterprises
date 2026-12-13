@@ -26,22 +26,29 @@ class QuickExpenseScreen extends ConsumerStatefulWidget {
 
 class _QuickExpenseRow {
   final TextEditingController itemCtrl;
+  final TextEditingController qtyCtrl;
+  String unit;
   String category;
   String paymentMode;
   final TextEditingController amountCtrl;
 
   _QuickExpenseRow({
     String item = '',
+    String qty = '1',
     required this.category,
     this.paymentMode = 'Cash',
     String amount = '',
-  })  : itemCtrl = TextEditingController(text: item),
+  })  : unit = 'Nos',
+        itemCtrl = TextEditingController(text: item),
+        qtyCtrl = TextEditingController(text: qty),
         amountCtrl = TextEditingController(text: amount);
 
   double get amount => double.tryParse(amountCtrl.text.trim()) ?? 0.0;
+  double get qty => double.tryParse(qtyCtrl.text.trim()) ?? 1.0;
 
   void dispose() {
     itemCtrl.dispose();
+    qtyCtrl.dispose();
     amountCtrl.dispose();
   }
 }
@@ -128,10 +135,24 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
 
   static const List<int> _quickAmounts = [50, 100, 200, 500, 1000];
 
-  // False = Quick Multi-Row (Default), True = Full Detailed Expense
-  late bool _isDetailedMode;
+  // 0 = Quick Multi-Row (Default), 1 = Full Detailed, 2 = Saved Expenses
+  late int _activeTab;
+  bool get _isDetailedMode => _activeTab == 1;
   bool _isSubmitting = false;
   bool _isLoadingMeta = false;
+  bool _isLoadingSaved = false;
+  List<Map<String, dynamic>> _savedExpenses = [];
+  List<String> _availableUnits = const [
+    'Nos',
+    'Kg',
+    'Litre',
+    'Box',
+    'Case',
+    'Packet',
+    'Trip',
+    'Hour',
+    'Day',
+  ];
 
   // Shared Top Context Controls
   DateTime _entryDate = DateTime.now();
@@ -152,6 +173,8 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
   // Mode 2: Full Detailed Expense
   final _detailedAmountCtrl = TextEditingController();
   final _detailedAmountFocus = FocusNode();
+  final _detailedQtyCtrl = TextEditingController(text: '1');
+  String _detailedUnit = 'Nos';
   final _detailedItemCtrl = TextEditingController();
   final _detailedVehicleStaffCtrl = TextEditingController();
   final _detailedBillNoCtrl = TextEditingController();
@@ -165,7 +188,7 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
   @override
   void initState() {
     super.initState();
-    _isDetailedMode = widget.initialBatchMode == false;
+    _activeTab = widget.initialBatchMode == false ? 1 : 0;
     _initCompanyContextDefaults();
     _quickRows.add(
       _QuickExpenseRow(
@@ -218,6 +241,7 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
     }
     _detailedAmountCtrl.dispose();
     _detailedAmountFocus.dispose();
+    _detailedQtyCtrl.dispose();
     _detailedItemCtrl.dispose();
     _detailedVehicleStaffCtrl.dispose();
     _detailedBillNoCtrl.dispose();
@@ -318,6 +342,17 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
           for (final tag in rawTags) {
             final t = tag.toString().trim();
             if (t.isNotEmpty) nextCompanyTags.add(t);
+          }
+        }
+
+        final rawUnits = payload['units'];
+        if (rawUnits is List && rawUnits.isNotEmpty) {
+          final nextUnits = rawUnits.map((u) => u.toString().trim()).where((u) => u.isNotEmpty).toSet().toList();
+          if (nextUnits.isNotEmpty) {
+            _availableUnits = nextUnits;
+            if (!_availableUnits.contains(_detailedUnit)) {
+              _detailedUnit = _availableUnits.first;
+            }
           }
         }
       }
@@ -470,6 +505,8 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
         if (accObj?.id != null) 'account_id': accObj!.id,
         'payment_mode': row.paymentMode,
         'category': row.category,
+        'qty': row.qty > 0 ? row.qty : 1.0,
+        'unit': row.unit,
         'description': descText,
         'note': descText,
         'amount': amt,
@@ -635,6 +672,8 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
       if (note.isNotEmpty) note,
     ].join(' — ');
 
+    final qtyVal = double.tryParse(_detailedQtyCtrl.text.trim()) ?? 1.0;
+
     final payload = {
       'entry_type': _entryType,
       'entry_date': dateIso,
@@ -643,6 +682,8 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
       if (accObj?.id != null) 'account_id': accObj!.id,
       'payment_mode': _detailedPaymentMode,
       'category': _detailedCategory,
+      'qty': qtyVal > 0 ? qtyVal : 1.0,
+      'unit': _detailedUnit,
       'amount': amt,
       if (vehStaff.isNotEmpty) 'vehicle_or_staff_tag': vehStaff,
       if (billNo.isNotEmpty) 'bill_no': billNo,
@@ -717,6 +758,7 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
       );
 
     _detailedAmountCtrl.clear();
+    _detailedQtyCtrl.text = '1';
     _detailedItemCtrl.clear();
     _detailedBillNoCtrl.clear();
     _detailedNoteCtrl.clear();
@@ -767,55 +809,71 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
             child: SizedBox(
               width: double.infinity,
-              child: SegmentedButton<bool>(
+              child: SegmentedButton<int>(
                 showSelectedIcon: false,
                 segments: const [
-                  ButtonSegment<bool>(
-                    value: false,
-                    icon: Icon(Icons.view_list_rounded, size: 17),
+                  ButtonSegment<int>(
+                    value: 0,
+                    icon: Icon(Icons.view_list_rounded, size: 16),
                     label: Text(
-                      'Quick Multi-Row',
-                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                      'Quick Rows',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                     ),
                   ),
-                  ButtonSegment<bool>(
-                    value: true,
-                    icon: Icon(Icons.description_outlined, size: 17),
+                  ButtonSegment<int>(
+                    value: 1,
+                    icon: Icon(Icons.description_outlined, size: 16),
                     label: Text(
-                      'Full Detailed',
-                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                      'Detailed',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  ButtonSegment<int>(
+                    value: 2,
+                    icon: Icon(Icons.history_rounded, size: 16),
+                    label: Text(
+                      'Saved',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                     ),
                   ),
                 ],
-                selected: {_isDetailedMode},
+                selected: {_activeTab},
                 onSelectionChanged: (sel) {
-                  setState(() => _isDetailedMode = sel.first);
+                  final next = sel.first;
+                  setState(() => _activeTab = next);
+                  if (next == 2) {
+                    _fetchSavedExpenses();
+                  }
                 },
               ),
             ),
           ),
           Expanded(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
-              children: [
-                _buildTopAccountHeaderCard(textCol, mutedCol, borderCol, skin, isDark),
-                const SizedBox(height: 10),
-                if (_isDetailedMode)
-                  _buildDetailedModeForm(textCol, mutedCol, borderCol, skin, isDark)
-                else
-                  _buildQuickMultiRowList(textCol, mutedCol, borderCol, skin, isDark),
-                if (_sessionEntries.isNotEmpty) ...[
-                  const SizedBox(height: 14),
-                  _buildSessionHistoryCard(textCol, mutedCol, borderCol),
-                ],
-              ],
-            ),
+            child: _activeTab == 2
+                ? _buildSavedExpensesTab(textCol, mutedCol, borderCol, skin)
+                : ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+                    children: [
+                      _buildTopAccountHeaderCard(textCol, mutedCol, borderCol, skin, isDark),
+                      const SizedBox(height: 10),
+                      if (_isDetailedMode)
+                        _buildDetailedModeForm(textCol, mutedCol, borderCol, skin, isDark)
+                      else
+                        _buildQuickMultiRowList(textCol, mutedCol, borderCol, skin, isDark),
+                      if (_sessionEntries.isNotEmpty) ...[
+                        const SizedBox(height: 14),
+                        _buildSessionHistoryCard(textCol, mutedCol, borderCol),
+                      ],
+                    ],
+                  ),
           ),
         ],
       ),
-      bottomNavigationBar: _isDetailedMode
-          ? _buildDetailedBottomBar(textCol, mutedCol, borderCol, skin, isDark)
-          : _buildQuickBottomBar(textCol, mutedCol, borderCol, skin, isDark),
+      bottomNavigationBar: _activeTab == 2
+          ? null
+          : (_isDetailedMode
+              ? _buildDetailedBottomBar(textCol, mutedCol, borderCol, skin, isDark)
+              : _buildQuickBottomBar(textCol, mutedCol, borderCol, skin, isDark)),
     );
   }
 
@@ -1194,12 +1252,51 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
                           Row(
                             children: [
                               Expanded(
+                                flex: 2,
+                                child: TextFormField(
+                                  controller: row.qtyCtrl,
+                                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                  decoration: const InputDecoration(
+                                    labelText: 'Qty',
+                                    isDense: true,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                flex: 2,
+                                child: DropdownButtonFormField<String>(
+                                  value: _availableUnits.contains(row.unit) ? row.unit : _availableUnits.first,
+                                  isExpanded: true,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Unit',
+                                    isDense: true,
+                                  ),
+                                  items: _availableUnits
+                                      .map((u) => DropdownMenuItem<String>(value: u, child: Text(u, style: const TextStyle(fontSize: 12.5))))
+                                      .toList(),
+                                  onChanged: (v) {
+                                    if (v != null) setState(() => row.unit = v);
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
                                 child: DropdownButtonFormField<String>(
                                   value: safeCategory,
                                   isExpanded: true,
-                                  decoration: const InputDecoration(
+                                  decoration: InputDecoration(
                                     labelText: 'Category',
                                     isDense: true,
+                                    suffixIcon: IconButton(
+                                      tooltip: 'Instant New Category',
+                                      icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+                                      onPressed: () => _openInstantCategoryDialog(quickRow: row),
+                                    ),
                                   ),
                                   items: categories
                                       .map(
@@ -1344,12 +1441,49 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
             Row(
               children: [
                 Expanded(
+                  child: TextFormField(
+                    controller: _detailedQtyCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: 'Qty',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    value: _availableUnits.contains(_detailedUnit) ? _detailedUnit : _availableUnits.first,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Unit',
+                      isDense: true,
+                    ),
+                    items: _availableUnits
+                        .map((u) => DropdownMenuItem<String>(value: u, child: Text(u, style: const TextStyle(fontSize: 13))))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setState(() => _detailedUnit = v);
+                    },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
                   child: DropdownButtonFormField<String>(
                     value: safeCategory,
                     isExpanded: true,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       labelText: 'Category',
                       isDense: true,
+                      suffixIcon: IconButton(
+                        tooltip: 'Instant New Category',
+                        icon: const Icon(Icons.add_circle_outline_rounded, size: 19),
+                        onPressed: () => _openInstantCategoryDialog(),
+                      ),
                     ),
                     items: categories
                         .map(
@@ -1719,6 +1853,256 @@ class _QuickExpenseScreenState extends ConsumerState<QuickExpenseScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  Future<void> _openInstantCategoryDialog({_QuickExpenseRow? quickRow}) async {
+    final nameCtrl = TextEditingController();
+    final createdName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('New Expense Category'),
+        content: TextField(
+          controller: nameCtrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Category Name',
+            hintText: 'e.g. Packaging, Diesel, Repairs',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () {
+              final val = nameCtrl.text.trim();
+              if (val.isNotEmpty) Navigator.pop(ctx, val);
+            },
+            child: const Text('Create'),
+          ),
+        ],
+      ),
+    );
+    nameCtrl.dispose();
+    if (createdName == null || createdName.isEmpty || !mounted) return;
+
+    final client = ref.read(apiClientProvider);
+    final res = await client.post<Map<String, dynamic>>(
+      ApiEndpoints.expenseCategories,
+      data: {'name': createdName},
+      fromJson: (d) => d is Map ? Map<String, dynamic>.from(d) : <String, dynamic>{},
+    );
+    if (!mounted) return;
+
+    if (res.isSuccess) {
+      final raw = res.dataOrNull ?? const <String, dynamic>{};
+      final data = raw['data'] is Map ? Map<String, dynamic>.from(raw['data'] as Map) : raw;
+      final savedName = (data['name'] ?? createdName).toString().trim();
+      setState(() {
+        if (!_expenseCategories.contains(savedName)) {
+          _expenseCategories = [savedName, ..._expenseCategories];
+        }
+        _entryType = 'OUT';
+        if (quickRow != null) {
+          quickRow.category = savedName;
+        } else {
+          _detailedCategory = savedName;
+        }
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Category "$savedName" added!'),
+          backgroundColor: AppColors.success,
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res.failureOrNull?.message ?? 'Failed to create category.'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
+
+  bool get _canDeleteExpenses {
+    final authState = ref.read(authNotifierProvider);
+    return authState.hasPermission('expenses-delete');
+  }
+
+  Future<void> _fetchSavedExpenses() async {
+    setState(() => _isLoadingSaved = true);
+    final client = ref.read(apiClientProvider);
+    final res = await client.get<List<Map<String, dynamic>>>(
+      ApiEndpoints.expenses,
+      queryParameters: const {'limit': 50},
+      fromJson: (raw) {
+        final root = raw is Map && raw['data'] != null ? raw['data'] : raw;
+        final list = root is List
+            ? root
+            : (root is Map && root['data'] is List ? root['data'] as List : const []);
+        return list.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      },
+    );
+    if (!mounted) return;
+    setState(() {
+      _isLoadingSaved = false;
+      if (res.isSuccess) {
+        _savedExpenses = res.dataOrNull ?? [];
+      }
+    });
+  }
+
+  Future<void> _confirmDeleteSavedExpense(Map<String, dynamic> exp) async {
+    final id = int.tryParse((exp['id'] ?? '').toString());
+    if (id == null) return;
+    final refNo = (exp['reference_no'] ?? '#$id').toString();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Delete Expense $refNo?'),
+        content: const Text(
+          'This reverses any linked accounting journal entry and removes the expense cleanly.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+
+    final res = await ref.read(apiClientProvider).delete(
+      ApiEndpoints.expenseDelete(id),
+      fromJson: (d) => d,
+    );
+    if (!mounted) return;
+    if (res.isSuccess) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Expense $refNo deleted & ledger reversed.'),
+          backgroundColor: AppColors.success,
+        ),
+      );
+      await _fetchSavedExpenses();
+      _fetchExpenseMetadata();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res.failureOrNull?.message ?? 'Failed to delete expense.'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
+
+  Widget _buildSavedExpensesTab(
+    Color textCol,
+    Color mutedCol,
+    Color borderCol,
+    RippleSkin skin,
+  ) {
+    if (_isLoadingSaved && _savedExpenses.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    return RefreshIndicator(
+      onRefresh: _fetchSavedExpenses,
+      child: _savedExpenses.isEmpty
+          ? ListView(
+              padding: const EdgeInsets.all(24),
+              children: [
+                Center(
+                  child: Text(
+                    'No saved expenses recorded yet for this company.',
+                    style: TextStyle(fontSize: 13, color: mutedCol),
+                  ),
+                ),
+              ],
+            )
+          : ListView.separated(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+              itemCount: _savedExpenses.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 8),
+              itemBuilder: (_, idx) {
+                final e = _savedExpenses[idx];
+                final refNo = (e['reference_no'] ?? '#${e['id']}').toString();
+                final catObj = e['expense_category'];
+                final catName = catObj is Map
+                    ? (catObj['name'] ?? 'Expense').toString()
+                    : (e['expense_category'] ?? e['category'] ?? 'Expense').toString();
+                final qty = e['qty'];
+                final unit = (e['unit'] ?? '').toString().trim();
+                final qtyLabel = qty != null ? '$qty ${unit.isNotEmpty ? unit : 'Nos'}' : unit;
+                final amt = double.tryParse((e['amount'] ?? 0).toString()) ?? 0.0;
+                final dateStr = (e['entry_date'] ?? e['created_at'] ?? '').toString();
+                final shortDate = dateStr.length >= 10 ? dateStr.substring(0, 10) : dateStr;
+                final note = (e['note'] ?? '').toString().trim();
+
+                return Material(
+                  color: skin.surface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(color: borderCol),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '$catName · $refNo',
+                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: textCol),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                [
+                                  shortDate,
+                                  if (qtyLabel.isNotEmpty) qtyLabel,
+                                  if (note.isNotEmpty) note,
+                                ].join(' · '),
+                                style: TextStyle(fontSize: 11.5, color: mutedCol),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              '₹${amt.toStringAsFixed(2)}',
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w900,
+                                color: AppColors.danger,
+                              ),
+                            ),
+                            if (_canDeleteExpenses)
+                              IconButton(
+                                tooltip: 'Delete Expense',
+                                icon: const Icon(Icons.delete_outline_rounded, size: 19, color: AppColors.danger),
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                                onPressed: () => _confirmDeleteSavedExpense(e),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
     );
   }
 

@@ -141,15 +141,21 @@ class CafeApiController extends BaseApiController
         $defaultUnitId = (int) (DB::table('units')->orderBy('id')->value('id') ?: 1);
 
         $orderRef = 'POS-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(3)));
-        $cashPortion = (float) ($request->cash_amount ?? (strcasecmp($paymentMethod, 'Cash') === 0 ? $total : 0));
-        $upiPortion = (float) ($request->upi_amount ?? (stripos($paymentMethod, 'upi') !== false || stripos($paymentMethod, 'bank') !== false || stripos($paymentMethod, 'card') !== false ? $total : 0));
-        if ($cashPortion == 0 && $upiPortion == 0) {
+        $isCredit = strcasecmp(trim((string) $paymentMethod), 'Credit') === 0
+            || $request->boolean('is_credit')
+            || (array_key_exists('paid_amount', $request->all()) && (float) $request->input('paid_amount') <= 0 && !$request->filled('cash_amount') && !$request->filled('upi_amount'));
+
+        $cashPortion = $isCredit ? 0.0 : (float) ($request->cash_amount ?? (strcasecmp($paymentMethod, 'Cash') === 0 ? $total : 0));
+        $upiPortion = $isCredit ? 0.0 : (float) ($request->upi_amount ?? (stripos($paymentMethod, 'upi') !== false || stripos($paymentMethod, 'bank') !== false || stripos($paymentMethod, 'card') !== false ? $total : 0));
+        if (!$isCredit && $cashPortion == 0 && $upiPortion == 0) {
             $cashPortion = $total;
         }
+        $paidAmount = $isCredit ? 0.0 : round(min($total, $cashPortion + $upiPortion), 2);
+        $paymentStatus = $paidAmount >= ($total - 0.01) ? 4 : ($paidAmount > 0 ? 3 : 2);
 
         $saleId = null;
 
-        DB::transaction(function () use ($orderRef, $total, $cashPortion, $upiPortion, $paymentMethod, $items, $companyId, $branchId, $warehouseId, $customerId, $billerId, $defaultProdId, $defaultUnitId, $context, &$saleId) {
+        DB::transaction(function () use ($orderRef, $total, $paidAmount, $paymentStatus, $isCredit, $cashPortion, $upiPortion, $paymentMethod, $items, $companyId, $branchId, $warehouseId, $customerId, $billerId, $defaultProdId, $defaultUnitId, $context, &$saleId) {
             // 1. Insert authoritative record into sales table
             $totalQty = 0;
             foreach ($items as $it) {
@@ -201,8 +207,8 @@ class CafeApiController extends BaseApiController
                 'order_discount' => 0.0,
                 'shipping_cost' => 0.0,
                 'sale_status' => 1, // Completed
-                'payment_status' => 4, // Paid
-                'paid_amount' => $total,
+                'payment_status' => $paymentStatus, // 4=Paid, 3=Partial, 2=Due(Credit)
+                'paid_amount' => $paidAmount,
                 'sale_note' => 'Cafe Quick POS Touch Order',
                 'sale_type' => 'pos',
                 'company_id' => $companyId,
@@ -276,30 +282,32 @@ class CafeApiController extends BaseApiController
                 $lineSnapshots
             );
 
-            // 3. Insert real payment record
-            $isBank = $upiPortion > 0 && $cashPortion == 0;
-            $accountId = DB::table('accounts')
-                ->where('company_id', $companyId)
-                ->where('is_active', 1)
-                ->where(fn ($q) => $isBank
-                    ? $q->where('name', 'like', '%bank%')->orWhere('account_no', 'like', '%bank%')
-                    : $q->where('name', 'like', '%cash%')->orWhere('account_no', 'like', '%cash%'))
-                ->value('id')
-                ?? DB::table('accounts')->where('company_id', $companyId)->where('is_active', 1)->value('id')
-                ?? 1;
+            // 3. Insert real payment record only when money was collected
+            if (!$isCredit && $paidAmount > 0) {
+                $isBank = $upiPortion > 0 && $cashPortion == 0;
+                $accountId = DB::table('accounts')
+                    ->where('company_id', $companyId)
+                    ->where('is_active', 1)
+                    ->where(fn ($q) => $isBank
+                        ? $q->where('name', 'like', '%bank%')->orWhere('account_no', 'like', '%bank%')
+                        : $q->where('name', 'like', '%cash%')->orWhere('account_no', 'like', '%cash%'))
+                    ->value('id')
+                    ?? DB::table('accounts')->where('company_id', $companyId)->where('is_active', 1)->value('id')
+                    ?? 1;
 
-            DB::table('payments')->insert([
-                'sale_id' => $saleId,
-                'payment_reference' => 'PAY-' . $orderRef,
-                'user_id' => Auth::id() ?? 1,
-                'account_id' => $accountId,
-                'amount' => $total,
-                'paying_method' => $paymentMethod,
-                'payment_note' => 'Cafe POS Counter Bill',
-                'company_id' => $companyId,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
+                DB::table('payments')->insert([
+                    'sale_id' => $saleId,
+                    'payment_reference' => 'PAY-' . $orderRef,
+                    'user_id' => Auth::id() ?? 1,
+                    'account_id' => $accountId,
+                    'amount' => $paidAmount,
+                    'paying_method' => $paymentMethod,
+                    'payment_note' => 'Cafe POS Counter Bill',
+                    'company_id' => $companyId,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
 
             // 4. Post balanced double-entry journal using resolved leaf ChartOfAccount IDs
             if ($context) {
@@ -310,6 +318,9 @@ class CafeApiController extends BaseApiController
                     $bankAcc = $this->accountingService->getAccount('bank', $context)?->id
                         ?? \App\Models\Accounting\ChartOfAccount::forCompany($context)->where('is_active', true)->whereDoesntHave('children')
                             ->where(fn ($q) => $q->where('code', '1020')->orWhere('control_type', 'bank'))->value('id');
+                    $arAcc = $this->accountingService->getAccount('receivable', $context)?->id
+                        ?? \App\Models\Accounting\ChartOfAccount::forCompany($context)->where('is_active', true)->whereDoesntHave('children')
+                            ->where(fn ($q) => $q->where('code', '1100')->orWhere('control_type', 'receivable'))->value('id');
                     $revAcc = $this->accountingService->getAccount('sales', $context)?->id
                         ?? \App\Models\Accounting\ChartOfAccount::forCompany($context)->where('is_active', true)->whereDoesntHave('children')
                             ->where('code', '4010')->value('id');
@@ -320,6 +331,10 @@ class CafeApiController extends BaseApiController
                     }
                     if ($upiPortion > 0 && ($bankAcc || $cashAcc)) {
                         $glItems[] = ['chart_of_account_id' => (int) ($bankAcc ?: $cashAcc), 'debit' => $upiPortion, 'credit' => 0, 'memo' => 'Cafe POS QR/UPI Bank'];
+                    }
+                    $arPortion = round(max(0.0, $total - $paidAmount), 2);
+                    if ($arPortion > 0 && $arAcc) {
+                        $glItems[] = ['chart_of_account_id' => (int) $arAcc, 'debit' => $arPortion, 'credit' => 0, 'memo' => 'Cafe POS Credit Receivable'];
                     }
                     if ($revAcc) {
                         $glItems[] = ['chart_of_account_id' => (int) $revAcc, 'debit' => 0, 'credit' => $total, 'memo' => 'Cafe POS Food & Beverage Revenue'];

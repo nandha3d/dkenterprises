@@ -1172,7 +1172,11 @@ class SaleController extends Controller
                 }
             }
 
-            if (in_array('razorpay', $data['paid_by_id'])) {
+            $totalPaidAmount = is_array($data['paid_amount'] ?? null)
+                ? array_sum(array_map('floatval', $data['paid_amount']))
+                : (float) ($data['paid_amount'] ?? 0);
+
+            if (is_array($data['paid_by_id'] ?? null) && in_array('razorpay', $data['paid_by_id'], true)) {
                 foreach ($data['paid_by_id'] as $key => $value) {
                     if ($value == 'razorpay') {
                         $lims_payment_data = new Payment();
@@ -1199,8 +1203,8 @@ class SaleController extends Controller
                     }
                 }
             }
-            else if($data['payment_status'] == 3 || $data['payment_status'] == 4 || ($data['payment_status'] == 2 && $data['pos'] && $data['paid_amount'] > 0)) {
-                foreach($data['paid_by_id'] as $key=>$value)
+            else if($data['payment_status'] == 3 || $data['payment_status'] == 4 || ($data['payment_status'] == 2 && !empty($data['pos']) && $totalPaidAmount > 0)) {
+                foreach((array) ($data['paid_by_id'] ?? []) as $key=>$value)
                 {
                     if($data['paid_amount'][$key] > 0) {
                         $lims_payment_data = new Payment();
@@ -1246,11 +1250,11 @@ class SaleController extends Controller
 
                         if($cash_register_data)
                             $lims_payment_data->cash_register_id = $cash_register_data->id;
-                        $lims_account_data = Account::where('is_default', true)->first();
+                        $lims_account_data = Account::where('is_default', true)->first() ?? Account::where('is_active', true)->first();
                         if(!empty($data['account_id']) && $data['account_id'] != 0)
                             $lims_payment_data->account_id = $data['account_id'];
                         else
-                            $lims_payment_data->account_id = $lims_account_data->id;
+                            $lims_payment_data->account_id = $lims_account_data?->id ?? 1;
                         $lims_payment_data->sale_id = $lims_sale_data->id;
                         $paymentReservation = $this->reserveNumber('sale_payment');
                         $data['payment_reference'] = $paymentReservation->formatted_number;
@@ -1984,9 +1988,20 @@ class SaleController extends Controller
             $lims_customer_group_all = $remember('customer_group_list', 60*60*24, function () {
                 return CustomerGroup::where('is_active', true)->get();
             });
-            $lims_warehouse_list = $remember('warehouse_list', 60*60*24*365, function () {
+            $lims_warehouse_list = $remember('warehouse_list', 60*60*24*365, function () use ($context) {
+                if ($context) {
+                    return Warehouse::where('is_active', true)
+                        ->accessibleInBranch($context->companyId, $context->branchId)
+                        ->orderByRaw('CASE WHEN branch_id = ? THEN 0 ELSE 1 END', [$context->branchId])
+                        ->orderBy('id')
+                        ->get();
+                }
                 return Warehouse::where('is_active', true)->get();
             });
+            $activeBranch = $context?->branchId
+                ? DB::table('company_branches')->where('id', $context->branchId)->first(['id', 'code', 'name'])
+                : null;
+            $branchDefaultWarehouseId = $lims_warehouse_list->first()?->id;
             $lims_biller_list = $remember('biller_list', 60*60*24*30, function () {
                 return Biller::where('is_active', true)->get();
             });
@@ -2039,7 +2054,7 @@ class SaleController extends Controller
             $numberOfInvoice = Sale::whereNull('deleted_at')->count();
             $custom_fields = CustomField::where('belongs_to', 'sale')->get();
 
-            $variables = ['currency_list','role','all_permission', 'lims_customer_list', 'lims_customer_group_all', 'lims_warehouse_list', 'lims_reward_point_setting_data', 'lims_tax_list', 'lims_biller_list', 'lims_pos_setting_data', 'options', 'lims_brand_list', 'lims_category_list', 'lims_table_list', 'lims_coupon_list', 'flag', 'numberOfInvoice', 'custom_fields', 'lims_account_list'];
+            $variables = ['currency_list','role','all_permission', 'lims_customer_list', 'lims_customer_group_all', 'lims_warehouse_list', 'lims_reward_point_setting_data', 'lims_tax_list', 'lims_biller_list', 'lims_pos_setting_data', 'options', 'lims_brand_list', 'lims_category_list', 'lims_table_list', 'lims_coupon_list', 'flag', 'numberOfInvoice', 'custom_fields', 'lims_account_list', 'activeBranch', 'branchDefaultWarehouseId'];
 
             $lims_account_list = Account::select('id', 'name','is_default')->where('is_active', true)->get();
 
@@ -2118,6 +2133,7 @@ class SaleController extends Controller
 
     public function recentSale()
     {
+        $context = request()->attributes->get(\App\Services\Platform\CompanyContext::class);
         if(cache()->has('general_setting'))
         {
             $general_setting = cache()->get('general_setting');
@@ -2125,54 +2141,39 @@ class SaleController extends Controller
             $general_setting = DB::table('general_settings')->select('modules')->first();
             cache()->put('general_setting', $general_setting, 60 * 60 * 24);
         }
+        $query = Sale::join('customers', 'sales.customer_id', '=', 'customers.id')
+            ->select('sales.id','sales.reference_no','sales.customer_id','sales.grand_total','sales.created_at','customers.name')
+            ->where('sales.sale_status', 1)
+            ->whereNull('sales.deleted_at')
+            ->when($context, fn ($q) => $q->where('sales.company_id', $context->companyId)->where('sales.branch_id', $context->branchId));
+
         if(in_array('restaurant',explode(',',$general_setting->modules))){
-            if(Auth::user()->role_id > 2 && config('staff_access') == 'own') {
-                $recent_sale = Sale::join('customers', 'sales.customer_id', '=', 'customers.id')->select('sales.id','sales.reference_no','sales.customer_id','sales.grand_total','sales.created_at','customers.name')->where([
-                    ['sales.sale_status', 1],
-                    ['sales.user_id', Auth::id()]
-                ])
-                ->whereNull('sales.deleted_at')
-                ->where(function($q) {
-                    $q->where('sales.sale_type', '!=', 'opening balance')
-                    ->orWhereNull('sales.sale_type');
-                })
-                ->orderBy('id', 'desc')
-                ->take(10)->get();
-                return response()->json($recent_sale);
-            }
-            else {
-                $recent_sale = Sale::join('customers', 'sales.customer_id', '=', 'customers.id')->select('sales.id','sales.reference_no','sales.customer_id','sales.grand_total','sales.created_at','customers.name')->where('sale_status', 1)->whereNull('sales.deleted_at')->orderBy('id', 'desc')->take(10)->get();
-                return response()->json($recent_sale);
-            }
+            $query->where(function($q) {
+                $q->where('sales.sale_type', '!=', 'opening balance')
+                  ->orWhereNull('sales.sale_type');
+            });
         }
-        else {
-            if(Auth::user()->role_id > 2 && config('staff_access') == 'own') {
-                $recent_sale = Sale::join('customers', 'sales.customer_id', '=', 'customers.id')->select('sales.id','sales.reference_no','sales.customer_id','sales.grand_total','sales.created_at','customers.name')->where([
-                    ['sales.sale_status', 1],
-                    ['sales.user_id', Auth::id()]
-                ])->whereNull('sales.deleted_at')->orderBy('id', 'desc')->take(10)->get();
-                return response()->json($recent_sale);
-            }
-            else {
-                $recent_sale = Sale::join('customers', 'sales.customer_id', '=', 'customers.id')->select('sales.id','sales.reference_no','sales.customer_id','sales.grand_total','sales.created_at','customers.name')->whereNull('sales.deleted_at')->where('sale_status', 1)->orderBy('id', 'desc')->take(10)->get();
-                return response()->json($recent_sale);
-            }
+        if(Auth::user()->role_id > 2 && config('staff_access') == 'own') {
+            $query->where('sales.user_id', Auth::id());
         }
+
+        return response()->json($query->orderBy('sales.id', 'desc')->take(10)->get());
     }
 
     public function recentDraft()
     {
+        $context = request()->attributes->get(\App\Services\Platform\CompanyContext::class);
+        $query = Sale::join('customers', 'sales.customer_id', '=', 'customers.id')
+            ->select('sales.id','sales.reference_no','sales.customer_id','sales.grand_total','sales.created_at','customers.name')
+            ->where('sales.sale_status', 3)
+            ->whereNull('sales.deleted_at')
+            ->when($context, fn ($q) => $q->where('sales.company_id', $context->companyId)->where('sales.branch_id', $context->branchId));
+
         if(Auth::user()->role_id > 2 && config('staff_access') == 'own') {
-            $recent_draft = Sale::join('customers', 'sales.customer_id', '=', 'customers.id')->select('sales.id','sales.reference_no','sales.customer_id','sales.grand_total','sales.created_at','customers.name')->where([
-                ['sales.sale_status', 3],
-                ['sales.user_id', Auth::id()]
-            ])->whereNull('sales.deleted_at')->orderBy('id', 'desc')->take(10)->get();
-            return response()->json($recent_draft);
+            $query->where('sales.user_id', Auth::id());
         }
-        else {
-            $recent_draft = Sale::join('customers', 'sales.customer_id', '=', 'customers.id')->select('sales.id','sales.reference_no','sales.customer_id','sales.grand_total','sales.created_at','customers.name')->whereNull('sales.deleted_at')->where('sale_status', 3)->orderBy('id', 'desc')->take(10)->get();
-            return response()->json($recent_draft);
-        }
+
+        return response()->json($query->orderBy('sales.id', 'desc')->take(10)->get());
     }
 
     public function createSale($id)
@@ -4437,6 +4438,10 @@ class SaleController extends Controller
     }
 
     public function deleteBySelection(Request $request){
+        $user = Auth::user();
+        if (!$user || ((int) ($user->role_id ?? 99) > 2 && !Role::find($user->role_id)?->hasPermissionTo('sales-delete'))) {
+            return response()->json(['message' => __('db.Sorry! You are not allowed to access this module')], 403);
+        }
         return DB::transaction(fn () => $this->deleteSelectedSales($request));
     }
 
@@ -4452,6 +4457,13 @@ class SaleController extends Controller
         $sale_id = $request['saleIdArray'];
         foreach ($sale_id as $id) {
             $lims_sale_data = Sale::whereKey($id)->lockForUpdate()->firstOrFail();
+            if ($lims_sale_data->posted_at !== null) {
+                if (!$lims_sale_data->reversed_at) {
+                    $revDate = max(now()->toDateString(), $lims_sale_data->created_at ? $lims_sale_data->created_at->toDateString() : now()->toDateString());
+                    app(\App\Services\Commercial\CommercialReversalService::class)->reverse($lims_sale_data, $revDate, 'Reversed via bulk action');
+                }
+                continue;
+            }
             $return_ids = Returns::where('sale_id', $id)->pluck('id')->toArray();
             if(count($return_ids)) {
                 ProductReturn::whereIn('return_id', $return_ids)->delete();
@@ -4525,6 +4537,10 @@ class SaleController extends Controller
 
     public function destroy($id)
     {
+        $user = Auth::user();
+        if (!$user || ((int) ($user->role_id ?? 99) > 2 && !Role::find($user->role_id)?->hasPermissionTo('sales-delete'))) {
+            return redirect()->back()->with('not_permitted', __('db.Sorry! You are not allowed to access this module'));
+        }
         return DB::transaction(fn () => $this->destroySale($id));
     }
 
@@ -4541,6 +4557,14 @@ class SaleController extends Controller
         $url = url()->previous();
 
         $lims_sale_data = Sale::whereKey($id)->lockForUpdate()->firstOrFail();
+
+        if ($lims_sale_data->posted_at !== null) {
+            if (!$lims_sale_data->reversed_at) {
+                $revDate = max(now()->toDateString(), $lims_sale_data->created_at ? $lims_sale_data->created_at->toDateString() : now()->toDateString());
+                app(\App\Services\Commercial\CommercialReversalService::class)->reverse($lims_sale_data, $revDate, 'Reversed from sales register');
+            }
+            return Redirect::to($url)->with('message', 'Posted sale reversed and ledger restored cleanly');
+        }
 
         // remove this sale reward point
         $lims_reward_point = RewardPoint::query()->where('sale_id',$lims_sale_data->id)->first();
@@ -4652,7 +4676,7 @@ class SaleController extends Controller
         $lims_sale_data->delete();
         $this->fileDelete(public_path('documents/sale/'), $lims_sale_data->document);
 
-        return Redirect::to($url)->with('not_permitted', $message);
+        return Redirect::to($url)->with('message', $message);
     }
 
     public function registerIPN()

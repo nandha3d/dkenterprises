@@ -1902,7 +1902,7 @@ body.dark-mode #comm-entry-workspace.is-view-mode .bootstrap-select button {
     }
 }
 
-@media (max-width: 991px) {
+@media (max-width: 1199.98px) {
 
     html.commercial-screen-lock,
     body.commercial-screen-lock {
@@ -3997,7 +3997,7 @@ body.dark-mode #quick-create-party-modal .compact-field-block .form-control:focu
     box-shadow: 0 0 0 2px rgba(167, 139, 250, 0.25) !important;
 }
 
-@media (max-width: 991px) {
+@media (max-width: 1199.98px) {
 
     html.commercial-screen-lock,
     body.commercial-screen-lock,
@@ -4005,12 +4005,13 @@ body.dark-mode #quick-create-party-modal .compact-field-block .form-control:focu
     html.app-shell body.commercial-screen-lock {
         height: auto !important;
         max-height: none !important;
-        overflow: auto !important;
+        overflow-y: auto !important;
+        -webkit-overflow-scrolling: touch;
     }
 
     body.commercial-screen-lock .page {
         height: auto !important;
-        min-height: 100vh;
+        min-height: 100dvh;
         overflow: visible !important;
     }
 
@@ -4018,6 +4019,7 @@ body.dark-mode #quick-create-party-modal .compact-field-block .form-control:focu
         flex: none !important;
         height: auto !important;
         overflow: visible !important;
+        padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px)) !important;
     }
 
     .commercial-workspace-view {

@@ -1039,20 +1039,24 @@ class WaterLogisticsApiController extends BaseApiController
      */
     public function routes(Request $request): JsonResponse
     {
-        $routes = WaterCanRoute::where('is_active', true)->get();
+        $companyId = $this->resolveFleetCompanyId($request);
+        $routes = WaterCanRoute::where('is_active', true)->orderBy('id')->get();
         $tankers = DB::table('water_tankers')
             ->where('is_active', true)
+            ->where(fn ($q) => $q->where('company_id', $companyId)->orWhereNull('company_id'))
             ->orderBy('id')
             ->get()
             ->map(fn ($t) => $this->formatEnrichedTanker($t))
             ->values()
             ->all();
+        $vehicles = $this->resolveCompanyVehiclesList($companyId, Auth::user());
         $bulkCompanyId = $this->resolveBulkWaterCompanyId($request);
         $pickupPoints = $this->fetchActivePickupPoints($bulkCompanyId);
 
         return $this->sendResponse([
             'routes' => $routes,
             'tankers' => $tankers,
+            'vehicles' => $vehicles,
             'pickup_points' => $pickupPoints,
         ], 'Water routes and fleet retrieved successfully');
     }
@@ -1693,7 +1697,58 @@ class WaterLogisticsApiController extends BaseApiController
     }
 
     /**
-     * Driver logs a multi-plant refill intake (Load 1, 2, 3...)
+     * List plant refill intakes for driver or admin.
+     */
+    public function plantIntakesIndex(Request $request): JsonResponse
+    {
+        $companyId = $this->resolvePackagedWaterCompanyId($request);
+        $user = Auth::user();
+        $isAdmin = $user && StaffIdentityResolver::isSuperAdmin($user);
+        $limit = min(max((int) $request->query('limit', 30), 1), 100);
+
+        $rows = \App\Models\WaterCanPlantIntake::query()
+            ->when(Schema::hasColumn('water_can_plant_intakes', 'company_id'), function ($q) use ($companyId) {
+                $q->where(fn ($sub) => $sub->where('company_id', $companyId)->orWhereNull('company_id'));
+            })
+            ->when(!$isAdmin && $user, fn ($q) => $q->where('driver_id', $user->id))
+            ->when($request->filled('date'), fn ($q) => $q->whereDate('created_at', (string) $request->query('date')))
+            ->orderByDesc('id')
+            ->take($limit)
+            ->get()
+            ->map(function ($row) {
+                $items = is_array($row->items_json) ? $row->items_json : [];
+                if ($items === [] && (int) $row->cans_loaded > 0) {
+                    $items = [[
+                        'name' => $row->can_size ?: '20L Can',
+                        'can_size' => $row->can_size ?: '20L Can',
+                        'qty' => (int) $row->cans_loaded,
+                    ]];
+                }
+                return [
+                    'id' => (int) $row->id,
+                    'route_id' => $row->route_id ? (int) $row->route_id : null,
+                    'vehicle_id' => $row->vehicle_id ? (int) $row->vehicle_id : null,
+                    'vehicle_no' => $row->vehicle_no,
+                    'driver_id' => $row->driver_id ? (int) $row->driver_id : null,
+                    'plant_name' => $row->plant_name,
+                    'slip_number' => $row->slip_number,
+                    'can_size' => $row->can_size ?? '20L Can',
+                    'cans_loaded' => (int) $row->cans_loaded,
+                    'empty_cans_handed_over' => (int) ($row->empty_cans_handed_over ?? 0),
+                    'damaged_cans' => (int) ($row->damaged_cans ?? 0),
+                    'total_items_loaded' => (int) ($row->total_items_loaded ?: $row->cans_loaded),
+                    'items' => $items,
+                    'intake_time' => $row->intake_time?->toIso8601String() ?? $row->created_at?->toIso8601String(),
+                    'notes' => $row->notes,
+                ];
+            })
+            ->values();
+
+        return $this->sendResponse($rows, 'Plant intakes retrieved successfully');
+    }
+
+    /**
+     * Driver logs a single or multi-product plant refill intake (e.g. 20L Cans + 300ml Bottle Cases).
      */
     public function storePlantIntake(Request $request): JsonResponse
     {
@@ -1701,62 +1756,153 @@ class WaterLogisticsApiController extends BaseApiController
             return $denied;
         }
 
-        $routeId = $request->input('route_id') ?? 1;
+        $companyId = $this->resolvePackagedWaterCompanyId($request);
+        $branchId = $request->header('X-Branch-ID')
+            ? (int) $request->header('X-Branch-ID')
+            : (int) (DB::table('company_branches')->where('company_id', $companyId)->orderBy('id')->value('id') ?? 1);
+
+        $vehicleId = $request->filled('vehicle_id') ? (int) $request->input('vehicle_id') : null;
+        $vehicleNo = trim((string) ($request->input('vehicle_no') ?? $request->input('vehicle_number') ?? ''));
+        $routeId = $request->filled('route_id') ? (int) $request->input('route_id') : null;
+
+        if ($vehicleId && $vehicleNo === '') {
+            $vehicleNo = (string) (DB::table('water_tankers')->where('id', $vehicleId)->value('vehicle_number') ?? '');
+        }
+        if ($routeId === null && $vehicleNo !== '') {
+            $matchedRouteId = DB::table('water_can_routes')->where('vehicle_no', $vehicleNo)->value('id');
+            if ($matchedRouteId) {
+                $routeId = (int) $matchedRouteId;
+            }
+        }
+        $routeId ??= (int) ($this->resolveDriverCanRoute($request, Auth::user())?->id ?? 1);
+
+        $rawItems = $request->input('items');
+        if (is_string($rawItems) && $rawItems !== '') {
+            $rawItems = json_decode($rawItems, true) ?: [];
+        }
+
+        $normalizedItems = [];
+        $totalItemsLoaded = 0;
+        $primaryCanQty = 0;
+        if (is_array($rawItems) && $rawItems !== []) {
+            foreach ($rawItems as $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                $qty = max(0, (int) ($row['qty'] ?? $row['quantity'] ?? 0));
+                if ($qty < 1) {
+                    continue;
+                }
+                $name = trim((string) ($row['name'] ?? $row['product_name'] ?? $row['can_size'] ?? 'Water Item'));
+                $size = trim((string) ($row['can_size'] ?? $name));
+                $rate = max(0.0, round((float) ($row['unit_price'] ?? $row['rate'] ?? 0), 2));
+                $normalizedItems[] = [
+                    'product_id' => !empty($row['product_id']) ? (int) $row['product_id'] : null,
+                    'name' => $name !== '' ? $name : 'Water Item',
+                    'can_size' => $size !== '' ? $size : '20L Can',
+                    'qty' => $qty,
+                    'unit_price' => $rate,
+                ];
+                $totalItemsLoaded += $qty;
+                if (stripos($size, '20l') !== false || stripos($name, '20l') !== false || stripos($size, 'can') !== false) {
+                    $primaryCanQty += $qty;
+                }
+            }
+        }
+
         $cansLoaded = max(0, (int) ($request->input('cans_loaded') ?? $request->input('full_cans_loaded') ?? 0));
         $emptyHandover = max(0, (int) ($request->input('empty_cans_handed_over') ?? 0));
         $damagedJars = max(0, (int) ($request->input('damaged_cans') ?? $request->input('damaged_jars') ?? 0));
-        $canSize = trim((string) ($request->input('can_size') ?? 'Water Can'));
+        $canSize = trim((string) ($request->input('can_size') ?? ($normalizedItems[0]['can_size'] ?? '20L Can')));
         if ($canSize === '') {
-            $canSize = 'Water Can';
+            $canSize = '20L Can';
         }
 
-        if ($cansLoaded < 1 && $emptyHandover < 1 && $damagedJars < 1) {
+        if ($normalizedItems !== []) {
+            if ($cansLoaded < 1) {
+                $cansLoaded = $primaryCanQty > 0 ? $primaryCanQty : $totalItemsLoaded;
+            }
+        } else {
+            $totalItemsLoaded = $cansLoaded;
+            if ($cansLoaded > 0) {
+                $normalizedItems[] = [
+                    'product_id' => null,
+                    'name' => $canSize,
+                    'can_size' => $canSize,
+                    'qty' => $cansLoaded,
+                    'unit_price' => (float) ($request->purchase_rate_per_can ?? 8.00),
+                ];
+            }
+        }
+
+        if ($totalItemsLoaded < 1 && $cansLoaded < 1 && $emptyHandover < 1 && $damagedJars < 1) {
             return $this->sendError(
                 'Validation error',
-                ['cans_loaded' => ['Enter at least 1 loaded, empty handover, or damaged container count.']],
+                ['cans_loaded' => ['Add at least 1 product line, loaded can, empty handover, or damaged container count.']],
                 422
             );
         }
 
+        $itemsDesc = collect($normalizedItems)
+            ->map(fn ($it) => "{$it['qty']}x {$it['name']}")
+            ->implode(', ');
+
         $noteParts = array_filter([
             trim((string) ($request->notes ?? '')),
-            "Size: {$canSize}",
+            $vehicleNo !== '' ? "Vehicle: {$vehicleNo}" : null,
+            $itemsDesc !== '' ? "Loaded: {$itemsDesc}" : "Size: {$canSize}",
             $emptyHandover > 0 ? "Empties Handed Over: {$emptyHandover}" : null,
             $damagedJars > 0 ? "Damaged: {$damagedJars}" : null,
         ]);
 
-        $intake = \App\Models\WaterCanPlantIntake::create([
+        $intakePayload = [
             'route_id' => $routeId,
             'driver_id' => Auth::id() ?? $request->driver_id ?? 1,
             'plant_name' => $request->plant_name ?? 'Main RO Water Treatment Plant',
             'load_sequence' => $request->load_sequence ?? 1,
             'cans_loaded' => $cansLoaded,
-            'purchase_rate_per_can' => (float)($request->purchase_rate_per_can ?? 8.00),
+            'purchase_rate_per_can' => (float) ($request->purchase_rate_per_can ?? 8.00),
             'slip_number' => $request->slip_number ?? ('PLANT-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(3)))),
             'slip_photo' => $request->slip_photo,
-            'odometer_km' => (int)($request->odometer_km ?? 0),
+            'odometer_km' => (int) ($request->odometer_km ?? 0),
             'latitude' => $request->latitude,
             'longitude' => $request->longitude,
             'intake_time' => $request->intake_time ?? now(),
             'notes' => implode(' | ', $noteParts),
-        ]);
+        ];
+        if (Schema::hasColumn('water_can_plant_intakes', 'company_id')) {
+            $intakePayload['company_id'] = $companyId;
+            $intakePayload['branch_id'] = $branchId;
+            $intakePayload['vehicle_id'] = $vehicleId;
+            $intakePayload['vehicle_no'] = $vehicleNo !== '' ? $vehicleNo : null;
+            $intakePayload['can_size'] = $canSize;
+            $intakePayload['empty_cans_handed_over'] = $emptyHandover;
+            $intakePayload['damaged_cans'] = $damagedJars;
+            $intakePayload['total_items_loaded'] = $totalItemsLoaded;
+            $intakePayload['items_json'] = $normalizedItems;
+        }
+
+        $intake = \App\Models\WaterCanPlantIntake::create($intakePayload);
 
         $totalShiftLoaded = \App\Models\WaterCanPlantIntake::where('route_id', $routeId)
             ->whereDate('created_at', now()->toDateString())
-            ->sum('cans_loaded');
+            ->sum(Schema::hasColumn('water_can_plant_intakes', 'total_items_loaded') ? 'total_items_loaded' : 'cans_loaded');
 
-        $companyId = (int) ($request->header('X-Company-ID') ?? (Auth::check() ? StaffIdentityResolver::resolveLockedCompanyId(Auth::user()) : 3));
         $this->emitUserActivity(
             $companyId,
             'plant_intake',
-            $cansLoaded > 0
-                ? "Plant Refill Logged: {$cansLoaded} {$canSize} Loaded"
+            $totalItemsLoaded > 0
+                ? "Plant Refill Logged: {$itemsDesc}"
                 : "Plant Empty Handover Logged: {$emptyHandover} {$canSize}",
-            "Route #{$routeId} ({$canSize}): loaded {$cansLoaded}, empties handed over {$emptyHandover}, damaged {$damagedJars} at {$intake->plant_name} (Loaded Today: {$totalShiftLoaded}).",
+            "Vehicle " . ($vehicleNo ?: "#{$routeId}") . ": {$itemsDesc}; empties handed over {$emptyHandover}, damaged {$damagedJars} at {$intake->plant_name} (Loaded Today: {$totalShiftLoaded}).",
             [
                 'route_id' => $routeId,
+                'vehicle_id' => $vehicleId,
+                'vehicle_no' => $vehicleNo,
                 'can_size' => $canSize,
                 'cans_loaded' => $cansLoaded,
+                'total_items_loaded' => $totalItemsLoaded,
+                'items' => $normalizedItems,
                 'empty_cans_handed_over' => $emptyHandover,
                 'damaged_cans' => $damagedJars,
                 'intake_id' => $intake->id,
@@ -1767,8 +1913,10 @@ class WaterLogisticsApiController extends BaseApiController
 
         return $this->sendResponse([
             'intake' => $intake,
-            'total_shift_loaded' => $totalShiftLoaded,
-            'message' => 'Plant refill intake recorded successfully'
+            'items' => $normalizedItems,
+            'total_items_loaded' => $totalItemsLoaded,
+            'total_shift_loaded' => (int) $totalShiftLoaded,
+            'message' => 'Plant refill intake recorded successfully',
         ], 'Plant intake recorded', 201);
     }
 
@@ -3617,35 +3765,25 @@ class WaterLogisticsApiController extends BaseApiController
             return $denied;
         }
 
+        $user = Auth::user();
+        $driverId = (int) ($user?->id ?? $request->input('driver_id') ?? 1);
+        $roleSlug = $user ? StaffIdentityResolver::resolveRoleSlug($user) : 'deliveryDriver';
+        $settlementType = trim((string) ($request->input('settlement_type') ?? ($roleSlug === 'tankerDriver' ? 'tanker_freight' : 'can_route')));
+        $surrenderMode = strtolower(trim((string) ($request->input('surrender_mode') ?? ($request->boolean('quick_full') ? 'quick_full' : 'manual'))));
+        if (!in_array($surrenderMode, ['quick_full', 'manual'], true)) {
+            $surrenderMode = 'manual';
+        }
+
         $routeId = (int) ($request->input('route_id') ?? 1);
+        $vehicleId = $request->filled('vehicle_id') ? (int) $request->input('vehicle_id') : null;
         $surrenderDate = $request->input('surrender_date') ?? now()->toDateString();
 
-        // Layer 7: Blind Note Denomination Tally support
-        $denominations = is_array($request->input('denominations')) ? $request->input('denominations') : [];
-        $denomCalculated = 0.0;
-        if ($denominations !== []) {
-            $denomWeights = ['500' => 500, '200' => 200, '100' => 100, '50' => 50, '20' => 20, '10' => 10, 'coins' => 1];
-            foreach ($denomWeights as $key => $multiplier) {
-                $denomCalculated += max(0, (float) ($denominations[$key] ?? 0)) * $multiplier;
-            }
-        }
-
-        $rawCash = $request->input('cash_surrendered')
-            ?? $request->input('net_cash_surrendered')
-            ?? $request->input('gross_cash_collected')
-            ?? ($denominations !== [] ? $denomCalculated : null);
-
-        if ($rawCash === null) {
-            return $this->sendError('Validation error', ['cash_surrendered' => ['Cash surrendered amount or note denominations required.']], 422);
-        }
-
-        $cashAmount = round((float) $rawCash, 2);
-        $routeExpenses = round(max(0.0, (float) ($request->input('route_expenses') ?? 0)), 2);
-        $emptyCans = (int) ($request->input('empty_cans_returned') ?? 0);
-        $filledCansReturned = (int) ($request->input('filled_cans_returned') ?? 0);
-        $damagedCans = (int) ($request->input('damaged_cans_reported') ?? 0);
-        $receiptNumber = 'SURR-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(3)));
-        $companyId = (int) ($request->header('X-Company-ID') ?? $request->attributes->get('erp.company_id') ?? $request->company_id ?? (DB::table('companies')->where('id', 3)->exists() ? 3 : 1));
+        $companyId = (int) ($request->header('X-Company-ID')
+            ?? $request->attributes->get('erp.company_id')
+            ?? $request->company_id
+            ?? ($settlementType === 'tanker_freight'
+                ? $this->resolveBulkWaterCompanyId($request)
+                : $this->resolvePackagedWaterCompanyId($request)));
         $branchId = $request->header('X-Branch-ID') ?? $request->attributes->get('erp.branch_id') ?? $request->branch_id;
 
         if (Auth::check()) {
@@ -3657,18 +3795,83 @@ class WaterLogisticsApiController extends BaseApiController
             }
         }
 
-        // Blind Cash & Can Reconciliation against today's route deliveries
-        $expectedCashQuery = DB::table('water_can_deliveries')
-            ->where('route_id', $routeId)
-            ->whereDate('delivery_date', $surrenderDate)
-            ->whereRaw("LOWER(COALESCE(payment_mode, 'cash')) = 'cash'");
-        $this->applyCompletedCanDeliveryScope($expectedCashQuery);
-        $expectedCashCollected = (float) $expectedCashQuery->sum('paid_amount');
-        $alreadySurrendered = (float) DB::table('water_can_driver_surrenders')
-            ->where('route_id', $routeId)
+        $routeExpenses = round(max(0.0, (float) ($request->input('route_expenses') ?? 0)), 2);
+
+        // Compute expected cash collected across either Tanker trips OR Can route deliveries
+        if ($settlementType === 'tanker_freight') {
+            $tankerTrips = DB::table('water_tanker_trips')
+                ->whereDate('trip_date', $surrenderDate)
+                ->whereIn(DB::raw("LOWER(COALESCE(status, ''))"), ['completed', 'delivered'])
+                ->when($vehicleId, fn ($q) => $q->where('tanker_id', $vehicleId))
+                ->get(['trip_rate', 'notes']);
+            $expectedCashCollected = 0.0;
+            foreach ($tankerTrips as $trip) {
+                $meta = json_decode((string) ($trip->notes ?? '{}'), true);
+                $mode = strtolower((string) (is_array($meta) ? ($meta['payment_mode'] ?? 'cash') : 'cash'));
+                if ($mode === 'cash') {
+                    $paid = is_array($meta) && isset($meta['paid_amount']) ? (float) $meta['paid_amount'] : (float) ($trip->trip_rate ?? 0);
+                    $expectedCashCollected += $paid;
+                }
+            }
+            $expectedCashCollected = round($expectedCashCollected, 2);
+        } else {
+            $expectedCashQuery = DB::table('water_can_deliveries')
+                ->where(function ($q) use ($routeId, $driverId) {
+                    $q->where('route_id', $routeId)->orWhere('driver_user_id', $driverId);
+                })
+                ->whereDate('delivery_date', $surrenderDate)
+                ->whereRaw("LOWER(COALESCE(payment_mode, 'cash')) = 'cash'");
+            $this->applyCompletedCanDeliveryScope($expectedCashQuery);
+            $expectedCashCollected = round((float) $expectedCashQuery->sum('paid_amount'), 2);
+        }
+
+        $alreadySurrendered = round((float) DB::table('water_can_driver_surrenders')
+            ->where('company_id', $companyId)
+            ->where('driver_id', $driverId)
             ->whereDate('surrender_date', $surrenderDate)
-            ->sum('cash_surrendered');
+            ->sum('cash_surrendered'), 2);
+
         $expectedNetCash = round(max(0.0, $expectedCashCollected - $routeExpenses - $alreadySurrendered), 2);
+
+        // Layer 7: Blind Note Denomination Tally support
+        $denominations = is_array($request->input('denominations')) ? $request->input('denominations') : [];
+        $denomCalculated = 0.0;
+        if ($denominations !== []) {
+            $denomWeights = ['500' => 500, '200' => 200, '100' => 100, '50' => 50, '20' => 20, '10' => 10, 'coins' => 1];
+            foreach ($denomWeights as $key => $multiplier) {
+                $denomCalculated += max(0, (float) ($denominations[$key] ?? 0)) * $multiplier;
+            }
+        }
+
+        if ($surrenderMode === 'quick_full') {
+            $quickOverride = $request->input('cash_surrendered');
+            $cashAmount = $quickOverride !== null && (float) $quickOverride > 0
+                ? round((float) $quickOverride, 2)
+                : $expectedNetCash;
+            if ($cashAmount <= 0) {
+                return $this->sendError(
+                    'No pending collected cash to settle for today.',
+                    ['cash_surrendered' => ['Pending cash in hand is ₹0.00.']],
+                    422
+                );
+            }
+        } else {
+            $rawCash = $request->input('cash_surrendered')
+                ?? $request->input('net_cash_surrendered')
+                ?? $request->input('gross_cash_collected')
+                ?? ($denominations !== [] ? $denomCalculated : null);
+
+            if ($rawCash === null) {
+                return $this->sendError('Validation error', ['cash_surrendered' => ['Cash surrendered amount or note denominations required.']], 422);
+            }
+            $cashAmount = round((float) $rawCash, 2);
+        }
+
+        $emptyCans = (int) ($request->input('empty_cans_returned') ?? 0);
+        $filledCansReturned = (int) ($request->input('filled_cans_returned') ?? 0);
+        $damagedCans = (int) ($request->input('damaged_cans_reported') ?? 0);
+        $receiptNumber = 'SURR-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(3)));
+
         $cashVariance = round($cashAmount - $expectedNetCash, 2);
         $cashShortage = ($expectedNetCash > 0 && $cashVariance < -1.0) ? round(abs($cashVariance), 2) : 0.0;
 
@@ -3689,18 +3892,27 @@ class WaterLogisticsApiController extends BaseApiController
         $emptiesCollectedToday = (int) $emptiesTodayQuery->sum('empty_cans_returned');
 
         $expectedFilledReturned = max(0, $morningLoaded - $deliveredToday);
-        $filledCanShortage = ($deliveredToday > 0 || $filledCansReturned > 0)
+        $filledCanShortage = ($settlementType !== 'tanker_freight' && ($deliveredToday > 0 || $filledCansReturned > 0))
             ? max(0, $expectedFilledReturned - $filledCansReturned - $damagedCans)
             : 0;
-        $emptyCanShortage = $emptiesCollectedToday > 0 ? max(0, $emptiesCollectedToday - $emptyCans) : 0;
+        $emptyCanShortage = ($settlementType !== 'tanker_freight' && $emptiesCollectedToday > 0)
+            ? max(0, $emptiesCollectedToday - $emptyCans)
+            : 0;
 
         $isShortage = $cashShortage > 1.0 || ($denominations !== [] && $filledCanShortage > 0) || $emptyCanShortage > 0;
-        $statusLabel = $isShortage ? 'Variance / Shortage Flagged for Audit' : 'Verified & Deposited to Main Cash Ledger';
+        $statusLabel = $isShortage
+            ? 'Variance / Shortage Flagged for Audit'
+            : ($surrenderMode === 'quick_full'
+                ? 'Quick Settled & Deposited to Main Cash Ledger'
+                : 'Verified & Deposited to Main Cash Ledger');
 
         $notesPayload = $request->input('notes');
-        if ($denominations !== [] || $routeExpenses > 0 || $isShortage) {
+        if ($denominations !== [] || $routeExpenses > 0 || $isShortage || $surrenderMode === 'quick_full') {
             $notesPayload = json_encode([
                 'user_note' => $request->input('notes'),
+                'surrender_mode' => $surrenderMode,
+                'settlement_type' => $settlementType,
+                'vehicle_id' => $vehicleId,
                 'denominations' => $denominations,
                 'denomination_total' => round($denomCalculated, 2),
                 'route_expenses' => $routeExpenses,
@@ -3712,12 +3924,12 @@ class WaterLogisticsApiController extends BaseApiController
             ]);
         }
 
-        $surrender = WaterCanDriverSurrender::create([
+        $surrenderAttrs = [
             'surrender_receipt' => $receiptNumber,
             'company_id' => $companyId,
             'branch_id' => $branchId,
             'route_id' => $routeId,
-            'driver_id' => Auth::id() ?? 1,
+            'driver_id' => $driverId,
             'surrender_date' => $surrenderDate,
             'cash_surrendered' => $cashAmount,
             'empty_cans_returned' => $emptyCans,
@@ -3725,9 +3937,17 @@ class WaterLogisticsApiController extends BaseApiController
             'damaged_cans_reported' => $damagedCans,
             'status' => $statusLabel,
             'notes' => $notesPayload,
-        ]);
+        ];
+        if (Schema::hasColumn('water_can_driver_surrenders', 'surrender_mode')) {
+            $surrenderAttrs['vehicle_id'] = $vehicleId;
+            $surrenderAttrs['surrender_mode'] = $surrenderMode;
+            $surrenderAttrs['expected_cash'] = $expectedNetCash;
+            $surrenderAttrs['variance_amount'] = $cashVariance;
+            $surrenderAttrs['settlement_type'] = $settlementType;
+        }
 
-        // Emit Owner Fraud Alert if Blind Tally detects Cash Shortage or Can Shortage
+        $surrender = WaterCanDriverSurrender::create($surrenderAttrs);
+
         if ($cashShortage > 1.0 || $emptyCanShortage > 0 || ($denominations !== [] && $filledCanShortage > 0)) {
             $this->emitFraudNotification(
                 $companyId,
@@ -3752,32 +3972,21 @@ class WaterLogisticsApiController extends BaseApiController
             );
         }
 
-        // Post accounting journal entry if cash surrendered > 0
         if ($cashAmount > 0) {
             try {
                 $surrCtx = $this->resolveOperationalContext($companyId, $branchId ? (int) $branchId : null);
-                $cashAcc = $this->accountingService->getAccount('cash', $surrCtx)?->id
-                    ?? \App\Models\Accounting\ChartOfAccount::forCompany($surrCtx)->where('is_active', true)->whereDoesntHave('children')
-                        ->where(fn ($q) => $q->where('code', '1010')->orWhere('control_type', 'cash'))->value('id');
-                $bankAcc = $this->accountingService->getAccount('bank', $surrCtx)?->id
-                    ?? \App\Models\Accounting\ChartOfAccount::forCompany($surrCtx)->where('is_active', true)->whereDoesntHave('children')
-                        ->where(fn ($q) => $q->where('code', '1020')->orWhere('control_type', 'bank'))->value('id');
-                if ($cashAcc && $bankAcc) {
-                    $this->accountingService->postJournalEntry([
-                        'entry_date' => $surrenderDate,
-                        'reference_type' => 'voucher',
-                        'reference_no' => $receiptNumber,
-                        'description' => "Driver Cash Surrender [{$receiptNumber}] from Route ID {$routeId}",
-                        'created_by' => Auth::id() ?? 1,
-                    ], [
-                        ['chart_of_account_id' => (int) $cashAcc, 'debit' => $cashAmount, 'credit' => 0, 'memo' => 'Main Cash In Hand'],
-                        ['chart_of_account_id' => (int) $bankAcc, 'debit' => 0, 'credit' => $cashAmount, 'memo' => 'Driver Route Float Clearing'],
-                    ], $surrCtx);
+                $journalEntry = $this->accountingService->postDriverSurrenderJournal($surrender, $surrCtx, $driverId);
+                if ($journalEntry) {
+                    $surrender->journal_entry_id = $journalEntry->id;
+                    $surrender->save();
                 }
             } catch (\Throwable $e) {
                 \Illuminate\Support\Facades\Log::warning('Driver surrender journal post error: ' . $e->getMessage());
             }
         }
+
+        $newSurrenderedTotal = round($alreadySurrendered + $cashAmount, 2);
+        $newInHand = round(max(0.0, $expectedCashCollected - $routeExpenses - $newSurrenderedTotal), 2);
 
         $this->emitUserActivity(
             $companyId,
@@ -3788,6 +3997,7 @@ class WaterLogisticsApiController extends BaseApiController
                 'surrender_id' => $surrender->id,
                 'surrender_receipt' => $receiptNumber,
                 'cash_surrendered' => (float) $surrender->cash_surrendered,
+                'surrender_mode' => $surrenderMode,
                 'is_shortage' => $isShortage,
             ],
             $isShortage ? 'danger' : 'info',
@@ -3797,14 +4007,22 @@ class WaterLogisticsApiController extends BaseApiController
         return $this->sendResponse([
             'id' => $surrender->id,
             'route_id' => $surrender->route_id,
+            'vehicle_id' => $vehicleId,
             'driver_id' => $surrender->driver_id,
             'surrender_date' => $surrender->surrender_date->toDateString(),
+            'surrender_mode' => $surrenderMode,
+            'settlement_type' => $settlementType,
             'cash_surrendered' => (float) $surrender->cash_surrendered,
             'empty_cans_returned' => $surrender->empty_cans_returned,
             'filled_cans_returned' => $surrender->filled_cans_returned,
             'damaged_cans_reported' => $surrender->damaged_cans_reported,
             'surrender_receipt' => $surrender->surrender_receipt,
             'status' => $surrender->status,
+            'cash' => [
+                'cash_collected_today' => $expectedCashCollected,
+                'surrendered' => $newSurrenderedTotal,
+                'in_hand' => $newInHand,
+            ],
             'audit_summary' => [
                 'expected_net_cash' => $expectedNetCash,
                 'cash_variance' => $cashVariance,
@@ -3815,7 +4033,7 @@ class WaterLogisticsApiController extends BaseApiController
                 'empty_can_shortage' => $emptyCanShortage,
                 'is_shortage_flagged' => $isShortage,
             ],
-        ], 'Driver shift surrendered and balanced');
+        ], $surrenderMode === 'quick_full' ? 'Quick cash surrender settled successfully' : 'Driver shift surrendered and balanced');
     }
 
     /**
@@ -4501,11 +4719,8 @@ class WaterLogisticsApiController extends BaseApiController
         $roles = StaffIdentityResolver::resolveUserRoles($user);
         $primaryRole = $roles[0] ?? 'Staff';
 
-        $permissions = $user->getAllPermissions()->pluck('name')->values()->all();
-        if ($user->role_id == 1 || in_array('Admin', $roles, true)) {
-            $allPerms = DB::table('permissions')->pluck('name')->values()->all();
-            $permissions = array_values(array_unique(array_merge($permissions, $allPerms)));
-        }
+        $permissions = app(\App\Services\Platform\PermissionResolverService::class)
+            ->effectivePermissionsForUser($user);
 
         // Normalized role slug & vertical isolation
         $isAdminUser = StaffIdentityResolver::isSuperAdmin($user, $roles);
@@ -5466,6 +5681,12 @@ class WaterLogisticsApiController extends BaseApiController
             'cash_in_transit_drivers' => $cashInTransit,
             'today_collections' => $todayCollections,
             'collections_today' => $todayCollections,
+            'driver_settlements' => $isDriverOrStaff
+                ? null
+                : $this->buildDriverSettlementsPayload((int) $companyId, 'today', null, null, null),
+            'attendance_today' => $isDriverOrStaff
+                ? null
+                : app(\App\Services\Hrm\DailyAttendanceSummaryService::class)->summaryForDate((int) $companyId, null, now()->toDateString()),
             
             // Dynamic Sales Analytics (Default Monthly, Today, and Custom Filtered)
             'sales_period' => $salesPeriod,
@@ -7807,9 +8028,15 @@ class WaterLogisticsApiController extends BaseApiController
     {
         $user = Auth::user();
         $userName = strtolower($user?->name ?? '');
+        $roleSlug = $user ? StaffIdentityResolver::resolveRoleSlug($user) : 'deliveryDriver';
         $reqDriverType = strtolower((string) ($request->query('driver_type') ?? $request->query('type') ?? ''));
+        $requestedCompanyId = $request->header('X-Company-ID') ?? $request->attributes->get('erp.company_id');
+        $companyIndustry = $requestedCompanyId && Schema::hasTable('company_industry_settings')
+            ? strtolower((string) DB::table('company_industry_settings')->where('company_id', (int) $requestedCompanyId)->value('profile_key'))
+            : '';
+
         $isTanker = ($reqDriverType === 'tanker')
-            || ($userName === 'tanker_driver' || $userName === 'tanker');
+            || ($reqDriverType !== 'delivery' && ($roleSlug === 'tankerDriver' || $userName === 'tanker_driver' || $userName === 'tanker' || ($companyIndustry === 'bulk_water' && $roleSlug !== 'deliveryDriver')));
 
         if ($isTanker) {
             $tankerCompanyId = $this->resolveBulkWaterCompanyId($request);
@@ -7819,15 +8046,36 @@ class WaterLogisticsApiController extends BaseApiController
                 \Illuminate\Support\Facades\Log::warning('Tanker manifest schedule materialization skipped: ' . $e->getMessage());
             }
 
-            // Bulk Tanker Driver Manifest (dynamically matched to logged-in driver / company)
+            $empVehicleId = ($user && Schema::hasColumn('employees', 'default_vehicle_id'))
+                ? DB::table('employees')->where('user_id', $user->id)->value('default_vehicle_id')
+                : null;
+
+            // Bulk Tanker Driver Manifest (company-scoped & matched to driver_user_id / default_vehicle_id / name / phone)
             $tanker = DB::table('water_tankers')
                 ->where('is_active', true)
-                ->when($user && !empty($user->name), function ($q) use ($user) {
-                    $q->where('driver_name', 'like', '%' . $user->name . '%')
-                      ->orWhere('driver_phone', $user->phone ?? '');
+                ->where(fn ($q) => $q->where('company_id', $tankerCompanyId)->orWhereNull('company_id'))
+                ->when($user, function ($q) use ($user, $empVehicleId) {
+                    $q->where(function ($sub) use ($user, $empVehicleId) {
+                        if ($empVehicleId) {
+                            $sub->orWhere('id', (int) $empVehicleId);
+                        }
+                        if (Schema::hasColumn('water_tankers', 'driver_user_id')) {
+                            $sub->orWhere('driver_user_id', $user->id);
+                        }
+                        if (!empty($user->name)) {
+                            $sub->orWhere('driver_name', 'like', '%' . $user->name . '%');
+                        }
+                        if (!empty($user->phone)) {
+                            $sub->orWhere('driver_phone', $user->phone);
+                        }
+                    });
                 })
                 ->first()
-                ?? DB::table('water_tankers')->where('is_active', true)->orderBy('id')->first();
+                ?? DB::table('water_tankers')
+                    ->where('is_active', true)
+                    ->where(fn ($q) => $q->where('company_id', $tankerCompanyId)->orWhereNull('company_id'))
+                    ->orderBy('id')
+                    ->first();
 
             $activeTrip = DB::table('water_tanker_trips')
                 ->leftJoin('customers', 'water_tanker_trips.customer_id', '=', 'customers.id')
@@ -7966,11 +8214,44 @@ class WaterLogisticsApiController extends BaseApiController
 
             $allTankers = DB::table('water_tankers')
                 ->where('is_active', true)
+                ->where(fn ($q) => $q->where('company_id', $tankerCompanyId)->orWhereNull('company_id'))
                 ->orderBy('id')
                 ->get()
                 ->map(fn ($t) => $this->formatEnrichedTanker($t))
                 ->values()
                 ->all();
+            $unifiedVehicles = $this->resolveCompanyVehiclesList($tankerCompanyId, $user);
+
+            $todayDate = now()->toDateString();
+            $tankerTodayTrips = DB::table('water_tanker_trips')
+                ->whereDate('trip_date', $todayDate)
+                ->whereIn(DB::raw("LOWER(COALESCE(status, ''))"), ['completed', 'delivered'])
+                ->when($resolvedTankerId > 0, fn ($q) => $q->where('tanker_id', $resolvedTankerId))
+                ->get(['trip_rate', 'notes']);
+            $tankerTotalCollected = 0.0;
+            $tankerCashToday = 0.0;
+            $tankerUpiToday = 0.0;
+            $tankerCreditToday = 0.0;
+            foreach ($tankerTodayTrips as $tt) {
+                $meta = json_decode((string) ($tt->notes ?? '{}'), true);
+                $mode = strtolower((string) (is_array($meta) ? ($meta['payment_mode'] ?? 'cash') : 'cash'));
+                $rate = (float) ($tt->trip_rate ?? 0);
+                $paid = is_array($meta) && isset($meta['paid_amount']) ? (float) $meta['paid_amount'] : ($mode === 'credit' ? 0.0 : $rate);
+                $tankerTotalCollected += $paid;
+                if ($mode === 'cash') {
+                    $tankerCashToday += $paid;
+                } elseif (in_array($mode, ['upi', 'online', 'gpay', 'bank', 'card'], true)) {
+                    $tankerUpiToday += $paid;
+                } else {
+                    $tankerCreditToday += max(0.0, $rate - $paid);
+                }
+            }
+            $tankerSurrenderedToday = (float) DB::table('water_can_driver_surrenders')
+                ->where('company_id', $tankerCompanyId)
+                ->where('driver_id', $user?->id ?? 1)
+                ->whereDate('surrender_date', $todayDate)
+                ->sum('cash_surrendered');
+            $tankerInHand = round(max(0.0, $tankerCashToday - $tankerSurrenderedToday), 2);
             $pickupPoints = $this->fetchActivePickupPoints($tankerCompanyId);
             $pendingGpayCount = $this->countPendingGpayVerifications($tankerCompanyId);
 
@@ -8037,7 +8318,16 @@ class WaterLogisticsApiController extends BaseApiController
                     'last_ping_at' => $tanker?->last_ping_at,
                 ],
                 'tankers' => $allTankers,
+                'vehicles' => $unifiedVehicles,
                 'pickup_points' => $pickupPoints,
+                'cash' => [
+                    'total_collected' => round($tankerTotalCollected, 2),
+                    'cash_collected_today' => round($tankerCashToday, 2),
+                    'upi_collected_today' => round($tankerUpiToday, 2),
+                    'credit_today' => round($tankerCreditToday, 2),
+                    'surrendered' => round($tankerSurrenderedToday, 2),
+                    'in_hand' => $tankerInHand,
+                ],
                 'pending_gpay_count' => $pendingGpayCount,
                 'active_trip' => $activeTrip ? [
                     'id' => $activeTrip->id,
@@ -8304,6 +8594,10 @@ class WaterLogisticsApiController extends BaseApiController
                 ->values()
                 ->all();
 
+            $canVehicles = $this->resolveCompanyVehiclesList($scopedCompanyId, $user);
+            $canAssignedVehicleId = collect($canVehicles)->firstWhere('is_assigned_to_me', true)['id']
+                ?? ($canVehicles[0]['id'] ?? $route?->id);
+
             return $this->sendResponse([
                 'driver_type' => 'delivery',
                 'driver_name' => $resolvedRouteDriver,
@@ -8318,9 +8612,12 @@ class WaterLogisticsApiController extends BaseApiController
                 'products' => $routeProducts,
                 'vehicle' => [
                     'id' => $route?->id,
-                    'vehicle_number' => $route?->vehicle_no ?? 'Unassigned Route Vehicle',
+                    'vehicle_id' => $canAssignedVehicleId ?? $route?->id,
+                    'route_id' => $route?->id,
+                    'vehicle_number' => $route?->vehicle_no ?? ($canVehicles[0]['vehicle_number'] ?? 'Unassigned Route Vehicle'),
                     'route_name' => $route?->route_name ?? 'Scheduled Delivery Route',
                 ],
+                'vehicles' => $canVehicles,
                 'route' => [
                     'id' => $route?->id,
                     'name' => $route?->route_name ?? 'Scheduled Delivery Route',
@@ -10164,7 +10461,37 @@ class WaterLogisticsApiController extends BaseApiController
 
         $vehicles = $query->orderBy('id')->get()
             ->map(fn (\App\Models\WaterTanker $v) => $dispatchService->formatVehicle($v))
-            ->values();
+            ->values()
+            ->all();
+
+        // Also include water_can_routes not yet present in water_tankers so driver dropdowns always list every vehicle
+        if (!$request->filled('type') || strtolower(trim((string) $request->query('type'))) !== 'tanker') {
+            $seenPlates = collect($vehicles)->map(fn ($v) => strtoupper(trim((string) ($v['vehicle_number'] ?? ''))))->filter()->all();
+            $extraRoutes = DB::table('water_can_routes')
+                ->where('is_active', true)
+                ->orderBy('id')
+                ->get();
+            foreach ($extraRoutes as $r) {
+                $plate = strtoupper(trim((string) ($r->vehicle_no ?? '')));
+                if ($plate !== '' && in_array($plate, $seenPlates, true)) {
+                    continue;
+                }
+                $vehicles[] = [
+                    'id' => (int) $r->id,
+                    'route_id' => (int) $r->id,
+                    'vehicle_number' => $r->vehicle_no ?: $r->route_name,
+                    'vehicle_name' => $r->route_name ?: $r->vehicle_no,
+                    'vehicle_type' => 'can_vehicle',
+                    'vehicle_type_label' => 'Can Delivery Van',
+                    'model_type' => 'Can Route Van',
+                    'capacity_cans' => (int) ($r->daily_avg_cans ?? 60),
+                    'driver_name' => $r->driver_name,
+                    'driver_phone' => $r->driver_phone,
+                    'is_active' => true,
+                    'source' => 'water_can_routes',
+                ];
+            }
+        }
 
         return $this->sendResponse($vehicles, 'Fleet vehicles retrieved successfully', 200, [
             'vehicle_types' => $dispatchService->getVehicleTypes($companyId),
@@ -10446,6 +10773,619 @@ class WaterLogisticsApiController extends BaseApiController
         $result = $dispatchService->assignDriverToOrder($orderType, $id, (int) $request->driver_id, Auth::id());
 
         return $this->sendResponse($result, $result['message']);
+    }
+
+    /**
+     * Unified list of active company vehicles (water_tankers + water_can_routes) for driver dropdowns.
+     */
+    private function resolveCompanyVehiclesList(int $companyId, ?User $user = null): array
+    {
+        $dispatchService = app(\App\Services\Water\FleetDispatchService::class);
+        $empVehicleId = ($user && Schema::hasColumn('employees', 'default_vehicle_id'))
+            ? DB::table('employees')->where('user_id', $user->id)->value('default_vehicle_id')
+            : null;
+        $userNameLower = strtolower(trim((string) ($user?->name ?? '')));
+        $userPhone = trim((string) ($user?->phone ?? ''));
+
+        $tankers = \App\Models\WaterTanker::query()
+            ->where('is_active', true)
+            ->where(fn ($q) => $q->where('company_id', $companyId)->orWhereNull('company_id'))
+            ->orderBy('id')
+            ->get();
+
+        $list = [];
+        $seenPlates = [];
+        foreach ($tankers as $v) {
+            $formatted = $dispatchService->formatVehicle($v);
+            $plate = strtoupper(trim((string) ($v->vehicle_number ?? '')));
+            if ($plate !== '') {
+                $seenPlates[$plate] = true;
+            }
+            $assigned = ($empVehicleId && (int) $v->id === (int) $empVehicleId)
+                || ($user && (int) ($v->driver_user_id ?? 0) === (int) $user->id)
+                || ($userNameLower !== '' && str_contains(strtolower((string) ($v->driver_name ?? '')), $userNameLower))
+                || ($userPhone !== '' && trim((string) ($v->driver_phone ?? '')) === $userPhone);
+            $formatted['vehicle_id'] = (int) $v->id;
+            $formatted['is_assigned_to_me'] = $assigned;
+            $list[] = $formatted;
+        }
+
+        $routes = DB::table('water_can_routes')->where('is_active', true)->orderBy('id')->get();
+        foreach ($routes as $r) {
+            $plate = strtoupper(trim((string) ($r->vehicle_no ?? '')));
+            if ($plate !== '' && isset($seenPlates[$plate])) {
+                foreach ($list as &$existing) {
+                    if (strtoupper(trim((string) ($existing['vehicle_number'] ?? ''))) === $plate) {
+                        $existing['route_id'] = (int) $r->id;
+                        if (empty($existing['route_name'])) {
+                            $existing['route_name'] = $r->route_name;
+                        }
+                    }
+                }
+                unset($existing);
+                continue;
+            }
+            $assigned = ($userNameLower !== '' && str_contains(strtolower((string) ($r->driver_name ?? '')), $userNameLower))
+                || ($userPhone !== '' && trim((string) ($r->driver_phone ?? '')) === $userPhone);
+            $list[] = [
+                'id' => (int) $r->id,
+                'vehicle_id' => (int) $r->id,
+                'route_id' => (int) $r->id,
+                'vehicle_number' => $r->vehicle_no ?: $r->route_name,
+                'vehicle_name' => $r->route_name ?: $r->vehicle_no,
+                'vehicle_type' => 'can_vehicle',
+                'vehicle_type_label' => 'Can Delivery Van',
+                'model_type' => 'Can Route Van',
+                'capacity_cans' => (int) ($r->daily_avg_cans ?? 60),
+                'capacity_kl' => 0.0,
+                'driver_name' => $r->driver_name,
+                'driver_phone' => $r->driver_phone,
+                'is_assigned_to_me' => $assigned,
+                'source' => 'water_can_routes',
+            ];
+        }
+
+        return $list;
+    }
+
+    /**
+     * Resolve date range bounds from period keyword (`today`, `yesterday`, `7d`, `this_month`, `custom`).
+     *
+     * @return array{period:string, start:string, end:string, label:string}
+     */
+    private function resolveLedgerDateRange(Request $request, string $defaultPeriod = 'today'): array
+    {
+        $period = strtolower(trim((string) ($request->query('period') ?? $request->input('period') ?? $defaultPeriod)));
+        $today = now()->toDateString();
+        $start = $today;
+        $end = $today;
+        $label = 'Today';
+
+        switch ($period) {
+            case 'yesterday':
+                $start = now()->subDay()->toDateString();
+                $end = $start;
+                $label = 'Yesterday';
+                break;
+            case '7d':
+            case 'week':
+            case 'this_week':
+                $start = now()->subDays(6)->toDateString();
+                $end = $today;
+                $label = 'Last 7 Days';
+                break;
+            case 'this_month':
+            case 'month':
+                $start = now()->startOfMonth()->toDateString();
+                $end = $today;
+                $label = 'This Month';
+                break;
+            case 'custom':
+                $s = $request->query('date_from') ?? $request->query('start_date') ?? $request->input('date_from') ?? $request->input('start_date') ?? $today;
+                $e = $request->query('date_to') ?? $request->query('end_date') ?? $request->input('date_to') ?? $request->input('end_date') ?? $s;
+                $start = date('Y-m-d', strtotime((string) $s));
+                $end = date('Y-m-d', strtotime((string) $e));
+                if ($start > $end) {
+                    [$start, $end] = [$end, $start];
+                }
+                $label = $start === $end ? $start : "{$start} to {$end}";
+                break;
+            default:
+                if ($request->filled('date_from') || $request->filled('start_date')) {
+                    $period = 'custom';
+                    $s = $request->query('date_from') ?? $request->query('start_date') ?? $today;
+                    $e = $request->query('date_to') ?? $request->query('end_date') ?? $s;
+                    $start = date('Y-m-d', strtotime((string) $s));
+                    $end = date('Y-m-d', strtotime((string) $e));
+                    if ($start > $end) {
+                        [$start, $end] = [$end, $start];
+                    }
+                    $label = $start === $end ? $start : "{$start} to {$end}";
+                } else {
+                    $period = 'today';
+                }
+                break;
+        }
+
+        return ['period' => $period, 'start' => $start, 'end' => $end, 'label' => $label];
+    }
+
+    /**
+     * Driver Ledger: per-item sales breakdown (qty & amount), intakes, chronological ledger, and settlements.
+     */
+    public function driverLedger(Request $request): JsonResponse
+    {
+        $user = Auth::user();
+        $isAdmin = $user && StaffIdentityResolver::isSuperAdmin($user);
+        $companyId = $this->resolveFleetCompanyId($request);
+        $targetDriverId = ($isAdmin && $request->filled('driver_id'))
+            ? (int) $request->query('driver_id')
+            : (int) ($user?->id ?? 1);
+        $targetUser = User::find($targetDriverId) ?? $user;
+        $range = $this->resolveLedgerDateRange($request, 'today');
+        $start = $range['start'];
+        $end = $range['end'];
+
+        $routeIds = DB::table('water_can_routes')
+            ->where('is_active', true)
+            ->when($targetUser && !empty($targetUser->name) && !$isAdmin, function ($q) use ($targetUser) {
+                $q->where('driver_name', 'like', '%' . $targetUser->name . '%')
+                  ->orWhere('driver_phone', $targetUser->phone ?? '');
+            })
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        $deliveriesQ = DB::table('water_can_deliveries as d')
+            ->join('customers as c', 'd.customer_id', '=', 'c.id')
+            ->where('c.company_id', $companyId)
+            ->whereDate('d.delivery_date', '>=', $start)
+            ->whereDate('d.delivery_date', '<=', $end)
+            ->where(function ($q) use ($targetDriverId, $routeIds) {
+                if (Schema::hasColumn('water_can_deliveries', 'driver_user_id')) {
+                    $q->where('d.driver_user_id', $targetDriverId);
+                }
+                $q->orWhere('d.created_by', $targetDriverId);
+                if ($routeIds !== []) {
+                    $q->orWhereIn('d.route_id', $routeIds);
+                }
+            });
+        $this->applyCompletedCanDeliveryScope($deliveriesQ, 'd');
+        $deliveries = $deliveriesQ->orderBy('d.delivery_date')->orderBy('d.id')->get([
+            'd.id', 'd.delivery_no', 'd.delivery_date', 'd.cans_delivered', 'd.empty_cans_returned',
+            'd.can_rate', 'd.total_amount', 'd.paid_amount', 'd.payment_mode', 'd.item_category',
+            'd.items_json', 'd.bakery_items_json', 'd.created_at', 'c.name as customer_name',
+        ]);
+
+        $tankerTrips = DB::table('water_tanker_trips as t')
+            ->leftJoin('customers as c', 't.customer_id', '=', 'c.id')
+            ->whereDate('t.trip_date', '>=', $start)
+            ->whereDate('t.trip_date', '<=', $end)
+            ->whereIn(DB::raw("LOWER(COALESCE(t.status, ''))"), ['completed', 'delivered'])
+            ->where(function ($q) use ($targetDriverId, $companyId) {
+                if (Schema::hasColumn('water_tanker_trips', 'driver_user_id')) {
+                    $q->where('t.driver_user_id', $targetDriverId);
+                } else {
+                    $q->where('t.created_by', $targetDriverId);
+                }
+                $q->where(fn ($sub) => $sub->where('c.company_id', $companyId)->orWhereNull('t.customer_id'));
+            })
+            ->orderBy('t.trip_date')->orderBy('t.id')
+            ->get(['t.id', 't.trip_number', 't.trip_date', 't.water_quantity_kl', 't.trip_rate', 't.notes', 't.destination_site', 't.created_at', 'c.name as customer_name']);
+
+        $intakes = DB::table('water_can_plant_intakes')
+            ->where('driver_id', $targetDriverId)
+            ->whereDate('created_at', '>=', $start)
+            ->whereDate('created_at', '<=', $end)
+            ->orderBy('id')
+            ->get();
+
+        $surrenders = DB::table('water_can_driver_surrenders')
+            ->where('company_id', $companyId)
+            ->where('driver_id', $targetDriverId)
+            ->whereDate('surrender_date', '>=', $start)
+            ->whereDate('surrender_date', '<=', $end)
+            ->orderBy('surrender_date')->orderBy('id')
+            ->get();
+
+        $itemTotals = [];
+        $accumulateItem = function (string $name, string $unit, float $qty, float $amount, string $mode, float $paidRatio) use (&$itemTotals) {
+            $key = strtolower(trim($name)) . '|' . strtolower(trim($unit));
+            if (!isset($itemTotals[$key])) {
+                $itemTotals[$key] = [
+                    'name' => $name,
+                    'unit' => $unit,
+                    'qty_sold' => 0.0,
+                    'billed_amount' => 0.0,
+                    'cash_amount' => 0.0,
+                    'upi_amount' => 0.0,
+                    'credit_amount' => 0.0,
+                ];
+            }
+            $itemTotals[$key]['qty_sold'] += $qty;
+            $itemTotals[$key]['billed_amount'] += $amount;
+            $paidPart = round($amount * $paidRatio, 2);
+            $creditPart = round(max(0.0, $amount - $paidPart), 2);
+            if ($mode === 'cash') {
+                $itemTotals[$key]['cash_amount'] += $paidPart;
+            } elseif ($mode !== 'credit' && $paidPart > 0) {
+                $itemTotals[$key]['upi_amount'] += $paidPart;
+            }
+            $itemTotals[$key]['credit_amount'] += $creditPart;
+        };
+
+        $entries = [];
+        $totalItemsSold = 0.0;
+        $totalBilled = 0.0;
+        $cashCollected = 0.0;
+        $upiCollected = 0.0;
+        $creditSales = 0.0;
+        $emptiesReturned = 0;
+
+        foreach ($deliveries as $d) {
+            $billed = (float) ($d->total_amount ?? $d->paid_amount ?? 0);
+            $paid = (float) ($d->paid_amount ?? 0);
+            $mode = strtolower(trim((string) ($d->payment_mode ?? 'cash')));
+            $paidRatio = $billed > 0 ? min(1.0, $paid / $billed) : 1.0;
+
+            $totalBilled += $billed;
+            $emptiesReturned += (int) ($d->empty_cans_returned ?? 0);
+            if ($mode === 'cash') {
+                $cashCollected += $paid;
+            } elseif ($mode !== 'credit' && $paid > 0) {
+                $upiCollected += $paid;
+            }
+            $creditSales += max(0.0, $billed - $paid);
+
+            $lineItems = [];
+            $decodedWater = is_string($d->items_json) ? json_decode($d->items_json, true) : (is_array($d->items_json) ? $d->items_json : []);
+            $decodedBakery = is_string($d->bakery_items_json) ? json_decode($d->bakery_items_json, true) : (is_array($d->bakery_items_json) ? $d->bakery_items_json : []);
+            if (is_array($decodedWater) && $decodedWater !== []) {
+                foreach ($decodedWater as $wi) {
+                    $q = (float) ($wi['qty'] ?? 0);
+                    $amt = (float) ($wi['total'] ?? ($q * (float) ($wi['unit_price'] ?? $d->can_rate ?? 35)));
+                    $nm = (string) ($wi['name'] ?? $wi['can_size'] ?? 'Water Can');
+                    $un = (string) ($wi['can_size'] ?? 'Can');
+                    if ($q > 0) {
+                        $lineItems[] = ['name' => $nm, 'qty' => $q, 'unit' => $un, 'amount' => $amt];
+                        $accumulateItem($nm, $un, $q, $amt, $mode, $paidRatio);
+                        $totalItemsSold += $q;
+                    }
+                }
+            } elseif (is_array($decodedBakery) && $decodedBakery !== []) {
+                foreach ($decodedBakery as $bi) {
+                    $q = (float) ($bi['qty'] ?? $bi['pieces'] ?? 0);
+                    $amt = (float) ($bi['total'] ?? ($q * (float) ($bi['rate'] ?? $bi['unit_price'] ?? 0)));
+                    $nm = (string) ($bi['name'] ?? 'Bakery Item');
+                    if ($q > 0) {
+                        $lineItems[] = ['name' => $nm, 'qty' => $q, 'unit' => 'pcs', 'amount' => $amt];
+                        $accumulateItem($nm, 'pcs', $q, $amt, $mode, $paidRatio);
+                        $totalItemsSold += $q;
+                    }
+                }
+            } else {
+                $q = (float) ($d->cans_delivered ?? 0);
+                if ($q > 0) {
+                    $lineItems[] = ['name' => '20L Water Can', 'qty' => $q, 'unit' => '20L Can', 'amount' => $billed];
+                    $accumulateItem('20L Water Can', '20L Can', $q, $billed, $mode, $paidRatio);
+                    $totalItemsSold += $q;
+                }
+            }
+
+            $entries[] = [
+                'type' => 'sale',
+                'date' => (string) $d->delivery_date,
+                'sort_ts' => (string) ($d->created_at ?? ($d->delivery_date . ' 12:00:00')),
+                'reference' => $d->delivery_no ?: ('DEL-' . $d->id),
+                'title' => (string) ($d->customer_name ?? 'Customer'),
+                'subtitle' => collect($lineItems)->map(fn ($x) => "{$x['qty']}x {$x['name']}")->implode(', '),
+                'items' => $lineItems,
+                'qty' => collect($lineItems)->sum('qty'),
+                'billed_amount' => round($billed, 2),
+                'cash_in' => $mode === 'cash' ? round($paid, 2) : 0.0,
+                'cash_out' => 0.0,
+                'upi_in' => ($mode !== 'cash' && $mode !== 'credit') ? round($paid, 2) : 0.0,
+                'payment_mode' => strtoupper($mode),
+            ];
+        }
+
+        foreach ($tankerTrips as $t) {
+            $meta = json_decode((string) ($t->notes ?? '{}'), true);
+            $mode = strtolower((string) (is_array($meta) ? ($meta['payment_mode'] ?? 'cash') : 'cash'));
+            $billed = (float) ($t->trip_rate ?? 0);
+            $paid = is_array($meta) && isset($meta['paid_amount']) ? (float) $meta['paid_amount'] : ($mode === 'credit' ? 0.0 : $billed);
+            $kl = (float) ($t->water_quantity_kl ?? 0);
+            $paidRatio = $billed > 0 ? min(1.0, $paid / $billed) : 1.0;
+
+            $totalBilled += $billed;
+            $totalItemsSold += $kl;
+            if ($mode === 'cash') {
+                $cashCollected += $paid;
+            } elseif ($mode !== 'credit' && $paid > 0) {
+                $upiCollected += $paid;
+            }
+            $creditSales += max(0.0, $billed - $paid);
+            $accumulateItem('Bulk Water Tanker', 'KL', $kl, $billed, $mode, $paidRatio);
+
+            $entries[] = [
+                'type' => 'tanker_trip',
+                'date' => (string) $t->trip_date,
+                'sort_ts' => (string) ($t->created_at ?? ($t->trip_date . ' 12:00:00')),
+                'reference' => $t->trip_number ?: ('TRP-' . $t->id),
+                'title' => (string) ($t->customer_name ?? $t->destination_site ?? 'Bulk Customer'),
+                'subtitle' => number_format($kl, 1) . ' KL Tanker Delivery',
+                'items' => [['name' => 'Bulk Water Tanker', 'qty' => $kl, 'unit' => 'KL', 'amount' => $billed]],
+                'qty' => $kl,
+                'billed_amount' => round($billed, 2),
+                'cash_in' => $mode === 'cash' ? round($paid, 2) : 0.0,
+                'cash_out' => 0.0,
+                'upi_in' => ($mode !== 'cash' && $mode !== 'credit') ? round($paid, 2) : 0.0,
+                'payment_mode' => strtoupper($mode),
+            ];
+        }
+
+        $totalLoaded = 0;
+        foreach ($intakes as $in) {
+            $loaded = (int) ($in->total_items_loaded ?? $in->cans_loaded ?? 0);
+            $totalLoaded += $loaded;
+            $inItems = is_string($in->items_json) ? (json_decode($in->items_json, true) ?: []) : [];
+            $entries[] = [
+                'type' => 'intake',
+                'date' => substr((string) ($in->intake_time ?? $in->created_at), 0, 10),
+                'sort_ts' => (string) ($in->intake_time ?? $in->created_at),
+                'reference' => $in->slip_number ?: ('PLANT-' . $in->id),
+                'title' => (string) ($in->plant_name ?? 'Plant Intake'),
+                'subtitle' => $inItems !== []
+                    ? collect($inItems)->map(fn ($x) => ($x['qty'] ?? 0) . 'x ' . ($x['name'] ?? 'Item'))->implode(', ')
+                    : "{$loaded}x " . ($in->can_size ?? '20L Can'),
+                'items' => $inItems,
+                'qty' => $loaded,
+                'billed_amount' => 0.0,
+                'cash_in' => 0.0,
+                'cash_out' => 0.0,
+                'upi_in' => 0.0,
+                'payment_mode' => 'PLANT LOAD',
+            ];
+        }
+
+        $totalSurrendered = 0.0;
+        $settlements = [];
+        foreach ($surrenders as $s) {
+            $amt = (float) ($s->cash_surrendered ?? 0);
+            $totalSurrendered += $amt;
+            $modeLabel = ($s->surrender_mode ?? 'manual') === 'quick_full' ? 'Quick Full' : 'Manual';
+            $settlements[] = [
+                'id' => (int) $s->id,
+                'receipt_no' => $s->surrender_receipt,
+                'date' => (string) $s->surrender_date,
+                'cash_surrendered' => round($amt, 2),
+                'expected_cash' => round((float) ($s->expected_cash ?? $amt), 2),
+                'variance_amount' => round((float) ($s->variance_amount ?? 0), 2),
+                'empty_cans_returned' => (int) ($s->empty_cans_returned ?? 0),
+                'filled_cans_returned' => (int) ($s->filled_cans_returned ?? 0),
+                'damaged_cans_reported' => (int) ($s->damaged_cans_reported ?? 0),
+                'surrender_mode' => $s->surrender_mode ?? 'manual',
+                'status' => $s->status,
+            ];
+            $entries[] = [
+                'type' => 'surrender',
+                'date' => (string) $s->surrender_date,
+                'sort_ts' => (string) ($s->created_at ?? ($s->surrender_date . ' 23:00:00')),
+                'reference' => $s->surrender_receipt,
+                'title' => "Cash Surrender ({$modeLabel})",
+                'subtitle' => $s->status,
+                'items' => [],
+                'qty' => (int) ($s->empty_cans_returned ?? 0),
+                'billed_amount' => 0.0,
+                'cash_in' => 0.0,
+                'cash_out' => round($amt, 2),
+                'upi_in' => 0.0,
+                'payment_mode' => strtoupper($modeLabel),
+            ];
+        }
+
+        usort($entries, fn ($a, $b) => strcmp($a['sort_ts'], $b['sort_ts']));
+        $running = 0.0;
+        foreach ($entries as &$entry) {
+            $running = round($running + $entry['cash_in'] - $entry['cash_out'], 2);
+            $entry['running_cash_balance'] = $running;
+        }
+        unset($entry);
+        $entriesDesc = array_reverse($entries);
+
+        $driversList = $isAdmin
+            ? DB::table('users')
+                ->join('company_user', 'users.id', '=', 'company_user.user_id')
+                ->where('company_user.company_id', $companyId)
+                ->where('users.is_active', true)
+                ->where('users.is_deleted', false)
+                ->select('users.id', 'users.name', 'users.role_id')
+                ->orderBy('users.name')
+                ->get()
+            : collect();
+
+        return $this->sendResponse([
+            'range' => $range,
+            'driver' => [
+                'id' => (int) ($targetUser?->id ?? $targetDriverId),
+                'name' => $targetUser?->name ?? 'Driver',
+            ],
+            'drivers' => $driversList,
+            'summary' => [
+                'total_items_sold' => round($totalItemsSold, 2),
+                'total_deliveries' => $deliveries->count() + $tankerTrips->count(),
+                'total_billed' => round($totalBilled, 2),
+                'cash_collected' => round($cashCollected, 2),
+                'upi_collected' => round($upiCollected, 2),
+                'credit_sales' => round($creditSales, 2),
+                'cash_surrendered' => round($totalSurrendered, 2),
+                'cash_in_hand' => round(max(0.0, $cashCollected - $totalSurrendered), 2),
+                'total_loaded' => $totalLoaded,
+                'empties_returned' => $emptiesReturned,
+            ],
+            'item_breakdown' => array_values(array_map(fn ($row) => [
+                'name' => $row['name'],
+                'unit' => $row['unit'],
+                'qty_sold' => round($row['qty_sold'], 2),
+                'billed_amount' => round($row['billed_amount'], 2),
+                'cash_amount' => round($row['cash_amount'], 2),
+                'upi_amount' => round($row['upi_amount'], 2),
+                'credit_amount' => round($row['credit_amount'], 2),
+            ], $itemTotals)),
+            'entries' => $entriesDesc,
+            'settlements' => array_reverse($settlements),
+        ], 'Driver ledger retrieved successfully');
+    }
+
+    /**
+     * Admin Dashboard Driver Settlements endpoint with daily & custom date-range filtering.
+     */
+    public function driverSettlements(Request $request): JsonResponse
+    {
+        $companyId = $this->resolveFleetCompanyId($request);
+        $range = $this->resolveLedgerDateRange($request, 'today');
+        $driverId = $request->filled('driver_id') ? (int) $request->query('driver_id') : null;
+
+        $payload = $this->buildDriverSettlementsPayload(
+            $companyId,
+            $range['period'],
+            $range['start'],
+            $range['end'],
+            $driverId,
+            $range['label']
+        );
+
+        return $this->sendResponse($payload, 'Driver settlement activities retrieved successfully');
+    }
+
+    public function buildDriverSettlementsPayload(
+        int $companyId,
+        string $period = 'today',
+        ?string $startDate = null,
+        ?string $endDate = null,
+        ?int $driverId = null,
+        ?string $label = null
+    ): array {
+        $start = $startDate ?: now()->toDateString();
+        $end = $endDate ?: $start;
+
+        $rows = DB::table('water_can_driver_surrenders as s')
+            ->leftJoin('users as u', 's.driver_id', '=', 'u.id')
+            ->leftJoin('water_can_routes as r', 's.route_id', '=', 'r.id')
+            ->leftJoin('water_tankers as wt', 's.vehicle_id', '=', 'wt.id')
+            ->where('s.company_id', $companyId)
+            ->whereDate('s.surrender_date', '>=', $start)
+            ->whereDate('s.surrender_date', '<=', $end)
+            ->when($driverId, fn ($q) => $q->where('s.driver_id', $driverId))
+            ->orderByDesc('s.surrender_date')
+            ->orderByDesc('s.id')
+            ->select(
+                's.*',
+                'u.name as driver_name',
+                'r.route_name',
+                'r.vehicle_no as route_vehicle_no',
+                'wt.vehicle_number as tanker_vehicle_no'
+            )
+            ->get();
+
+        $totalSurrendered = 0.0;
+        $totalExpected = 0.0;
+        $totalVariance = 0.0;
+        $quickCount = 0;
+        $manualCount = 0;
+        $emptiesReturned = 0;
+        $damagedCans = 0;
+        $driverRollups = [];
+        $activities = [];
+
+        foreach ($rows as $row) {
+            $cash = round((float) ($row->cash_surrendered ?? 0), 2);
+            $expected = round((float) ($row->expected_cash ?? $cash), 2);
+            $variance = round((float) ($row->variance_amount ?? ($cash - $expected)), 2);
+            $mode = (string) ($row->surrender_mode ?? 'manual');
+            $driverName = (string) ($row->driver_name ?: ('Driver #' . ($row->driver_id ?? 1)));
+            $vehicleNo = (string) ($row->tanker_vehicle_no ?: $row->route_vehicle_no ?: ('Route #' . ($row->route_id ?? 1)));
+
+            $totalSurrendered += $cash;
+            $totalExpected += $expected;
+            $totalVariance += $variance;
+            if ($mode === 'quick_full') {
+                $quickCount++;
+            } else {
+                $manualCount++;
+            }
+            $emptiesReturned += (int) ($row->empty_cans_returned ?? 0);
+            $damagedCans += (int) ($row->damaged_cans_reported ?? 0);
+
+            $dKey = (int) ($row->driver_id ?? 0);
+            if (!isset($driverRollups[$dKey])) {
+                $driverRollups[$dKey] = [
+                    'driver_id' => $dKey,
+                    'driver_name' => $driverName,
+                    'settlement_count' => 0,
+                    'total_surrendered' => 0.0,
+                    'total_expected' => 0.0,
+                    'empties_returned' => 0,
+                ];
+            }
+            $driverRollups[$dKey]['settlement_count']++;
+            $driverRollups[$dKey]['total_surrendered'] = round($driverRollups[$dKey]['total_surrendered'] + $cash, 2);
+            $driverRollups[$dKey]['total_expected'] = round($driverRollups[$dKey]['total_expected'] + $expected, 2);
+            $driverRollups[$dKey]['empties_returned'] += (int) ($row->empty_cans_returned ?? 0);
+
+            $activities[] = [
+                'id' => (int) $row->id,
+                'receipt_no' => (string) $row->surrender_receipt,
+                'date' => (string) $row->surrender_date,
+                'time' => $row->created_at ? date('h:i A', strtotime((string) $row->created_at)) : '',
+                'driver_id' => $dKey,
+                'driver_name' => $driverName,
+                'route_name' => $row->route_name ?? '',
+                'vehicle_no' => $vehicleNo,
+                'cash_surrendered' => $cash,
+                'expected_cash' => $expected,
+                'variance_amount' => $variance,
+                'surrender_mode' => $mode,
+                'settlement_type' => (string) ($row->settlement_type ?? 'can_route'),
+                'empty_cans_returned' => (int) ($row->empty_cans_returned ?? 0),
+                'filled_cans_returned' => (int) ($row->filled_cans_returned ?? 0),
+                'damaged_cans_reported' => (int) ($row->damaged_cans_reported ?? 0),
+                'status' => (string) ($row->status ?? 'Settled'),
+            ];
+        }
+
+        // Compute pending cash collected vs surrendered across company deliveries in range
+        $collectedCanCash = (float) DB::table('water_can_deliveries as d')
+            ->join('customers as c', 'd.customer_id', '=', 'c.id')
+            ->where('c.company_id', $companyId)
+            ->whereDate('d.delivery_date', '>=', $start)
+            ->whereDate('d.delivery_date', '<=', $end)
+            ->whereRaw("LOWER(COALESCE(d.payment_mode, 'cash')) = 'cash'")
+            ->whereNotIn(DB::raw("LOWER(COALESCE(d.status, 'completed'))"), self::NON_COMPLETED_CAN_STATUSES)
+            ->sum('d.paid_amount');
+
+        return [
+            'range' => [
+                'period' => $period,
+                'start_date' => $start,
+                'end_date' => $end,
+                'label' => $label ?? ($start === $end ? $start : "{$start} to {$end}"),
+            ],
+            'summary' => [
+                'total_surrendered' => round($totalSurrendered, 2),
+                'total_expected_cash' => round(max($totalExpected, $collectedCanCash), 2),
+                'total_pending_cash' => round(max(0.0, $collectedCanCash - $totalSurrendered), 2),
+                'total_shortage' => round($totalVariance < 0 ? abs($totalVariance) : 0.0, 2),
+                'settlement_count' => count($activities),
+                'quick_count' => $quickCount,
+                'manual_count' => $manualCount,
+                'drivers_settled_count' => count($driverRollups),
+                'empties_returned' => $emptiesReturned,
+                'damaged_cans' => $damagedCans,
+            ],
+            'activities' => $activities,
+            'driver_totals' => array_values($driverRollups),
+        ];
     }
 }
 

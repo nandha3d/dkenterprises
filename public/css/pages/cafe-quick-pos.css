@@ -1,8 +1,18 @@
 /* Page styles for: backend/cafe/quick_pos.blade.php (moved from inline <style>). */
 .cafe-pos-wrapper {
     height: calc(100vh - 85px);
+    height: calc(100dvh - 85px);
     display: flex;
     overflow: hidden;
+}
+@media (max-width: 1199.98px) {
+    .cafe-pos-wrapper {
+        height: auto !important;
+        min-height: calc(100dvh - 85px);
+        overflow: visible !important;
+        flex-direction: column;
+        padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px));
+    }
 }
 .cafe-item-card {
     cursor: pointer;

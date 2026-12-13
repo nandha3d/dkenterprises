@@ -644,13 +644,22 @@ $activeYear = $companyContext ? \Illuminate\Support\Facades\DB::table('fiscal_ye
                 <input type="text" name="created_at" class="form-control date" placeholder="{{__('db.Choose date')}}" value="{{date($general_setting->date_format,strtotime('now'))}}"/>
               </div>
               <div class="col-md-6 form-group">
-                <label>{{ __('Expense Category') }} *</label>
-                <select name="expense_category_id" class="selectpicker form-control" required data-live-search="true" data-live-search-style="begins" title="Select Expense Category...">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                  <label class="mb-0">{{ __('Expense Category') }} *</label>
+                  <button type="button" class="btn btn-xs btn-outline-primary py-0 px-2 btn-toggle-inline-expcat" title="Instant Create Category">+ New</button>
+                </div>
+                <select name="expense_category_id" class="selectpicker form-control js-exp-cat-select" required data-live-search="true" data-live-search-style="begins" title="Select Expense Category...">
                     <option value="0">Employee Expense</option>
                     @foreach($lims_expense_category_list as $expense_category)
                   <option value="{{$expense_category->id}}">{{$expense_category->name . ' (' . $expense_category->code. ')'}}</option>
                   @endforeach
                 </select>
+                <div class="input-group input-group-sm mt-1 d-none js-inline-expcat-box">
+                  <input type="text" class="form-control js-inline-expcat-name" placeholder="New category name...">
+                  <div class="input-group-append">
+                    <button type="button" class="btn btn-success btn-save-inline-expcat">Add</button>
+                  </div>
+                </div>
               </div>
               <div class="col-md-6 form-group">
                 <label>{{ __('Warehouse') }} *</label>
@@ -659,6 +668,17 @@ $activeYear = $companyContext ? \Illuminate\Support\Facades\DB::table('fiscal_ye
                   <option value="{{$warehouse->id}}">{{$warehouse->name}}</option>
                   @endforeach
                 </select>
+              </div>
+              <div class="col-md-3 form-group">
+                <label>{{ __('Qty') }}</label>
+                <input type="number" name="qty" step="any" min="0.001" value="1" class="form-control">
+              </div>
+              <div class="col-md-3 form-group">
+                <label>{{ __('Unit') }}</label>
+                <input type="text" name="unit" list="expense-unit-datalist" placeholder="Nos / Kg / Ltr" class="form-control">
+                <datalist id="expense-unit-datalist">
+                  <option value="Nos"><option value="Kg"><option value="Litre"><option value="Box"><option value="Case"><option value="Packet"><option value="Trip"><option value="Hour"><option value="Day">
+                </datalist>
               </div>
               <div class="col-md-6 form-group">
                 <label>{{ __('Amount') }} *</label>
@@ -1598,6 +1618,47 @@ $activeYear = $companyContext ? \Illuminate\Support\Facades\DB::table('fiscal_ye
                 .prop("disabled", true)
                 .selectpicker('refresh');
         }
+    });
+
+    $(document).on('click', '.btn-toggle-inline-expcat', function() {
+        var $box = $(this).closest('.form-group').find('.js-inline-expcat-box');
+        $box.toggleClass('d-none');
+        if (!$box.hasClass('d-none')) {
+            $box.find('.js-inline-expcat-name').focus();
+        }
+    });
+
+    $(document).on('click', '.btn-save-inline-expcat', function() {
+        var $btn = $(this);
+        var $group = $btn.closest('.form-group');
+        var $input = $group.find('.js-inline-expcat-name');
+        var name = $.trim($input.val());
+        if (!name) return;
+        $btn.prop('disabled', true);
+        $.ajax({
+            url: '{{ route("expense_categories.store") }}',
+            method: 'POST',
+            headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content') },
+            data: { name: name },
+            success: function(res) {
+                var label = res.name + (res.code ? ' (' + res.code + ')' : '');
+                $('.js-exp-cat-select, select[name="expense_category_id"]').each(function() {
+                    var $sel = $(this);
+                    if ($sel.find('option[value="' + res.id + '"]').length === 0) {
+                        $sel.append('<option value="' + res.id + '">' + label + '</option>');
+                    }
+                    $sel.val(res.id);
+                    if ($.fn.selectpicker && $sel.hasClass('selectpicker')) {
+                        $sel.selectpicker('refresh');
+                    }
+                });
+                $input.val('');
+                $group.find('.js-inline-expcat-box').addClass('d-none');
+            },
+            complete: function() {
+                $btn.prop('disabled', false);
+            }
+        });
     });
 
     // Top Bar Toggle & Focus Mode Handler

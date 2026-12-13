@@ -65,6 +65,7 @@ class _TankerDriverDashboardScreenState
       final res = await apiClient
           .get(
             '/mobile/driver/manifest',
+            queryParameters: const {'driver_type': 'tanker'},
             fromJson: (data) => data is Map ? _asMap(data) : <String, dynamic>{},
           )
           .timeout(const Duration(seconds: 8));
@@ -306,6 +307,39 @@ class _TankerDriverDashboardScreenState
               ),
             ),
           ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: SizedBox(
+                height: 46,
+                child: OutlinedButton.icon(
+                  onPressed: () => context.push('/driver/ledger'),
+                  style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
+                  icon: const Icon(Icons.menu_book_rounded, size: 18),
+                  label: const Text('Driver Ledger', style: TextStyle(fontWeight: FontWeight.w800)),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: SizedBox(
+                height: 46,
+                child: FilledButton.icon(
+                  onPressed: () => context.push('/operations/driver-surrender'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.rippleMint,
+                    foregroundColor: Colors.white,
+                    shape: const StadiumBorder(),
+                    elevation: 0,
+                  ),
+                  icon: const Icon(Icons.bolt_rounded, size: 18),
+                  label: const Text('Quick Settle', style: TextStyle(fontWeight: FontWeight.w800)),
+                ),
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 10),
         SizedBox(

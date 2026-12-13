@@ -178,6 +178,46 @@
                         <small class="text-muted d-block">Reject attendance punches reported with mock location apps.</small>
                     </div>
 
+                    <div class="col-md-4 form-group">
+                        <div class="custom-control custom-switch">
+                            <input type="checkbox" class="custom-control-input" id="geo-auto-checkin" name="auto_geofence_checkin" value="1" {{ old('auto_geofence_checkin', $geo['auto_geofence_checkin'] ?? false) ? 'checked' : '' }}>
+                            <label class="custom-control-label font-weight-bold text-success" for="geo-auto-checkin">Auto Geofence Check-In</label>
+                        </div>
+                        <small class="text-muted d-block">Automatically punch staff IN when entering office/plant fence.</small>
+                    </div>
+                    <div class="col-md-4 form-group">
+                        <div class="custom-control custom-switch">
+                            <input type="checkbox" class="custom-control-input" id="geo-auto-checkout" name="auto_geofence_checkout" value="1" {{ old('auto_geofence_checkout', $geo['auto_geofence_checkout'] ?? false) ? 'checked' : '' }}>
+                            <label class="custom-control-label font-weight-bold text-info" for="geo-auto-checkout">Auto Geofence Check-Out</label>
+                        </div>
+                        <small class="text-muted d-block">Automatically punch staff OUT after exit dwell time outside fence.</small>
+                    </div>
+                    <div class="col-md-4 form-group">
+                        <label class="font-weight-bold small mb-1" for="geo-exit-dwell">Exit Dwell Buffer (minutes)</label>
+                        <input type="number" min="1" max="120" class="form-control form-control-sm" id="geo-exit-dwell" name="geofence_exit_dwell_minutes" value="{{ old('geofence_exit_dwell_minutes', $geo['geofence_exit_dwell_minutes'] ?? 10) }}">
+                        <small class="text-muted d-block">Wait duration outside fence before auto check-out triggers (default 10 min).</small>
+                    </div>
+
+                    <div class="col-md-12 mt-2 mb-3">
+                        <div class="card border bg-light">
+                            <div class="card-body py-3">
+                                <input type="hidden" name="delegates_form_submitted" value="1">
+                                <strong class="d-block mb-1"><i class="fa fa-users text-primary mr-1"></i> Delegated Attendance Takers (Cashiers / Supervisors)</strong>
+                                <small class="text-muted d-block mb-2">Selected staff can mark attendance for all company staff from Web Attendance, Cashier Desk, or Mobile App.</small>
+                                <div class="row">
+                                    @foreach(($companyStaffUsers ?? []) as $staffUser)
+                                    <div class="col-md-3 col-sm-6 mb-1">
+                                        <label class="font-weight-normal small d-flex align-items-center mb-0" style="cursor:pointer;">
+                                            <input type="checkbox" name="delegate_user_ids[]" value="{{ $staffUser->id }}" class="mr-2" {{ in_array((int)$staffUser->id, $delegateUserIds ?? [], true) ? 'checked' : '' }}>
+                                            <span>{{ $staffUser->name }}</span>
+                                        </label>
+                                    </div>
+                                    @endforeach
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
                     <div class="col-md-12 mt-2 mb-3">
                         <div class="card border bg-light">
                             <div class="card-body py-3">

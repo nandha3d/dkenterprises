@@ -29,7 +29,12 @@
                                 Cashier: <strong>{{ Auth::user()->name }}</strong> &bull; Shift Opened: <strong>{{ $metrics['drawer_opened_at'] ?? 'Not Opened' }}</strong> &bull; Kitchen KOT: <strong>{{ $metrics['summary']['pending_kitchen_orders'] ?? 0 }} Active</strong>
                             </p>
                         </div>
-                        <div class="col-md-4 text-right">
+                        <div class="col-md-4 text-right d-flex flex-wrap justify-content-end gap-2">
+                            @if(app(\App\Services\Hrm\GeofenceAttendanceService::class)->canUserTakeTeamAttendance(Auth::user(), (int) ($metrics['company_id'] ?? session('active_company_id') ?? 1)))
+                            <a href="{{ route('attendance.index') }}#team-roster" class="btn btn-outline-primary btn-lg px-3 shadow-sm mr-2">
+                                <i class="fa fa-users mr-1"></i> Take Team Attendance
+                            </a>
+                            @endif
                             <a href="{{ route('sale.pos') }}" class="btn btn-success btn-lg px-4 shadow-sm">
                                 <i class="fa fa-th-large mr-1"></i> Launch Touch POS
                             </a>

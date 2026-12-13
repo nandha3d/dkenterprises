@@ -16,20 +16,25 @@ class Attendance extends Model
 
 
     protected $fillable = [
-        "company_id", "branch_id", "date", "employee_id", "user_id",
+        "company_id", "branch_id", "date", "employee_id", "user_id", "marked_by_user_id",
         "checkin", "checkout", "status", "attendance_status",
         "source", "is_late", "is_early_leave", "late_minutes", "worked_minutes",
-        "latitude", "longitude", "within_geofence", "distance_meters",
+        "latitude", "longitude", "within_geofence", "auto_geofence_checkin", "distance_meters",
         "geofence_zone_name", "checkout_latitude", "checkout_longitude",
-        "checkout_distance_meters", "checkout_within_geofence", "is_mock_gps", "note"
+        "checkout_distance_meters", "checkout_within_geofence", "auto_geofence_checkout",
+        "geofence_exit_detected_at", "is_mock_gps", "note"
     ];
 
     protected $casts = [
         'branch_id' => 'integer',
+        'marked_by_user_id' => 'integer',
         'is_late' => 'boolean',
         'is_early_leave' => 'boolean',
         'within_geofence' => 'boolean',
+        'auto_geofence_checkin' => 'boolean',
         'checkout_within_geofence' => 'boolean',
+        'auto_geofence_checkout' => 'boolean',
+        'geofence_exit_detected_at' => 'datetime',
         'is_mock_gps' => 'boolean',
         'late_minutes' => 'integer',
         'worked_minutes' => 'integer',

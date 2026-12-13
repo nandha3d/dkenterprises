@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import '../../../core/network/api_endpoints.dart';
 import '../../../core/network/api_result.dart';
 import '../../../core/providers.dart';
 import '../../../core/services/thermal_printer_service.dart';
@@ -55,6 +57,34 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
   Map<String, PosLayoutDimensions> _layoutDims = {};
   List<PosElementPref> _topElements = List<PosElementPref>.from(kDefaultPosTopElements);
   List<PosElementPref> _cartElements = List<PosElementPref>.from(kDefaultPosCartElements);
+  PosColorTheme? _colorThemeOverride;
+  final Map<int, String?> _catColorOverrides = {};
+  final Map<int, String?> _prodColorOverrides = {};
+  bool _savingPosColors = false;
+
+  PosColorTheme _effectiveColorTheme(PosBootstrapData? b) {
+    return _colorThemeOverride ?? PosColorTheme.fromJson(b?.posColors);
+  }
+
+  Color? _effectiveCategoryColor(PosCategory cat) {
+    final hex = _catColorOverrides.containsKey(cat.id) ? _catColorOverrides[cat.id] : cat.colorHex;
+    return PosColorTheme.parseHex(hex);
+  }
+
+  Color? _effectiveProductColor(PosProduct prod, PosBootstrapData? b) {
+    final prodHex = _prodColorOverrides.containsKey(prod.id) ? _prodColorOverrides[prod.id] : prod.posColorHex;
+    final parsedProd = PosColorTheme.parseHex(prodHex);
+    if (parsedProd != null) return parsedProd;
+    if (prod.categoryId != null && b != null) {
+      for (final c in b.categories) {
+        if (c.id == prod.categoryId) {
+          final catClr = _effectiveCategoryColor(c);
+          if (catClr != null) return catClr;
+        }
+      }
+    }
+    return PosColorTheme.parseHex(_effectiveColorTheme(b).cardAccent);
+  }
 
   @override
   void initState() {
@@ -76,9 +106,14 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
     _loadCustomLayoutPrefs(prefs);
     Future.microtask(() {
       final st = ref.read(posNotifierProvider);
-      final activeCompanyId = ref.read(authNotifierProvider).activeCompany?.id;
-      if (st.bootstrap == null || (activeCompanyId != null && st.bootstrap!.companyId != activeCompanyId)) {
-        ref.read(posNotifierProvider.notifier).loadBootstrap();
+      final authState = ref.read(authNotifierProvider);
+      final activeCompanyId = authState.activeCompany?.id;
+      final activeBranchId = authState.activeBranch?.id;
+      final mismatch = st.bootstrap == null ||
+          (activeCompanyId != null && st.bootstrap!.companyId != activeCompanyId) ||
+          (activeBranchId != null && st.bootstrap!.branchId != null && st.bootstrap!.branchId != activeBranchId);
+      if (mismatch) {
+        ref.read(posNotifierProvider.notifier).loadBootstrap(resetSelection: true);
       }
       if (!_showKitchen && st.kotFirstMode) {
         ref.read(posNotifierProvider.notifier).setKotFirstMode(false);
@@ -610,8 +645,8 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
               borderRadius: BorderRadius.vertical(top: Radius.circular(skin.heroRadius)),
               clipBehavior: Clip.antiAlias,
               child: DefaultTabController(
-                length: 3,
-                initialIndex: initialTabIndex.clamp(0, 2),
+                length: 4,
+                initialIndex: initialTabIndex.clamp(0, 3),
                 child: Column(
                   children: [
                     Padding(
@@ -646,6 +681,7 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
                         Tab(text: 'Workspace'),
                         Tab(text: 'Sizes'),
                         Tab(text: 'Order Cart'),
+                        Tab(text: 'Colors'),
                       ],
                     ),
                     Expanded(
@@ -906,6 +942,7 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
                               ],
                             ),
                           ),
+                          _buildPosColorsCustomizerTab(ctx, setSheetState, skin),
                         ],
                       ),
                     ),
@@ -953,6 +990,272 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
     _tabletDiscountController.dispose();
     _tabletPackingController.dispose();
     super.dispose();
+  }
+
+  static const List<String> _posSwatchHexes = [
+    '#FFFFFF',
+    '#FBF4EA',
+    '#F1F5F9',
+    '#FFF7ED',
+    '#ECFDF5',
+    '#EFF6FF',
+    '#C2542D',
+    '#0284C7',
+    '#059669',
+    '#7C3AED',
+    '#D97706',
+    '#E11D48',
+  ];
+
+  Widget _buildPosColorsCustomizerTab(
+    BuildContext sheetCtx,
+    StateSetter setSheetState,
+    RippleSkin skin,
+  ) {
+    final bootstrap = ref.read(posNotifierProvider).bootstrap;
+    final theme = _effectiveColorTheme(bootstrap);
+    final categories = bootstrap?.categories ?? const <PosCategory>[];
+    final products = (bootstrap?.products ?? const <PosProduct>[]).take(30).toList();
+
+    Widget buildSwatchRow(String label, String? currentHex, ValueChanged<String?> onPick) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(label, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                if (currentHex != null)
+                  Text(currentHex, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: skin.muted)),
+              ],
+            ),
+            const SizedBox(height: 5),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  InkWell(
+                    onTap: () => onPick(null),
+                    child: Container(
+                      width: 28,
+                      height: 28,
+                      margin: const EdgeInsets.only(right: 6),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: currentHex == null ? skin.primary : skin.hairline,
+                          width: currentHex == null ? 2 : 1,
+                        ),
+                      ),
+                      child: const Icon(Icons.block_rounded, size: 14),
+                    ),
+                  ),
+                  for (final hex in _posSwatchHexes)
+                    Builder(
+                      builder: (_) {
+                        final col = PosColorTheme.parseHex(hex) ?? Colors.white;
+                        final isSel = currentHex?.toUpperCase() == hex;
+                        return InkWell(
+                          onTap: () => onPick(hex),
+                          child: Container(
+                            width: 28,
+                            height: 28,
+                            margin: const EdgeInsets.only(right: 6),
+                            decoration: BoxDecoration(
+                              color: col,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: isSel ? skin.primary : skin.hairline,
+                                width: isSel ? 2.4 : 1,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text('POS SECTION COLORS', style: AppTypography.label.copyWith(color: skin.muted, fontSize: 11)),
+              TextButton(
+                onPressed: _savingPosColors
+                    ? null
+                    : () async {
+                        setSheetState(() => _savingPosColors = true);
+                        await ref.read(apiClientProvider).post(
+                          ApiEndpoints.posColors,
+                          data: const {'reset': true},
+                          fromJson: (d) => d,
+                        );
+                        setState(() {
+                          _colorThemeOverride = PosColorTheme.defaults;
+                          _catColorOverrides.clear();
+                          _prodColorOverrides.clear();
+                        });
+                        setSheetState(() => _savingPosColors = false);
+                        unawaited(ref.read(posNotifierProvider.notifier).loadBootstrap());
+                      },
+                child: const Text('Reset All'),
+              ),
+            ],
+          ),
+          buildSwatchRow('Canvas Background', theme.canvasBg, (hex) {
+            setState(() {
+              _colorThemeOverride = PosColorTheme(
+                headerBg: theme.headerBg,
+                sidebarBg: theme.sidebarBg,
+                canvasBg: hex,
+                cartBg: theme.cartBg,
+                cardBg: theme.cardBg,
+                cardAccent: theme.cardAccent,
+                primaryBtn: theme.primaryBtn,
+              );
+            });
+            setSheetState(() {});
+          }),
+          buildSwatchRow('Top Header Bar', theme.headerBg, (hex) {
+            setState(() {
+              _colorThemeOverride = PosColorTheme(
+                headerBg: hex,
+                sidebarBg: theme.sidebarBg,
+                canvasBg: theme.canvasBg,
+                cartBg: theme.cartBg,
+                cardBg: theme.cardBg,
+                cardAccent: theme.cardAccent,
+                primaryBtn: theme.primaryBtn,
+              );
+            });
+            setSheetState(() {});
+          }),
+          buildSwatchRow('Category Sidebar / Rail', theme.sidebarBg, (hex) {
+            setState(() {
+              _colorThemeOverride = PosColorTheme(
+                headerBg: theme.headerBg,
+                sidebarBg: hex,
+                canvasBg: theme.canvasBg,
+                cartBg: theme.cartBg,
+                cardBg: theme.cardBg,
+                cardAccent: theme.cardAccent,
+                primaryBtn: theme.primaryBtn,
+              );
+            });
+            setSheetState(() {});
+          }),
+          buildSwatchRow('Menu Card Background', theme.cardBg, (hex) {
+            setState(() {
+              _colorThemeOverride = PosColorTheme(
+                headerBg: theme.headerBg,
+                sidebarBg: theme.sidebarBg,
+                canvasBg: theme.canvasBg,
+                cartBg: theme.cartBg,
+                cardBg: hex,
+                cardAccent: theme.cardAccent,
+                primaryBtn: theme.primaryBtn,
+              );
+            });
+            setSheetState(() {});
+          }),
+          buildSwatchRow('Card Accent Highlight', theme.cardAccent, (hex) {
+            setState(() {
+              _colorThemeOverride = PosColorTheme(
+                headerBg: theme.headerBg,
+                sidebarBg: theme.sidebarBg,
+                canvasBg: theme.canvasBg,
+                cartBg: theme.cartBg,
+                cardBg: theme.cardBg,
+                cardAccent: hex,
+                primaryBtn: theme.primaryBtn,
+              );
+            });
+            setSheetState(() {});
+          }),
+          if (categories.isNotEmpty) ...[
+            const Divider(),
+            Text('CATEGORIES', style: AppTypography.label.copyWith(color: skin.muted, fontSize: 11)),
+            const SizedBox(height: 6),
+            for (final cat in categories)
+              buildSwatchRow(
+                cat.name,
+                _catColorOverrides.containsKey(cat.id) ? _catColorOverrides[cat.id] : cat.colorHex,
+                (hex) {
+                  setState(() => _catColorOverrides[cat.id] = hex);
+                  setSheetState(() {});
+                },
+              ),
+          ],
+          if (products.isNotEmpty) ...[
+            const Divider(),
+            Text('ITEMS (TOP 30)', style: AppTypography.label.copyWith(color: skin.muted, fontSize: 11)),
+            const SizedBox(height: 6),
+            for (final prod in products)
+              buildSwatchRow(
+                prod.name,
+                _prodColorOverrides.containsKey(prod.id) ? _prodColorOverrides[prod.id] : prod.posColorHex,
+                (hex) {
+                  setState(() => _prodColorOverrides[prod.id] = hex);
+                  setSheetState(() {});
+                },
+              ),
+          ],
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            height: 44,
+            child: FilledButton.icon(
+              onPressed: _savingPosColors
+                  ? null
+                  : () async {
+                      setSheetState(() => _savingPosColors = true);
+                      final catPayload = _catColorOverrides.entries
+                          .map((e) => {'id': e.key, 'color_hex': e.value})
+                          .toList();
+                      final prodPayload = _prodColorOverrides.entries
+                          .map((e) => {'id': e.key, 'pos_color_hex': e.value})
+                          .toList();
+                      await ref.read(apiClientProvider).post(
+                        ApiEndpoints.posColors,
+                        data: {
+                          'pos_colors': _effectiveColorTheme(bootstrap).toJson(),
+                          'category_colors': catPayload,
+                          'product_colors': prodPayload,
+                        },
+                        fromJson: (d) => d,
+                      );
+                      setSheetState(() => _savingPosColors = false);
+                      if (!mounted) return;
+                      Navigator.pop(sheetCtx);
+                      unawaited(ref.read(posNotifierProvider.notifier).loadBootstrap());
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('POS colors saved and synced cleanly!'),
+                          backgroundColor: AppColors.success,
+                        ),
+                      );
+                    },
+              icon: _savingPosColors
+                  ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                  : const Icon(Icons.save_rounded, size: 17),
+              label: Text(_savingPosColors ? 'Saving Colors...' : 'Save POS Colors'),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _showTablesSheet() async {
@@ -1192,11 +1495,12 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
     }
 
     final splits = _tabletTenderMethod == 'Credit'
-        ? const <PosPaymentSplit>[PosPaymentSplit(method: 'Credit', amount: 0)]
+        ? const <PosPaymentSplit>[]
         : <PosPaymentSplit>[PosPaymentSplit(method: _tabletTenderMethod, amount: totalDue)];
 
     final res = await notifier.submitOrder(
           hold: false,
+          paymentMethod: _tabletTenderMethod,
           payments: splits,
           saleNote: 'Tablet Counter POS (${updatedState.orderType.toUpperCase()} · ${updatedState.priceTier})',
         );
@@ -1344,6 +1648,10 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
     var format = initial.format;
     var autoPrint = initial.autoPrintOnPay;
     var copies = initial.copies;
+    var btName = initial.btName;
+    var btAddress = initial.btAddress;
+    final lanIpCtrl = TextEditingController(text: initial.lanIp);
+    final lanPortCtrl = TextEditingController(text: initial.lanPort.toString());
 
     await showModalBottomSheet<void>(
       context: context,
@@ -1357,7 +1665,7 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
             borderRadius: BorderRadius.vertical(top: Radius.circular(skin.heroRadius)),
             clipBehavior: Clip.antiAlias,
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+              padding: EdgeInsets.fromLTRB(20, 16, 20, 24 + MediaQuery.viewInsetsOf(ctx).bottom),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1378,7 +1686,7 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
                     ],
                   ),
                   Text(
-                    'Configure default printer & paper once so Print triggers in 1 tap during rush hours.',
+                    'Configure default printer & paper once so Print triggers directly with your saved default.',
                     style: AppTypography.caption.copyWith(color: skin.muted),
                   ),
                   const SizedBox(height: 12),
@@ -1405,15 +1713,117 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
                         ),
                     ],
                   ),
+                  const SizedBox(height: 10),
+                  if (transport == 'bluetooth' || transport == 'auto')
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: skin.canvas,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: skin.hairline),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.bluetooth_connected_rounded, size: 18),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              btAddress != null && btAddress!.isNotEmpty
+                                  ? '${btName ?? 'Bluetooth Printer'} ($btAddress)'
+                                  : 'No Bluetooth printer paired yet',
+                              style: AppTypography.caption.copyWith(color: skin.ink),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () async {
+                              try {
+                                final devices = await _thermalPrinter.listBluetoothPrinters();
+                                if (!ctx.mounted) return;
+                                if (devices.isEmpty) {
+                                  ScaffoldMessenger.of(ctx).showSnackBar(
+                                    const SnackBar(content: Text('No paired Bluetooth printers found.')),
+                                  );
+                                  return;
+                                }
+                                final picked = await showDialog<ThermalPrinterDevice>(
+                                  context: ctx,
+                                  builder: (dCtx) => AlertDialog(
+                                    title: const Text('Select Paired Printer'),
+                                    content: SizedBox(
+                                      width: 300,
+                                      child: ListView.builder(
+                                        shrinkWrap: true,
+                                        itemCount: devices.length,
+                                        itemBuilder: (_, i) => ListTile(
+                                          title: Text(devices[i].name),
+                                          subtitle: Text(devices[i].address),
+                                          onTap: () => Navigator.pop(dCtx, devices[i]),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                                if (picked != null) {
+                                  await _thermalPrinter.saveBluetoothTarget(picked);
+                                  await _thermalPrinter.saveInstantPrintConfig(transport: 'bluetooth');
+                                  setSheetState(() {
+                                    btName = picked.name;
+                                    btAddress = picked.address;
+                                    transport = 'bluetooth';
+                                  });
+                                }
+                              } catch (e) {
+                                if (ctx.mounted) {
+                                  ScaffoldMessenger.of(ctx).showSnackBar(
+                                    SnackBar(content: Text('$e')),
+                                  );
+                                }
+                              }
+                            },
+                            child: const Text('Pick Printer'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (transport == 'lan' || transport == 'auto') ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          flex: 3,
+                          child: TextField(
+                            controller: lanIpCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'LAN Printer IP',
+                              isDense: true,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: lanPortCtrl,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              labelText: 'Port',
+                              isDense: true,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   Text('PAPER SIZE & COPIES', style: AppTypography.label.copyWith(color: skin.muted, fontSize: 11)),
                   const SizedBox(height: 6),
                   Wrap(
                     spacing: 8,
                     children: [
-                      for (final f in const ['80mm', '58mm'])
+                      for (final f in const ['80mm', '58mm', 'a4'])
                         ChoiceChip(
-                          label: Text(f),
+                          label: Text(f.toUpperCase()),
                           selected: format == f,
                           onSelected: (_) async {
                             setSheetState(() => format = f);
@@ -1448,10 +1858,14 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
                       Expanded(
                         child: OutlinedButton.icon(
                           icon: const Icon(Icons.qr_code_2_rounded, size: 17),
-                          label: const Text('Print Studio & Pairing'),
+                          label: const Text('Print Studio'),
                           onPressed: () {
                             Navigator.pop(ctx);
-                            _openPrintStudio(initialFormat: PosPrintFormat.thermal80mm);
+                            _openPrintStudio(
+                              initialFormat: format == '58mm'
+                                  ? PosPrintFormat.thermal58mm
+                                  : PosPrintFormat.thermal80mm,
+                            );
                           },
                         ),
                       ),
@@ -1463,8 +1877,21 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
                             foregroundColor: skin.actionInk,
                           ),
                           icon: const Icon(Icons.flash_on_rounded, size: 17),
-                          label: const Text('Done'),
-                          onPressed: () => Navigator.pop(ctx),
+                          label: const Text('Save Default'),
+                          onPressed: () async {
+                            final ip = lanIpCtrl.text.trim();
+                            final port = int.tryParse(lanPortCtrl.text.trim()) ?? 9100;
+                            if (ip.isNotEmpty) {
+                              await _thermalPrinter.saveLanTarget(ip, port);
+                            }
+                            await _thermalPrinter.saveInstantPrintConfig(
+                              transport: transport,
+                              format: format,
+                              copies: copies,
+                              autoPrintOnPay: autoPrint,
+                            );
+                            if (ctx.mounted) Navigator.pop(ctx);
+                          },
                         ),
                       ),
                     ],
@@ -1476,6 +1903,8 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
         },
       ),
     );
+    lanIpCtrl.dispose();
+    lanPortCtrl.dispose();
   }
 
   void _openPrintStudio({
@@ -1531,10 +1960,14 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
         ? posState.grandTotal
         : (order?.grandTotal ?? 0.0);
 
+    final activeBranchName = ref.read(authNotifierProvider).activeBranch?.name ??
+        posState.bootstrap?.branchName ??
+        'Counter POS Terminal';
+
     PosPrintPreviewSheet.show(
       context,
       companyName: companyName,
-      branchName: 'Counter POS Terminal',
+      branchName: activeBranchName,
       gstin: gstin,
       upiVpa: upiVpa,
       referenceNo: order?.referenceNo ??
@@ -1692,11 +2125,16 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
         ? 'Shift #${posState.activeShift!.id} Open · ${bootstrap?.heldOrdersCount ?? 0} Held'
         : 'No open drawer shift';
 
+    final colorTheme = _effectiveColorTheme(bootstrap);
+    final customCanvasColor = PosColorTheme.parseHex(colorTheme.canvasBg);
+    final customHeaderColor = PosColorTheme.parseHex(colorTheme.headerBg);
+
     return Scaffold(
-      backgroundColor: skin.canvas,
+      backgroundColor: customCanvasColor ?? skin.canvas,
       appBar: AppBar(
         toolbarHeight: 44,
         titleSpacing: 8,
+        backgroundColor: customHeaderColor,
         title: Row(
           children: [
             Expanded(
@@ -1739,6 +2177,14 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
             icon: const Icon(Icons.tune_rounded),
             tooltip: 'Customize POS',
             onPressed: _showCustomizePosSheet,
+          ),
+          IconButton(
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+            iconSize: 19,
+            icon: const Icon(Icons.palette_outlined),
+            tooltip: 'POS Colors',
+            onPressed: () => _showCustomizePosSheet(initialTabIndex: 3),
           ),
           if (_showKitchen && (bootstrap?.tables.isNotEmpty ?? false))
             IconButton(
@@ -2513,11 +2959,26 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
           ),
           const SizedBox(width: 6),
           for (final cat in categories) ...[
-            ChoiceChip(
-              label: Text(cat.name, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
-              visualDensity: VisualDensity.compact,
-              selected: posState.selectedCategoryId == cat.id,
-              onSelected: (_) => ref.read(posNotifierProvider.notifier).setCategory(cat.id),
+            Builder(
+              builder: (_) {
+                final catBg = _effectiveCategoryColor(cat);
+                final sel = posState.selectedCategoryId == cat.id;
+                return ChoiceChip(
+                  label: Text(
+                    cat.name,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: catBg != null && sel ? Colors.white : null,
+                    ),
+                  ),
+                  selectedColor: catBg,
+                  backgroundColor: catBg?.withValues(alpha: 0.14),
+                  visualDensity: VisualDensity.compact,
+                  selected: sel,
+                  onSelected: (_) => ref.read(posNotifierProvider.notifier).setCategory(cat.id),
+                );
+              },
             ),
             const SizedBox(width: 6),
           ],
@@ -2537,11 +2998,12 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
   }) {
     final categories = bootstrap?.categories ?? const [];
     final railWidth = railWidthOverride ?? (isTablet ? 114.0 : 84.0);
+    final sidebarBg = PosColorTheme.parseHex(_effectiveColorTheme(bootstrap).sidebarBg);
     return Container(
       width: railWidth,
       margin: margin,
       decoration: BoxDecoration(
-        color: skin.surface,
+        color: sidebarBg ?? skin.surface,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: skin.hairline),
       ),
@@ -2560,6 +3022,7 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
               skin: skin,
               label: cat.name,
               selected: posState.selectedCategoryId == cat.id,
+              customColor: _effectiveCategoryColor(cat),
               onTap: () => ref.read(posNotifierProvider.notifier).setCategory(cat.id),
             ),
           ],
@@ -2573,17 +3036,21 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
     required String label,
     required bool selected,
     required VoidCallback onTap,
+    Color? customColor,
   }) {
+    final activeColor = customColor ?? skin.primary;
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(10),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
         decoration: BoxDecoration(
-          color: selected ? skin.primary.withValues(alpha: 0.14) : skin.surface2.withValues(alpha: 0.45),
+          color: selected
+              ? activeColor.withValues(alpha: 0.16)
+              : (customColor != null ? customColor.withValues(alpha: 0.08) : skin.surface2.withValues(alpha: 0.45)),
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
-            color: selected ? skin.primary : skin.hairline,
+            color: selected ? activeColor : (customColor?.withValues(alpha: 0.45) ?? skin.hairline),
             width: selected ? 1.8 : 1.0,
           ),
         ),
@@ -2594,7 +3061,7 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
           style: TextStyle(
             fontSize: 11.5,
             fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-            color: selected ? skin.primary : skin.ink,
+            color: selected ? activeColor : skin.ink,
             height: 1.2,
           ),
         ),
@@ -2756,12 +3223,16 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
       itemBuilder: (_, idx) {
         final item = products[idx];
         final qty = cartQuantities[item.id] ?? 0;
+        final bootstrap = posState.bootstrap;
+        final colorTheme = _effectiveColorTheme(bootstrap);
         return _PosProductCard(
           product: item,
           displayPrice: posState.priceForProduct(item),
           qtyInCart: qty,
           currency: _currency,
           density: density,
+          customCardBg: PosColorTheme.parseHex(colorTheme.cardBg),
+          customAccent: _effectiveProductColor(item, bootstrap),
           onAdd: () => ref.read(posNotifierProvider.notifier).addProduct(item),
           onIncrement: () => ref.read(posNotifierProvider.notifier).incrementItem(item.id),
           onDecrement: () => ref.read(posNotifierProvider.notifier).decrementItem(item.id),
@@ -4058,6 +4529,8 @@ class _PosProductCard extends StatelessWidget {
   final double qtyInCart;
   final NumberFormat currency;
   final PosCardDensity density;
+  final Color? customCardBg;
+  final Color? customAccent;
   final VoidCallback onAdd;
   final VoidCallback onIncrement;
   final VoidCallback onDecrement;
@@ -4069,6 +4542,8 @@ class _PosProductCard extends StatelessWidget {
     required this.qtyInCart,
     required this.currency,
     this.density = PosCardDensity.compact,
+    this.customCardBg,
+    this.customAccent,
     required this.onAdd,
     required this.onIncrement,
     required this.onDecrement,
@@ -4140,7 +4615,8 @@ class _PosProductCard extends StatelessWidget {
     final selected = qtyInCart > 0;
     final soldOut = !product.isAvailable;
     final visual = _productVisual(skin);
-    final tileAccent = selected ? skin.primary : visual.color;
+    final tileAccent = selected ? skin.primary : (customAccent ?? visual.color);
+    final baseSurface = customCardBg ?? skin.surface;
     final radius = _isMicro ? 10.0 : (_isCompact ? 12.0 : skin.cardRadius);
     final pad = _isMicro ? 6.0 : (_isCompact ? 8.0 : (_isLarge ? 13.0 : 11.0));
 
@@ -4159,11 +4635,11 @@ class _PosProductCard extends StatelessWidget {
               colors: [
                 Color.alphaBlend(
                   tileAccent.withValues(
-                    alpha: selected ? (isDark ? 0.16 : 0.08) : (isDark ? 0.09 : 0.045),
+                    alpha: selected ? (isDark ? 0.16 : 0.08) : (isDark ? 0.12 : 0.06),
                   ),
-                  skin.surface,
+                  baseSurface,
                 ),
-                skin.surface,
+                baseSurface,
               ],
             ),
             borderRadius: BorderRadius.circular(radius),
@@ -4670,7 +5146,7 @@ class _PosCheckoutSheetState extends ConsumerState<_PosCheckoutSheet> {
 
     double paidSum = 0;
     if (_primaryMethod == 'Credit') {
-      splits.add(const PosPaymentSplit(method: 'Credit', amount: 0));
+      // Credit sale: no immediate payment split; server marks payment_status = 2 (Due).
     } else if (_splitTender) {
       final p1 = double.tryParse(_primaryAmountCtrl.text.trim()) ?? 0;
       final p2 = double.tryParse(_secondaryAmountCtrl.text.trim()) ?? 0;
@@ -4698,6 +5174,7 @@ class _PosCheckoutSheetState extends ConsumerState<_PosCheckoutSheet> {
 
     final res = await notifier.submitOrder(
           hold: false,
+          paymentMethod: _primaryMethod,
           payments: splits,
           saleNote: 'Counter POS (${latestState.orderType.toUpperCase()} · ${latestState.priceTier})',
         );

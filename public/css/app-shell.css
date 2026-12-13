@@ -12,11 +12,13 @@ html.app-shell,
 html.app-shell body {
     height: 100% !important;
     max-height: 100vh !important;
+    max-height: 100dvh !important;
     overflow: hidden !important;
 }
 
 html.app-shell .page {
     height: 100vh !important;
+    height: 100dvh !important;
     min-height: 0 !important;
     padding-bottom: 0 !important;
     display: flex !important;
@@ -81,6 +83,7 @@ html.app-shell #content {
     flex-direction: column !important;
     overflow-x: hidden !important;
     overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
     scrollbar-width: thin;
 }
 html.app-shell #content > * { flex-shrink: 0; }
@@ -267,3 +270,40 @@ body.dark-mode .zolo-polished .buttons-colvis { background: #0f172a !important; 
 body.dark-mode .zolo-polished .dataTables_paginate .paginate_button.disabled,
 body.dark-mode .zolo-polished .dataTables_paginate .page-item.disabled .page-link { background: transparent !important; color: #475569 !important; border-color: #334155 !important; }
 html.app-shell body.dark-mode #content .dataTables_wrapper.zolo-polished .dt-buttons .btn { background: #0f172a !important; color: #e2e8f0 !important; border-color: #334155 !important; }
+
+/* Tablets & touch viewports (<= 1199px): unlock 100vh viewport clipping so bottom content scrolls smoothly */
+@media (max-width: 1199.98px) {
+    html.app-shell,
+    html.app-shell body {
+        height: auto !important;
+        min-height: 100dvh !important;
+        max-height: none !important;
+        overflow-y: auto !important;
+        overflow-x: clip !important;
+        -webkit-overflow-scrolling: touch;
+    }
+    html.app-shell .page {
+        height: auto !important;
+        min-height: 100dvh !important;
+        overflow: visible !important;
+        padding-bottom: env(safe-area-inset-bottom, 0px) !important;
+    }
+    html.app-shell #content {
+        flex: 0 0 auto !important;
+        height: auto !important;
+        max-height: none !important;
+        overflow-y: visible !important;
+        overflow-x: clip !important;
+        padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+    html.app-shell #content > :has(> .desk-card-wrapper) {
+        flex: none !important;
+        height: auto !important;
+    }
+    html.app-shell .desk-card-wrapper {
+        flex: none !important;
+        height: auto !important;
+        max-height: none !important;
+        overflow: visible !important;
+    }
+}

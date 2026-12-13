@@ -68,10 +68,11 @@ class MainActivity : FlutterActivity() {
                     "printSystemHtml" -> {
                         val jobName = call.argument<String>("jobName") ?: "DK Receipt"
                         val html = call.argument<String>("html")
+                        val format = call.argument<String>("format") ?: "80mm"
                         if (html.isNullOrBlank()) {
                             result.error("INVALID_ARGS", "HTML receipt payload is required.", null)
                         } else {
-                            handlePrintSystemHtml(jobName, html, result)
+                            handlePrintSystemHtml(jobName, html, format, result)
                         }
                     }
                     else -> result.notImplemented()
@@ -311,6 +312,7 @@ class MainActivity : FlutterActivity() {
     private fun handlePrintSystemHtml(
         jobName: String,
         html: String,
+        format: String,
         result: MethodChannel.Result,
     ) {
         mainHandler.post {
@@ -330,8 +332,17 @@ class MainActivity : FlutterActivity() {
                             activePrintWebView = null
                             return
                         }
+                        val normalizedFormat = format.trim().lowercase()
+                        val mediaSize = when (normalizedFormat) {
+                            "58mm" -> PrintAttributes.MediaSize("ROLL_58MM", "58mm Thermal Roll", 2283, 11811)
+                            "a4" -> PrintAttributes.MediaSize.ISO_A4
+                            else -> PrintAttributes.MediaSize("ROLL_80MM", "80mm Thermal Roll", 3150, 11811)
+                        }
+                        val attrsBuilder = PrintAttributes.Builder()
+                            .setMediaSize(mediaSize)
+                            .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
                         val adapter = view.createPrintDocumentAdapter(jobName)
-                        printManager.print(jobName, adapter, PrintAttributes.Builder().build())
+                        printManager.print(jobName, adapter, attrsBuilder.build())
                         result.success(true)
                         mainHandler.postDelayed({ activePrintWebView = null }, 3000)
                     }

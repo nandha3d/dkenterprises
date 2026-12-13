@@ -583,7 +583,7 @@ class AccountingService
         $cashAccount = $this->getAccount('cash', $context, $actor);
         $driverClearing = $this->getAccount('driver_clearing', $context, $actor) ?? $this->getAccount('ar', $context, $actor);
 
-        $amount = (float) ($surrender->surrendered_amount ?? $surrender->amount ?? 0);
+        $amount = (float) ($surrender->cash_surrendered ?? $surrender->surrendered_amount ?? $surrender->amount ?? 0);
         if ($amount <= 0 || !$cashAccount || !$driverClearing) {
             return null;
         }

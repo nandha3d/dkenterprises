@@ -55,6 +55,8 @@ abstract final class ApiEndpoints {
   static const String sales = '/sales';
   static String saleDetail(int id) => '/sales/$id';
   static String salePayment(int id) => '/sales/$id/payments';
+  static String saleDelete(int id) => '/sales/$id';
+  static String saleReverse(int id) => '/sales/$id/reverse';
   static const String quotations = '/quotations';
   static String quotationConvert(int id) => '/quotations/$id/convert';
   static const String invoices = '/mobile/invoices';
@@ -90,6 +92,7 @@ abstract final class ApiEndpoints {
   static const String expensesBatch = '/expenses/batch';
   static const String expensesAccountsSummary = '/expenses/accounts-summary';
   static const String expenseCategories = '/expenses/categories';
+  static String expenseDelete(int id) => '/expenses/$id';
 
   // HRM & Attendance / Staff / Drivers / Payroll
   static const String hrmMetadata = '/hrm/metadata';
@@ -98,6 +101,11 @@ abstract final class ApiEndpoints {
   static const String hrmDrivers = '/hrm/drivers';
   static String hrmDriverById(int id) => '/hrm/drivers/$id';
   static const String attendanceGeofence = '/hrm/attendance/geofence';
+  static const String attendanceDelegates = '/hrm/attendance/delegates';
+  static const String attendanceRoster = '/hrm/attendance/roster';
+  static const String attendanceBulkMark = '/hrm/attendance/bulk-mark';
+  static const String attendanceGeofenceHeartbeat = '/hrm/attendance/geofence-heartbeat';
+  static const String attendanceDailySummary = '/hrm/attendance/daily-summary';
   static const String attendanceStatus = '/hrm/attendance/status';
   static const String attendanceSummary = '/hrm/attendance/summary';
   static const String checkIn = '/hrm/attendance/check-in';
@@ -153,6 +161,8 @@ abstract final class ApiEndpoints {
   static const String plantIntakes = '/water/plant-intakes';
   static const String spotAudit = '/mobile/spot-audit';
   static const String driverCashSurrender = '/water/driver-surrender';
+  static const String driverLedger = '/mobile/driver/ledger';
+  static const String driverSettlements = '/water/driver-settlements';
   static const String tankerTrips = '/water/trip-sheets';
   static String tankerTripProcess(int tripId) => '/water/trips/$tripId/process';
   static const String waterTrips = '/water/trips';
@@ -177,6 +187,7 @@ abstract final class ApiEndpoints {
   static const String posProductionBatches = '/pos/production-batches';
   static const String posWastage = '/pos/wastage';
   static const String posReorderRequests = '/pos/reorder-requests';
+  static const String posColors = '/pos/colors';
 
   // Notifications & Push Devices
   static const String notifications = '/notifications';
@@ -191,6 +202,11 @@ abstract final class ApiEndpoints {
   // Fleet Telematics & GPS
   static const String fleetLive = '/mobile/fleet/live';
   static const String fleetDriverActivity = '/mobile/fleet/driver-activity';
+
+  // Super Admin Permission Matrix
+  static const String permissionsMatrix = '/permissions/matrix';
+  static String permissionRoleUpdate(int roleId) => '/permissions/roles/$roleId';
+  static String permissionUser(int userId) => '/permissions/users/$userId';
   static const String fleetPing = '/mobile/fleet/ping';
   static const String fleetPingBatch = '/mobile/fleet/ping/batch';
   static const String fleetTracks = '/mobile/fleet/tracks';

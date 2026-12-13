@@ -657,27 +657,50 @@ class _CanDeliveryDriverDashboardScreenState
                           ],
                         ),
                         const SizedBox(height: 14),
-                        SizedBox(
-                          width: double.infinity,
-                          height: 50,
-                          child: FilledButton.icon(
-                            onPressed: () =>
-                                context.push('/operations/driver-surrender'),
-                            style: FilledButton.styleFrom(
-                              backgroundColor: AppColors.aquaPrimary,
-                              foregroundColor: Colors.white,
-                              shape: const StadiumBorder(),
-                              elevation: 0,
-                            ),
-                            icon: const Icon(Icons.payments_rounded, size: 18),
-                            label: const Text(
-                              'Surrender Cash',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w800,
+                        Row(
+                          children: [
+                            Expanded(
+                              child: SizedBox(
+                                height: 48,
+                                child: OutlinedButton.icon(
+                                  onPressed: () => context.push('/driver/ledger'),
+                                  style: OutlinedButton.styleFrom(
+                                    shape: const StadiumBorder(),
+                                  ),
+                                  icon: const Icon(Icons.menu_book_rounded, size: 18),
+                                  label: const Text(
+                                    'Ledger',
+                                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              flex: 2,
+                              child: SizedBox(
+                                height: 48,
+                                child: FilledButton.icon(
+                                  onPressed: () =>
+                                      context.push('/operations/driver-surrender'),
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: AppColors.aquaPrimary,
+                                    foregroundColor: Colors.white,
+                                    shape: const StadiumBorder(),
+                                    elevation: 0,
+                                  ),
+                                  icon: const Icon(Icons.payments_rounded, size: 18),
+                                  label: const Text(
+                                    'Surrender Cash',
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),

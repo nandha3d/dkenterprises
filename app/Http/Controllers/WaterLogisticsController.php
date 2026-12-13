@@ -1454,4 +1454,40 @@ class WaterLogisticsController extends Controller
 
         return redirect()->back()->with('message', "Vehicle type deleted.");
     }
+
+    public function driverLedger(Request $request)
+    {
+        $apiController = app(\App\Http\Controllers\Api\V1\WaterLogisticsApiController::class);
+        $payload = $apiController->driverLedger($request)->getData(true);
+        $ledger = $payload['data'] ?? [];
+        return view('backend.water_logistics.driver_ledger', compact('ledger'));
+    }
+
+    public function storePlantIntake(Request $request)
+    {
+        $apiController = app(\App\Http\Controllers\Api\V1\WaterLogisticsApiController::class);
+        $response = $apiController->storePlantIntake($request);
+        $payload = $response->getData(true);
+        if ($request->expectsJson() || $request->ajax()) {
+            return $response;
+        }
+        if ($response->getStatusCode() >= 400 || empty($payload['success'])) {
+            return redirect()->back()->with('not_permitted', $payload['message'] ?? 'Failed to log plant intake.');
+        }
+        return redirect()->back()->with('message', $payload['message'] ?? 'Plant intake recorded.');
+    }
+
+    public function driverCashSurrender(Request $request)
+    {
+        $apiController = app(\App\Http\Controllers\Api\V1\WaterLogisticsApiController::class);
+        $response = $apiController->driverCashSurrender($request);
+        $payload = $response->getData(true);
+        if ($request->expectsJson() || $request->ajax()) {
+            return $response;
+        }
+        if ($response->getStatusCode() >= 400 || empty($payload['success'])) {
+            return redirect()->back()->with('not_permitted', $payload['message'] ?? 'Cash surrender failed.');
+        }
+        return redirect()->back()->with('message', $payload['message'] ?? 'Cash surrender settled.');
+    }
 }

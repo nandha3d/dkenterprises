@@ -306,11 +306,64 @@ class AuthState {
     this.errorMessage,
   });
 
+  static const Map<String, List<String>> _moduleReadPerms = {
+    'dashboard': ['dashboard-index'],
+    'pos': ['sales-index', 'cafe-pos-index'],
+    'sales': ['sales-index', 'quotes-index'],
+    'expenses': ['expenses-index'],
+    'water_logistics': ['water-logistics-index', 'driver-ledger-index'],
+    'inventory': ['products-index', 'adjustment'],
+    'customers': ['customers-index'],
+    'hrm': ['employees-index', 'attendance', 'hrm-setting'],
+    'accounting': ['account-index', 'accounting.view', 'balance-sheet', 'trial-balance'],
+    'reports': ['profit-loss', 'product-report', 'sale-report', 'payment-report', 'driver-settlements-index'],
+    'settings': ['general-setting', 'pos-setting', 'hrm-setting'],
+    'users_roles': ['users-index'],
+  };
+
+  static const Map<String, List<String>> _moduleWritePerms = {
+    'dashboard': ['dashboard-index'],
+    'pos': ['sales-add', 'cafe-pos-add', 'sales.override_credit'],
+    'sales': ['sales-add', 'sales-edit', 'sales-delete', 'quotes-add'],
+    'expenses': ['expenses-add', 'expenses-edit', 'expenses-delete'],
+    'water_logistics': ['water-logistics-add', 'water-logistics-surrender'],
+    'inventory': ['products-add', 'products-edit', 'products-delete', 'adjustment'],
+    'customers': ['customers-add', 'customers-edit', 'customers-delete'],
+    'hrm': ['employees-add', 'attendance-mark', 'attendance-team-mark', 'leave-approve', 'payroll'],
+    'accounting': ['accounting.voucher.post', 'accounting.journal.reverse', 'money-transfer'],
+    'reports': ['report-export'],
+    'settings': ['general-setting', 'pos-setting', 'pos-colors-edit'],
+    'users_roles': ['users-add', 'users-edit', 'users-delete', 'role-permission'],
+  };
+
+  bool get isSuperAdmin =>
+      permissions.contains('*') ||
+      roles.any((r) {
+        final low = r.toLowerCase();
+        return low == 'admin' || low == 'super_admin' || low == 'super admin' || low == 'owner';
+      });
+
+  bool get isAdmin => isSuperAdmin;
+
   bool hasPermission(String permission) {
-    if (permissions.contains('*') || roles.contains('admin') || roles.contains('super_admin')) {
+    if (isSuperAdmin) {
       return true;
     }
     return permissions.contains(permission);
+  }
+
+  bool canRead(String module) {
+    if (isSuperAdmin) return true;
+    final list = _moduleReadPerms[module];
+    if (list == null || list.isEmpty) return true;
+    return list.any(permissions.contains);
+  }
+
+  bool canWrite(String module) {
+    if (isSuperAdmin) return true;
+    final list = _moduleWritePerms[module];
+    if (list == null || list.isEmpty) return false;
+    return list.any(permissions.contains);
   }
 
   AuthState copyWith({

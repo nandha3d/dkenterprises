@@ -546,6 +546,15 @@
                                     <i class="dripicons-return"></i>
                                 </a>
                                 @endif
+                                @if($canReverseBills && !$bill->posted_at && !$bill->reversed_at)
+                                <form action="{{ route('sales.destroy', $bill->id) }}" method="POST" class="d-inline" onsubmit="return confirm('Delete this unposted/draft sale and restore stock?');">
+                                    @csrf
+                                    @method('DELETE')
+                                    <button type="submit" class="side-action-btn text-danger border-0 bg-transparent p-1" title="Delete draft/unposted sale" aria-label="Delete bill">
+                                        <i class="dripicons-trash"></i>
+                                    </button>
+                                </form>
+                                @endif
                             </div>
                         </div>
                     @empty

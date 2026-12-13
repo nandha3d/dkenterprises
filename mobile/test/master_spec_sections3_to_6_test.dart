@@ -72,6 +72,7 @@ class _SpecFakePosRepository extends PosRepository {
     double shippingCost = 0,
     double roundOffAmount = 0,
     String priceTier = 'Retail MRP',
+    String? paymentMethod,
     String? saleNote,
     required List<PosPaymentSplit> payments,
     required List<PosCartItem> items,

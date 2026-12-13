@@ -119,22 +119,8 @@ class AppServiceProvider extends ServiceProvider
             if (!$user) {
                 return false;
             }
-            if ($user->role_id == 1) {
-                return true;
-            }
-            $role_has_permissions_list = Cache::remember(
-                'role_has_permissions_list' . $user->role_id,
-                60 * 60 * 24 * 365,
-                function () use ($user) {
-                    return DB::table('permissions')
-                        ->join('role_has_permissions', 'permissions.id', '=', 'role_has_permissions.permission_id')
-                        ->where('role_id', $user->role_id)
-                        ->select('permissions.name')
-                        ->get();
-                }
-            );
-            $permissions = $role_has_permissions_list->pluck('name')->toArray();
-            return in_array($permission, $permissions);
+            return app(\App\Services\Platform\PermissionResolverService::class)
+                ->userHasPermission($user, (string) $permission);
         });
 
         if (app()->runningInConsole()) {

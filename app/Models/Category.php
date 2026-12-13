@@ -11,7 +11,7 @@ class Category extends Model
 
     protected $fillable =[
 
-        "name", "default_hsn_code", 'image', "parent_id", "is_active", "is_sync_disable", "woocommerce_category_id","slug","featured","page_title","short_description"
+        "name", "default_hsn_code", 'image', "color_hex", "text_color_hex", "parent_id", "is_active", "is_sync_disable", "woocommerce_category_id","slug","featured","page_title","short_description"
     ];
 
     public function product()

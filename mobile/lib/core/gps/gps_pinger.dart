@@ -32,10 +32,13 @@ class GpsPinger extends ChangeNotifier {
 
   UserRole? _activeRole;
   bool _isAuthenticated = false;
+  bool _geofenceAutoEnabled = false;
+  int? _activeBranchId;
   int? _vehicleId;
   String? _vehicleType;
   int? _activeTripId;
   DateTime? _lastPingSentAt;
+  DateTime? _lastGeofenceHeartbeatAt;
   double? _lastRecordedLat;
   double? _lastRecordedLng;
   bool? _lastRecordedGpsReady;
@@ -104,9 +107,13 @@ class GpsPinger extends ChangeNotifier {
       return;
     }
 
+    final nextAuto = auth.capabilities['geofence_auto_enabled'] == true;
+    final nextBranchId = auth.activeBranch?.id;
     final changed = !_isAuthenticated || _activeRole != nextRole;
     _isAuthenticated = true;
     _activeRole = nextRole;
+    _geofenceAutoEnabled = nextAuto;
+    _activeBranchId = nextBranchId;
 
     if (nextRole == UserRole.tankerDriver) {
       _vehicleType = 'tanker';
@@ -205,7 +212,31 @@ class GpsPinger extends ChangeNotifier {
     if (_isAuthenticated && mandatory) {
       await _sendTelemetryPing(next);
     }
+
+    if (_isAuthenticated && _geofenceAutoEnabled && next.latitude != null && next.longitude != null) {
+      final lastGeo = _lastGeofenceHeartbeatAt;
+      if (lastGeo == null || DateTime.now().difference(lastGeo).inSeconds >= 150) {
+        _lastGeofenceHeartbeatAt = DateTime.now();
+        unawaited(_sendAttendanceGeofenceHeartbeat(next));
+      }
+    }
     return next;
+  }
+
+  Future<void> _sendAttendanceGeofenceHeartbeat(GpsSnapshot snap) async {
+    if (snap.latitude == null || snap.longitude == null) return;
+    try {
+      await _client.post<Map<String, dynamic>>(
+        ApiEndpoints.attendanceGeofenceHeartbeat,
+        data: {
+          'latitude': snap.latitude,
+          'longitude': snap.longitude,
+          if (_activeBranchId != null) 'branch_id': _activeBranchId,
+          'is_mock_gps': snap.isMocked,
+        },
+        fromJson: (raw) => raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{},
+      );
+    } catch (_) {}
   }
 
   double _haversineMeters(double lat1, double lng1, double lat2, double lng2) {

@@ -288,12 +288,14 @@ Future<({List<Map<String, dynamic>> tankers, List<Map<String, dynamic>> pickupPo
   try {
     final results = await Future.wait([
       client.get<List<Map<String, dynamic>>>(
-        ApiEndpoints.waterCanRoutes,
+        ApiEndpoints.waterVehicles,
         fromJson: (data) {
-          final map = data is Map && data['data'] is Map
-              ? Map<String, dynamic>.from(data['data'] as Map)
-              : (data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{});
-          final list = map['tankers'] is List ? map['tankers'] as List : const [];
+          final raw = data is Map && data['data'] != null ? data['data'] : data;
+          final list = raw is List
+              ? raw
+              : (raw is Map && raw['tankers'] is List
+                  ? raw['tankers'] as List
+                  : (raw is Map && raw['vehicles'] is List ? raw['vehicles'] as List : const []));
           return list.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
         },
       ),
@@ -311,6 +313,22 @@ Future<({List<Map<String, dynamic>> tankers, List<Map<String, dynamic>> pickupPo
 
     tankers = results[0].dataOrNull ?? [];
     pickupPoints = results[1].dataOrNull ?? [];
+
+    if (tankers.isEmpty) {
+      final routeRes = await client.get<List<Map<String, dynamic>>>(
+        ApiEndpoints.waterCanRoutes,
+        fromJson: (data) {
+          final map = data is Map && data['data'] is Map
+              ? Map<String, dynamic>.from(data['data'] as Map)
+              : (data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{});
+          final list = (map['tankers'] is List && (map['tankers'] as List).isNotEmpty)
+              ? map['tankers'] as List
+              : (map['vehicles'] is List ? map['vehicles'] as List : const []);
+          return list.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        },
+      );
+      tankers = routeRes.dataOrNull ?? [];
+    }
   } catch (_) {}
 
   if (tankers.isEmpty) {

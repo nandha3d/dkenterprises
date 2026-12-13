@@ -20,7 +20,12 @@ class ExpenseResource extends JsonResource
             'reference_no' => $this->reference_no,
             'warehouse' => $this->warehouse->name ?? 'N/A',
             'expense_category' => $this->expenseCategory->name ?? 'N/A',
+            'qty' => (float) ($this->qty ?? 1),
+            'unit' => $this->unit ?? $this->unitRef?->unit_name,
+            'unit_id' => $this->unit_id,
+            'unit_price' => $this->unit_price !== null ? (float) $this->unit_price : null,
             'amount' => number_format($this->amount, 2),
+            'amount_value' => round((float) $this->amount, 2),
             'note' => substr($this->note ?? '', 0, 50) . (strlen($this->note ?? '') > 50 ? '...' : ''),
         ];
     }

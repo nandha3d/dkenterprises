@@ -168,9 +168,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Opens in Quick Multi-Row mode by default + shows top Expense Account selector
-    expect(find.text('Quick Multi-Row'), findsOneWidget);
-    expect(find.text('Full Detailed'), findsOneWidget);
+    // Opens in Quick Rows mode by default + shows top Expense Account selector
+    expect(find.text('Quick Rows'), findsOneWidget);
+    expect(find.text('Detailed'), findsOneWidget);
+    expect(find.text('Saved'), findsOneWidget);
     expect(find.text('Expense Account'), findsOneWidget);
     expect(find.text('Add Row'), findsOneWidget);
 
@@ -243,8 +244,8 @@ void main() {
     expect(find.text('Item / Expense'), findsOneWidget);
     expect(find.text('Mode of Payment'), findsOneWidget);
 
-    // Switch to Full Detailed mode
-    await tester.tap(find.text('Full Detailed'));
+    // Switch to Detailed mode
+    await tester.tap(find.text('Detailed'));
     await tester.pumpAndSettle();
 
     expect(find.text('Save & Next'), findsOneWidget);

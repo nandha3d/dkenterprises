@@ -234,6 +234,8 @@ Route::group(['middleware' => ['common', 'auth', 'active', 'legacy.company']], f
         Route::get('/recent-payment', 'recentPayment');
         Route::get('switch-theme/{theme}', 'switchTheme')->name('switchTheme');
         Route::get('/dashboard-filter/{start_date}/{end_date}/{warehouse_id}', 'dashboardFilter');
+        Route::get('/dashboard/driver-settlements', 'driverSettlementsFilter')->name('dashboard.driverSettlements');
+        Route::get('/dashboard/attendance-summary', 'attendanceSummaryFilter')->name('dashboard.attendanceSummary');
         Route::get('addon-list', 'addonList');
         Route::get('my-transactions/{year}/{month}', 'myTransaction');
     });
@@ -281,6 +283,9 @@ Route::group(['middleware' => ['common', 'auth', 'active', 'legacy.company']], f
     Route::controller(RoleController::class)->group(function () {
         Route::get('role/permission/{id}', 'permission')->name('role.permission');
         Route::post('role/set_permission', 'setPermission')->name('role.setPermission');
+        Route::get('permissions/matrix', 'permissionMatrix')->name('permissions.matrix');
+        Route::post('permissions/matrix/role/{roleId}', 'saveRoleMatrix')->name('permissions.matrix.role');
+        Route::post('permissions/matrix/user/{userId}', 'saveUserMatrix')->name('permissions.matrix.user');
     });
 
     //Sms Template
@@ -839,6 +844,7 @@ Route::group(['middleware' => ['common', 'auth', 'active', 'legacy.company']], f
     Route::resource('payroll', PayrollController::class);
 
 
+    Route::post('attendance/bulk-mark', [AttendanceController::class, 'bulkMark'])->name('attendances.bulkMark');
     Route::post('attendance/delete/{date}/{employee_id}', [AttendanceController::class, 'delete'])->name('attendances.delete');
     Route::post('attendance/deletebyselection', [AttendanceController::class, 'deleteBySelection']);
     Route::post('attendance/importDeviceCsv', [AttendanceController::class, 'importDeviceCsv'])->name('attendances.importDeviceCsv');
@@ -970,6 +976,9 @@ Route::group(['middleware' => ['common', 'auth', 'active', 'legacy.company']], f
         Route::post('water-logistics/schedules/generate-due', 'generateDueSchedules')->name('water-logistics.schedules.generate-due');
         Route::post('water-logistics/can-deliveries', 'storeCanDelivery')->name('water-logistics.can-deliveries.store');
         Route::post('water-logistics/can', 'storeCanDelivery')->name('water-logistics.can.store');
+        Route::get('water-logistics/driver-ledger', 'driverLedger')->name('water-logistics.driver-ledger');
+        Route::post('water-logistics/plant-intakes', 'storePlantIntake')->name('water-logistics.plant-intakes.store');
+        Route::post('water-logistics/driver-surrender', 'driverCashSurrender')->name('water-logistics.driver-surrender.store');
         Route::get('water-logistics/credit-aging', 'creditAging')->name('water-logistics.credit-aging');
         Route::post('water-logistics/calculate-trip', 'calculateTankerTrip')->name('water-logistics.calculate-trip');
         Route::get('fleet/tracking', 'fleetTracking')->name('fleet.tracking');
@@ -990,6 +999,7 @@ Route::group(['middleware' => ['common', 'auth', 'active', 'legacy.company']], f
         Route::post('cafe/pos/shifts/open', 'openShift')->name('cafe.pos.shifts.open');
         Route::post('cafe/pos/shifts/close', 'closeShift')->name('cafe.pos.shifts.close');
         Route::patch('cafe/pos/products/{id}/availability', 'toggleProductAvailability')->name('cafe.pos.products.availability');
+        Route::post('cafe/pos/colors', 'saveColors')->name('cafe.pos.colors');
         Route::post('cafe/reconcile-drawer', 'reconcileDrawer')->name('cafe.reconcile-drawer');
         Route::post('cafe/drawer', 'reconcileDrawer')->name('cafe.drawer.store');
         Route::post('cafe/raw-materials', 'storeRawMaterial')->name('cafe.raw-materials.store');

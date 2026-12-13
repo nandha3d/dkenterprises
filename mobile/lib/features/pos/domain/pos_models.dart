@@ -66,11 +66,15 @@ class PosCategory {
   final int id;
   final String name;
   final int? parentId;
+  final String? colorHex;
+  final String? textColorHex;
 
   const PosCategory({
     required this.id,
     required this.name,
     this.parentId,
+    this.colorHex,
+    this.textColorHex,
   });
 
   factory PosCategory.fromJson(Map<String, dynamic> json) {
@@ -78,6 +82,8 @@ class PosCategory {
       id: _toInt(json['id']),
       name: (json['name'] ?? 'Category').toString(),
       parentId: _toNullableInt(json['parent_id']),
+      colorHex: json['color_hex']?.toString(),
+      textColorHex: json['text_color_hex']?.toString(),
     );
   }
 
@@ -85,7 +91,23 @@ class PosCategory {
         'id': id,
         'name': name,
         'parent_id': parentId,
+        if (colorHex != null) 'color_hex': colorHex,
+        if (textColorHex != null) 'text_color_hex': textColorHex,
       };
+
+  PosCategory copyWith({
+    String? colorHex,
+    String? textColorHex,
+    bool clearColors = false,
+  }) {
+    return PosCategory(
+      id: id,
+      name: name,
+      parentId: parentId,
+      colorHex: clearColors ? null : (colorHex ?? this.colorHex),
+      textColorHex: clearColors ? null : (textColorHex ?? this.textColorHex),
+    );
+  }
 }
 
 @immutable
@@ -100,6 +122,7 @@ class PosProduct {
   final double taxRate;
   final int taxMethod;
   final String? image;
+  final String? posColorHex;
   final bool isFeatured;
   final bool isAvailable;
   final double stockQty;
@@ -116,6 +139,7 @@ class PosProduct {
     this.taxRate = 0,
     this.taxMethod = 1,
     this.image,
+    this.posColorHex,
     this.isFeatured = false,
     this.isAvailable = true,
     this.stockQty = 0,
@@ -135,6 +159,7 @@ class PosProduct {
       taxRate: _toDouble(json['tax_rate']),
       taxMethod: _toInt(json['tax_method'], 1),
       image: json['image']?.toString(),
+      posColorHex: json['pos_color_hex']?.toString(),
       isFeatured: json['is_featured'] == true || json['is_featured'] == 1,
       isAvailable: availableRaw == null
           ? true
@@ -155,11 +180,32 @@ class PosProduct {
         'tax_rate': taxRate,
         'tax_method': taxMethod,
         'image': image,
+        if (posColorHex != null) 'pos_color_hex': posColorHex,
         'is_featured': isFeatured,
         'is_available': isAvailable,
         'stock_qty': stockQty,
         'alert_quantity': alertQty,
       };
+
+  PosProduct copyWith({String? posColorHex, bool clearColor = false}) {
+    return PosProduct(
+      id: id,
+      name: name,
+      code: code,
+      type: type,
+      price: price,
+      cost: cost,
+      categoryId: categoryId,
+      taxRate: taxRate,
+      taxMethod: taxMethod,
+      image: image,
+      posColorHex: clearColor ? null : (posColorHex ?? this.posColorHex),
+      isFeatured: isFeatured,
+      isAvailable: isAvailable,
+      stockQty: stockQty,
+      alertQty: alertQty,
+    );
+  }
 }
 
 @immutable
@@ -499,6 +545,9 @@ class PosOrderSummary {
 @immutable
 class PosBootstrapData {
   final int companyId;
+  final int? branchId;
+  final String? branchName;
+  final String? branchCode;
   final String? companyName;
   final String? gstin;
   final String? upiVpa;
@@ -515,9 +564,14 @@ class PosBootstrapData {
   final List<PosCategory> categories;
   final List<PosProduct> products;
   final List<PosTable> tables;
+  final Map<String, dynamic> posColors;
+  final Map<String, dynamic> posSetting;
 
   const PosBootstrapData({
     required this.companyId,
+    this.branchId,
+    this.branchName,
+    this.branchCode,
     this.companyName,
     this.gstin,
     this.upiVpa,
@@ -534,12 +588,18 @@ class PosBootstrapData {
     this.categories = const [],
     this.products = const [],
     this.tables = const [],
+    this.posColors = const {},
+    this.posSetting = const {},
   });
 
   factory PosBootstrapData.fromJson(Map<String, dynamic> json) {
-    final setting = json['pos_setting'] is Map ? Map<String, dynamic>.from(json['pos_setting'] as Map) : {};
+    final setting = json['pos_setting'] is Map ? Map<String, dynamic>.from(json['pos_setting'] as Map) : <String, dynamic>{};
+    final colors = json['pos_colors'] is Map ? Map<String, dynamic>.from(json['pos_colors'] as Map) : <String, dynamic>{};
     return PosBootstrapData(
       companyId: _toInt(json['company_id']),
+      branchId: _toNullableInt(json['branch_id']),
+      branchName: json['branch_name']?.toString(),
+      branchCode: json['branch_code']?.toString(),
       companyName: json['company_name']?.toString(),
       gstin: json['gstin']?.toString(),
       upiVpa: json['upi_vpa']?.toString(),
@@ -570,6 +630,8 @@ class PosBootstrapData {
       tables: (json['tables'] as List<dynamic>? ?? [])
           .map((e) => PosTable.fromJson(Map<String, dynamic>.from(e as Map)))
           .toList(),
+      posColors: colors,
+      posSetting: setting,
     );
   }
 }

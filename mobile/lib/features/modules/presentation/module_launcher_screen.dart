@@ -503,6 +503,25 @@ class _ModuleLauncherScreenState extends ConsumerState<ModuleLauncherScreen> {
             ),
           ],
         ),
+        const _ModuleCategory(
+          title: 'Administration & Workforce',
+          modules: [
+            _Module(
+              title: 'Role & Staff Permissions',
+              description: 'Read/Write permission matrix & individual staff overrides',
+              icon: Icons.admin_panel_settings_rounded,
+              route: '/admin/permissions',
+              color: AppColors.primary,
+            ),
+            _Module(
+              title: 'Attendance & Geofence',
+              description: 'Mark team roster, auto-geofence & attendance delegates',
+              icon: Icons.how_to_reg_rounded,
+              route: '/hrm/attendance',
+              color: AppColors.success,
+            ),
+          ],
+        ),
       ]);
     }
 

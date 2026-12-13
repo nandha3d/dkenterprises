@@ -27,7 +27,11 @@ class StoreExpenseRequest extends FormRequest
         return [
             'expense_category_id' => ['required', 'exists:expense_categories,id'],
             'warehouse_id' => ['required', 'exists:warehouses,id'],
-            'amount' => ['required', 'numeric', 'min:0.01'],
+            'amount' => ['nullable', 'numeric', 'min:0.01'],
+            'qty' => ['nullable', 'numeric', 'min:0.001'],
+            'unit' => ['nullable', 'string', 'max:50'],
+            'unit_id' => ['nullable', 'integer'],
+            'unit_price' => ['nullable', 'numeric', 'min:0'],
             'account_id' => ['required', 'exists:accounts,id'],
             'note' => ['nullable', 'string', 'max:500'],
         ];

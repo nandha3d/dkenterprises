@@ -9,7 +9,30 @@
 
 @php
     $handle_discount_active = $role_has_permissions_list->where('name', 'handle_discount')->first();
+    $posCompanySettings = [];
+    if (!empty($companyId)) {
+        $compSettingsJson = DB::table('companies')->where('id', $companyId)->value('settings_json');
+        $posCompanySettings = is_string($compSettingsJson) ? (json_decode($compSettingsJson, true) ?: []) : [];
+    }
+    $legacyPosColors = is_array($posCompanySettings['pos_colors'] ?? null) ? $posCompanySettings['pos_colors'] : [];
 @endphp
+
+@if(!empty($legacyPosColors))
+<style>
+    @if(!empty($legacyPosColors['canvas_bg']))
+    #pos-layout.pos-section { background: {{ $legacyPosColors['canvas_bg'] }}; }
+    @endif
+    @if(!empty($legacyPosColors['header_bg']))
+    #pos-layout header .navbar { background: {{ $legacyPosColors['header_bg'] }}; }
+    @endif
+    @if(!empty($legacyPosColors['card_bg']))
+    #pos-layout .product-img, #pos-layout .table-container { background-color: {{ $legacyPosColors['card_bg'] }}; }
+    @endif
+    @if(!empty($legacyPosColors['primary_btn']))
+    #pos-layout .payment-btn, #pos-layout #submit-btn { background-color: {{ $legacyPosColors['primary_btn'] }} !important; border-color: {{ $legacyPosColors['primary_btn'] }} !important; }
+    @endif
+</style>
+@endif
 
 <x-success-message key="message" />
 <x-error-message key="phone_number" />
@@ -380,6 +403,9 @@
                                     @php
                                     if(isset($lims_sale_data) && !empty($lims_sale_data) && $lims_sale_data->warehouse_id) {
                                         $warehouse_id = $lims_sale_data->warehouse_id;
+                                    }
+                                    elseif(!empty($branchDefaultWarehouseId)) {
+                                        $warehouse_id = $branchDefaultWarehouseId;
                                     }
                                     elseif($lims_pos_setting_data) {
                                         $warehouse_id = $lims_pos_setting_data->warehouse_id;
@@ -1508,12 +1534,21 @@
             <input type="text" name="created_at" class="form-control date" placeholder="{{__('db.Choose date')}}" value="{{date($general_setting->date_format,strtotime('now'))}}"/>
             </div>
             <div class="col-md-6 form-group">
-            <label>{{ __('Expense Category') }} *</label>
-            <select name="expense_category_id" class="selectpicker form-control" required data-live-search="true" data-live-search-style="begins" title="Select Expense Category...">
-                @foreach($lims_expense_category_list as $expense_category)
-                <option value="{{$expense_category->id}}">{{$expense_category->name . ' (' . $expense_category->code. ')'}}</option>
-                @endforeach
-            </select>
+              <div class="d-flex justify-content-between align-items-center mb-1">
+                <label class="mb-0">{{ __('Expense Category') }} *</label>
+                <button type="button" class="btn btn-xs btn-outline-primary py-0 px-2 btn-toggle-pos-expcat">+ New</button>
+              </div>
+              <select name="expense_category_id" class="selectpicker form-control js-exp-cat-select" required data-live-search="true" data-live-search-style="begins" title="Select Expense Category...">
+                  @foreach($lims_expense_category_list as $expense_category)
+                  <option value="{{$expense_category->id}}">{{$expense_category->name . ' (' . $expense_category->code. ')'}}</option>
+                  @endforeach
+              </select>
+              <div class="input-group input-group-sm mt-1 d-none js-inline-expcat-box">
+                <input type="text" class="form-control js-inline-expcat-name" placeholder="New category name...">
+                <div class="input-group-append">
+                  <button type="button" class="btn btn-success btn-save-pos-expcat">Add</button>
+                </div>
+              </div>
             </div>
             <div class="col-md-6 form-group">
             <label>{{ __('Warehouse') }} *</label>
@@ -1522,6 +1557,17 @@
                 <option value="{{$warehouse->id}}">{{$warehouse->name}}</option>
                 @endforeach
             </select>
+            </div>
+            <div class="col-md-3 form-group">
+            <label>{{ __('Qty') }}</label>
+            <input type="number" name="qty" step="any" min="0.001" value="1" class="form-control">
+            </div>
+            <div class="col-md-3 form-group">
+            <label>{{ __('Unit') }}</label>
+            <input type="text" name="unit" list="pos-expense-unit-datalist" placeholder="Nos / Kg / Ltr" class="form-control">
+            <datalist id="pos-expense-unit-datalist">
+              <option value="Nos"><option value="Kg"><option value="Litre"><option value="Box"><option value="Case"><option value="Packet"><option value="Trip">
+            </datalist>
             </div>
             <div class="col-md-6 form-group">
             <label>{{ __('Amount') }} *</label>
@@ -2840,17 +2886,41 @@
         });
     });
 
+    function printHtmlInDefaultFormat(htmlContent) {
+        var defaultOpt = @json($lims_pos_setting_data->invoice_option ?? 'thermal');
+        var defaultSize = @json($lims_pos_setting_data->thermal_invoice_size ?? '80mm');
+        var pageRule = defaultOpt === 'a4'
+            ? '@page { size: A4 portrait; margin: 8mm; }'
+            : ('@page { size: ' + (defaultSize === '58mm' ? '58mm' : '80mm') + ' auto; margin: 1.5mm; }');
+        var iframe = document.createElement('iframe');
+        iframe.style.position = 'fixed';
+        iframe.style.right = '0';
+        iframe.style.bottom = '0';
+        iframe.style.width = '0';
+        iframe.style.height = '0';
+        iframe.style.border = '0';
+        document.body.appendChild(iframe);
+        var doc = iframe.contentWindow.document;
+        doc.open();
+        if (/<html[\s>]/i.test(htmlContent)) {
+            doc.write(htmlContent.replace(/<\/head>/i, '<style>' + pageRule + '<\/style><\/head>'));
+        } else {
+            doc.write('<!DOCTYPE html><html><head><meta charset="utf-8"><style>' + pageRule + ' body{margin:0;padding:2mm;font-family:monospace;font-size:12px;}<\/style><\/head><body>' + htmlContent + '<\/body><\/html>');
+        }
+        doc.close();
+        setTimeout(function() {
+            try {
+                iframe.contentWindow.focus();
+                iframe.contentWindow.print();
+            } finally {
+                setTimeout(function() { iframe.remove(); }, 1500);
+            }
+        }, 120);
+    }
+
     $(document).on("click", "#print-btn", function() {
         var divContents = document.getElementById("get-sale-details").innerHTML;
-        var a = window.open('');
-        a.document.write('<html>');
-        a.document.write('<body>');
-        a.document.write('<link rel="stylesheet" href="{{ versioned_asset('css/pages/sale-pos-3.css') }}"><link rel="stylesheet" href="{{ versioned_asset('css/pages/shared-customer-index-2.css') }}">');
-        a.document.write(divContents);
-        a.document.write('<\\/body><\\/html>');
-        a.document.close();
-        a.print();
-        setTimeout(function(){a.close();},10);
+        printHtmlInDefaultFormat(divContents);
     });
 
     function convertDate(isoDate) {
@@ -3962,9 +4032,9 @@
 
     function checkCreditLimit(){
         var selectedOption = $('#customer_id option:selected');
-        var credit_limit = selectedOption.data('credit-limit');
-        var due = parseFloat($('.due').text());
-        if (credit_limit !== null && credit_limit !== '' && due > credit_limit) {
+        var credit_limit = parseFloat(selectedOption.data('credit-limit'));
+        var due = parseFloat($('.due').text()) || 0;
+        if (!isNaN(credit_limit) && credit_limit > 0 && due > credit_limit) {
             alert('{{__("db.Credit limit exceeded! Customer credit limit:")}} ' + credit_limit);
             $('#submit-btn').prop('disabled', true);
         }else{
@@ -4060,6 +4130,7 @@
             $('.paying_amount').parent().addClass('col-md-12').removeClass('col-md-3 d-none');
             $('.paying_amount').addClass('cash_paying_amount');
             $('.paying_amount').val(0);
+            $('.paid_amount').val(0);
             $('.due').text($('#grand-total').text());
             $('.total_paying').text(0);
             checkCreditLimit();
@@ -5044,13 +5115,7 @@
                                     } else if (data.trim() === 'invoice_settings_error') {
                                         alert("{{ __('db.Please select either the 58mm or 80mm template as the default in Invoice Settings') }}");
                                     } else {
-                                        $('#pos-layout').css('display', 'none');
-                                        $('head').html('');
-                                        $('#print-layout').html(data);
-
-                                        setTimeout(function() {
-                                            window.print();
-                                        }, 50);
+                                        printHtmlInDefaultFormat(data);
                                     }
                                 },
                                 error: function(xhr, status, error) {
@@ -5401,6 +5466,45 @@
         localStorage.setItem("customer_display_data_array", JSON.stringify(customer_display_data_array));
     }
     /*-------------End Customer Display-----------*/
+
+    $(document).on('click', '.btn-toggle-pos-expcat', function() {
+        var $box = $(this).closest('.form-group').find('.js-inline-expcat-box');
+        $box.toggleClass('d-none');
+        if (!$box.hasClass('d-none')) {
+            $box.find('.js-inline-expcat-name').focus();
+        }
+    });
+
+    $(document).on('click', '.btn-save-pos-expcat', function() {
+        var $btn = $(this);
+        var $group = $btn.closest('.form-group');
+        var $input = $group.find('.js-inline-expcat-name');
+        var name = $.trim($input.val());
+        if (!name) return;
+        $btn.prop('disabled', true);
+        $.ajax({
+            url: '{{ route("expense_categories.store") }}',
+            method: 'POST',
+            headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content') },
+            data: { name: name },
+            success: function(res) {
+                var label = res.name + (res.code ? ' (' + res.code + ')' : '');
+                var $sel = $group.find('.js-exp-cat-select');
+                if ($sel.find('option[value="' + res.id + '"]').length === 0) {
+                    $sel.append('<option value="' + res.id + '">' + label + '</option>');
+                }
+                $sel.val(res.id);
+                if ($.fn.selectpicker && $sel.hasClass('selectpicker')) {
+                    $sel.selectpicker('refresh');
+                }
+                $input.val('');
+                $group.find('.js-inline-expcat-box').addClass('d-none');
+            },
+            complete: function() {
+                $btn.prop('disabled', false);
+            }
+        });
+    });
 
 </script>
 

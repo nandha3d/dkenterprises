@@ -77,6 +77,10 @@
         }
 
         @media print {
+            @page {
+                size: 58mm auto;
+                margin: 1.5mm;
+            }
             * {
                 font-size: 10px !important;
                 line-height: 20px;

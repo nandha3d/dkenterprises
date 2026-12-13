@@ -4,6 +4,11 @@
 <x-error-message key="not_permitted" />
 
 <x-hrm-command-bar active="attendance">
+    @if(!empty($canMarkTeam))
+    <button class="btn btn-success" type="button" data-toggle="collapse" data-target="#teamRosterSection" aria-expanded="true" aria-controls="teamRosterSection">
+        <i class="fa fa-users"></i> Take Team Attendance
+    </button>
+    @endif
     <button class="btn btn-secondary" type="button" data-toggle="collapse" data-target="#filterSection" aria-expanded="false" aria-controls="filterSection">
         <i class="fa fa-filter"></i> {{ __('db.Filter') }}
     </button>
@@ -20,6 +25,69 @@
 
 <section class="section-workspace-view">
     <div class="container-fluid">
+
+        @if(!empty($canMarkTeam))
+        <div class="collapse show mb-4" id="teamRosterSection">
+            <div class="card border-success shadow-sm" id="team-roster">
+                <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                    <strong><i class="fa fa-check-square-o text-success mr-1"></i> Delegated Team Attendance Roster ({{ date('d M Y') }})</strong>
+                    <small class="text-muted">Authorized staff/cashier can mark all staff in one submit.</small>
+                </div>
+                <div class="card-body">
+                    <form method="POST" action="{{ route('attendances.bulkMark') }}">
+                        @csrf
+                        <div class="row mb-2 align-items-end">
+                            <div class="col-md-3">
+                                <label class="small font-weight-bold mb-1">Attendance Date</label>
+                                <input type="date" name="date" class="form-control form-control-sm" value="{{ date('Y-m-d') }}" required>
+                            </div>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="table table-sm table-bordered mb-2">
+                                <thead class="thead-light">
+                                    <tr>
+                                        <th>Staff Member</th>
+                                        <th>Department</th>
+                                        <th style="width:170px;">Status</th>
+                                        <th style="width:130px;">Check-In</th>
+                                        <th>Note</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @forelse(($teamRoster ?? []) as $member)
+                                    <tr>
+                                        <td class="font-weight-bold">{{ $member['name'] }}</td>
+                                        <td class="small text-muted">{{ $member['department'] ?: '-' }}</td>
+                                        <td>
+                                            @php $st = $member['status'] ?? 'present'; @endphp
+                                            <select name="statuses[{{ $member['employee_id'] }}]" class="form-control form-control-sm">
+                                                <option value="present" {{ $st === 'present' ? 'selected' : '' }}>Present</option>
+                                                <option value="late" {{ $st === 'late' ? 'selected' : '' }}>Late</option>
+                                                <option value="half_day" {{ $st === 'half_day' ? 'selected' : '' }}>Half Day</option>
+                                                <option value="absent" {{ $st === 'absent' || $st === 'on_leave' ? 'selected' : '' }}>Absent</option>
+                                            </select>
+                                        </td>
+                                        <td>
+                                            <input type="text" name="checkins[{{ $member['employee_id'] }}]" class="form-control form-control-sm" value="{{ $member['checkin'] ?? date('H:i') }}" placeholder="09:00">
+                                        </td>
+                                        <td>
+                                            <input type="text" name="notes[{{ $member['employee_id'] }}]" class="form-control form-control-sm" placeholder="Optional note">
+                                        </td>
+                                    </tr>
+                                    @empty
+                                    <tr><td colspan="5" class="text-center text-muted py-2">No active staff records found.</td></tr>
+                                    @endforelse
+                                </tbody>
+                            </table>
+                        </div>
+                        <div class="text-right">
+                            <button type="submit" class="btn btn-success btn-sm"><i class="dripicons-checkmark"></i> Save Team Attendance</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+        @endif
 
         <!-- Filter Collapsible -->
         <div class="collapse mb-4" id="filterSection">

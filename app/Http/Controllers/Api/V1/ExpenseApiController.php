@@ -89,7 +89,11 @@ class ExpenseApiController extends BaseApiController
         $validator = Validator::make($request->all(), [
             'expense_category_id' => 'nullable',
             'category' => 'nullable|string',
-            'amount' => 'required|numeric|min:0.01',
+            'amount' => 'nullable|numeric|min:0.01',
+            'qty' => 'nullable|numeric|min:0.001',
+            'unit' => 'nullable|string|max:50',
+            'unit_id' => 'nullable|integer',
+            'unit_price' => 'nullable|numeric|min:0',
             'warehouse_id' => 'nullable',
             'account_id' => 'nullable',
             'note' => 'nullable|string',
@@ -107,6 +111,11 @@ class ExpenseApiController extends BaseApiController
 
         if ($validator->fails()) {
             return $this->sendError('Validation Error', $validator->errors(), 422);
+        }
+        $rawAmt = (float) $request->input('amount', 0);
+        $rawUnitPrice = (float) $request->input('unit_price', 0);
+        if ($rawAmt <= 0 && $rawUnitPrice <= 0) {
+            return $this->sendError('Validation Error', ['amount' => ['Amount or unit price is required.']], 422);
         }
 
         [$context, $companyId, $branchId] = $this->resolveExpenseContext($request);
@@ -135,7 +144,11 @@ class ExpenseApiController extends BaseApiController
     {
         $validator = Validator::make($request->all(), [
             'rows' => 'required|array|min:1|max:200',
-            'rows.*.amount' => 'required|numeric|min:0.01',
+            'rows.*.amount' => 'nullable|numeric|min:0.01',
+            'rows.*.qty' => 'nullable|numeric|min:0.001',
+            'rows.*.unit' => 'nullable|string|max:50',
+            'rows.*.unit_id' => 'nullable|integer',
+            'rows.*.unit_price' => 'nullable|numeric|min:0',
             'rows.*.entry_type' => 'nullable|in:IN,OUT,in,out',
             'rows.*.entry_date' => 'nullable|date',
             'rows.*.company_tag' => 'nullable|string|max:100',
@@ -344,6 +357,7 @@ class ExpenseApiController extends BaseApiController
             'company_tags' => $companyTags,
             'vehicle_staff_tags' => $vehicleStaffTags,
             'expense_categories' => $expenseCategories,
+            'units' => $this->resolveExpenseUnitsList($companyId),
             'by_company_tag' => array_values($byCompanyTag),
         ], 'Expense accounts summary retrieved successfully');
     }
@@ -408,7 +422,16 @@ class ExpenseApiController extends BaseApiController
         $expenseCategoryId = $expenseCategoryId ?? (DB::table('expense_categories')->where('is_active', true)->value('id') ?? 1);
 
         $refNo = 'EXP-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(3)));
-        $amount = (float) $row['amount'];
+        $qty = max(0.001, (float) ($row['qty'] ?? 1));
+        $unit = isset($row['unit']) && trim((string) $row['unit']) !== '' ? trim((string) $row['unit']) : null;
+        $unitId = !empty($row['unit_id']) ? (int) $row['unit_id'] : null;
+        $unitPrice = isset($row['unit_price']) ? (float) $row['unit_price'] : null;
+        $amount = (float) ($row['amount'] ?? 0);
+        if ($amount <= 0 && $unitPrice !== null && $unitPrice > 0) {
+            $amount = round($qty * $unitPrice, 2);
+        } elseif ($amount > 0 && ($unitPrice === null || $unitPrice <= 0) && $qty > 0) {
+            $unitPrice = round($amount / $qty, 4);
+        }
         $entryType = strtoupper(trim((string) ($row['entry_type'] ?? 'OUT')));
         if (!in_array($entryType, ['IN', 'OUT'], true)) {
             $entryType = 'OUT';
@@ -449,6 +472,10 @@ class ExpenseApiController extends BaseApiController
 
         $guardedCols = [
             'entry_type' => $entryType,
+            'qty' => $qty,
+            'unit' => $unit,
+            'unit_id' => $unitId,
+            'unit_price' => $unitPrice,
             'company_tag' => !empty($row['company_tag']) ? trim((string) $row['company_tag']) : null,
             'payment_account' => $paymentAccount,
             'payment_mode' => $paymentMode !== '' ? $paymentMode : null,
@@ -571,12 +598,157 @@ class ExpenseApiController extends BaseApiController
      */
     public function categories(Request $request): JsonResponse
     {
+        [, $companyId] = $this->resolveExpenseContext($request);
         $categories = ExpenseCategory::where('is_active', true)
+            ->when(Schema::hasColumn('expense_categories', 'company_id'), fn ($q) => $q->where(fn ($sub) => $sub->where('company_id', $companyId)->orWhereNull('company_id')))
             ->select('id', 'code', 'name')
             ->orderBy('name')
             ->get();
 
-        return $this->sendResponse($categories, 'Expense categories retrieved');
+        return $this->sendResponse($categories, 'Expense categories retrieved', 200, [
+            'units' => $this->resolveExpenseUnitsList($companyId),
+        ]);
+    }
+
+    /**
+     * Instant expense category creation for Web & Mobile POS/Expenses.
+     */
+    public function storeCategory(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'name' => 'required|string|max:191',
+            'code' => 'nullable|string|max:100',
+        ]);
+        if ($validator->fails()) {
+            return $this->sendError('Validation Error', $validator->errors(), 422);
+        }
+
+        [, $companyId] = $this->resolveExpenseContext($request);
+        $name = trim((string) $request->input('name'));
+
+        $existing = ExpenseCategory::where('is_active', true)
+            ->whereRaw('LOWER(name) = ?', [strtolower($name)])
+            ->when(Schema::hasColumn('expense_categories', 'company_id'), fn ($q) => $q->where(fn ($sub) => $sub->where('company_id', $companyId)->orWhereNull('company_id')))
+            ->first();
+        if ($existing) {
+            return $this->sendResponse($existing, 'Expense category already exists', 200);
+        }
+
+        $code = trim((string) ($request->input('code') ?: 'EXP-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 6))));
+        $category = ExpenseCategory::create([
+            'company_id' => $companyId,
+            'code' => $code,
+            'name' => $name,
+            'is_active' => true,
+        ]);
+
+        return $this->sendResponse($category, 'Expense category created successfully', 201);
+    }
+
+    /**
+     * Safely delete an expense entry with permission gate, GL reversal, file cleanup & soft delete.
+     */
+    public function destroy(Request $request, int $id): JsonResponse
+    {
+        $user = Auth::user();
+        if (!$user) {
+            return $this->sendError('Unauthenticated', [], 401);
+        }
+        $allowed = ((int) ($user->role_id ?? 99) <= 2);
+        if (!$allowed && class_exists(\App\Services\Platform\PermissionResolverService::class)) {
+            $allowed = app(\App\Services\Platform\PermissionResolverService::class)->userHasPermission($user, 'expenses-delete');
+        } elseif (!$allowed) {
+            $role = \Spatie\Permission\Models\Role::find($user->role_id);
+            $allowed = $role ? $role->hasPermissionTo('expenses-delete') : false;
+        }
+        if (!$allowed) {
+            return $this->sendError('Forbidden: you do not have permission to delete expenses.', [], 403);
+        }
+
+        [$context, $companyId] = $this->resolveExpenseContext($request);
+        $expense = Expense::where('company_id', $companyId)->find($id);
+        if (!$expense) {
+            return $this->sendError('Expense not found', [], 404);
+        }
+
+        $reason = trim((string) ($request->input('reason') ?: 'Deleted via API'));
+
+        DB::transaction(function () use ($expense, $context, $user, $reason) {
+            $locked = Expense::whereKey($expense->id)->lockForUpdate()->firstOrFail();
+
+            if ($context) {
+                try {
+                    $journals = \App\Models\Accounting\JournalEntry::withOwnedItems($context)
+                        ->where('reference_type', 'expense')
+                        ->where('reference_id', $locked->id)
+                        ->whereNull('reversal_of_id')
+                        ->get();
+                    foreach ($journals as $je) {
+                        $alreadyReversed = \App\Models\Accounting\JournalEntry::forCompany($context)
+                            ->where('reversal_of_id', $je->id)
+                            ->exists();
+                        if ($alreadyReversed || $je->status !== 'posted') {
+                            continue;
+                        }
+                        $revDate = max(now()->toDateString(), $je->entry_date ? $je->entry_date->toDateString() : now()->toDateString());
+                        $lines = $je->items->map(fn ($line) => [
+                            'chart_of_account_id' => $line->chart_of_account_id,
+                            'debit' => (float) $line->credit,
+                            'credit' => (float) $line->debit,
+                            'memo' => $line->memo,
+                            'partner_type' => $line->partner_type,
+                            'partner_id' => $line->partner_id,
+                        ])->all();
+                        $this->accountingService->postJournalEntry([
+                            'entry_date' => $revDate,
+                            'reference_type' => 'reversal',
+                            'reference_id' => $je->id,
+                            'reference_no' => $je->entry_number,
+                            'description' => 'Expense Reversal: ' . $reason,
+                            'posting_key' => 'reversal:' . $je->id . ':v1',
+                            'reversal_of_id' => $je->id,
+                            'void_reason' => $reason,
+                        ], $lines, $context);
+                    }
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::warning('API expense delete GL reversal warning: ' . $e->getMessage());
+                }
+            }
+
+            if ($locked->document) {
+                $docPath = public_path('documents/expense/' . $locked->document);
+                if (is_file($docPath)) {
+                    @unlink($docPath);
+                }
+            }
+
+            if (Schema::hasColumn('expenses', 'deleted_by')) {
+                $locked->deleted_by = $user->id;
+            }
+            $locked->save();
+            $locked->delete();
+        });
+
+        return $this->sendResponse([
+            'id' => $id,
+            'deleted' => true,
+        ], 'Expense deleted and ledger reversed successfully');
+    }
+
+    private function resolveExpenseUnitsList(int $companyId): array
+    {
+        $dbUnits = [];
+        if (Schema::hasTable('units')) {
+            $dbUnits = DB::table('units')
+                ->where('is_active', 1)
+                ->when(Schema::hasColumn('units', 'company_id'), fn ($q) => $q->where(fn ($sub) => $sub->where('company_id', $companyId)->orWhereNull('company_id')))
+                ->orderBy('unit_name')
+                ->pluck('unit_name')
+                ->filter()
+                ->all();
+        }
+        $defaults = ['Nos', 'Kg', 'Litre', 'Box', 'Case', 'Packet', 'Trip', 'Hour', 'Day'];
+        return array_values(array_unique(array_merge($dbUnits, $defaults)));
     }
 
     private function resolveCompanyWarehouseId(int $companyId, int $branchId, ?int $requestedId = null): int

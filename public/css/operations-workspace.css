@@ -1562,3 +1562,35 @@ body.dark-mode .jw-empty-icon {
     background: #1e293b;
     color: var(--z-primary-text);
 }
+
+@media (max-width: 1199.98px) {
+    html.jw-zero-scroll-html,
+    body.jw-zero-scroll-body,
+    body:has(.jw-workspace),
+    body:has(.ops-hub-view),
+    body:has(.jw-hub-view) {
+        height: auto !important;
+        max-height: none !important;
+        overflow-y: auto !important;
+        -webkit-overflow-scrolling: touch;
+    }
+    body.jw-zero-scroll-body #content,
+    body:has(.jw-workspace) #content,
+    body:has(.ops-hub-view) #content,
+    body:has(.jw-hub-view) #content {
+        height: auto !important;
+        max-height: none !important;
+        overflow: visible !important;
+        padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+    body.jw-zero-scroll-body .ops-workspace-view,
+    .ops-workspace-view,
+    .ops-workspace-view:has(.jw-workspace),
+    .ops-workspace-view:has(.ops-hub-view),
+    .ops-workspace-view:has(.jw-hub-view) {
+        height: auto !important;
+        max-height: none !important;
+        overflow: visible !important;
+        display: block !important;
+    }
+}

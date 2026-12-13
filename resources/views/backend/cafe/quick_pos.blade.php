@@ -27,6 +27,16 @@
             'Online Aggregator' => 1.15,
         ];
     }
+    $posColors = is_array($bootstrap['pos_colors'] ?? null) ? $bootstrap['pos_colors'] : [];
+    $posCatColorMap = [];
+    foreach ($posCategories as $catItem) {
+        if (!empty($catItem['color_hex'])) {
+            $posCatColorMap[(string) $catItem['id']] = [
+                'bg' => $catItem['color_hex'],
+                'text' => $catItem['text_color_hex'] ?? null,
+            ];
+        }
+    }
 @endphp
 
 @push('css')
@@ -37,17 +47,24 @@
 
 <style>
     :root {
-        --cafe-canvas: #FBF4EA;
-        --cafe-surface: #FFFFFF;
+        --cafe-canvas: {{ $posColors['canvas_bg'] ?? '#FBF4EA' }};
+        --cafe-surface: {{ $posColors['card_bg'] ?? '#FFFFFF' }};
         --cafe-surface-tonal: #F3E9DC;
         --cafe-ink: #2B1B14;
         --cafe-muted: #6E5D53;
-        --cafe-primary: #C2542D;
+        --cafe-primary: {{ $posColors['primary_btn'] ?? '#C2542D' }};
         --cafe-action: #F4A62A;
         --cafe-mint: #1FA971;
         --cafe-coral: #E8505B;
         --cafe-hairline: #E6D8C8;
+        --pos-header-bg: {{ $posColors['header_bg'] ?? '#FFFFFF' }};
+        --pos-sidebar-bg: {{ $posColors['sidebar_bg'] ?? '#FFFFFF' }};
+        --pos-cart-bg: {{ $posColors['cart_bg'] ?? '#FFFFFF' }};
+        --pos-card-accent: {{ $posColors['card_accent'] ?? '#C2542D' }};
     }
+    .stitch-header-bar { background: var(--pos-header-bg, #FFFFFF); }
+    .stitch-cat-rail { background: var(--pos-sidebar-bg, #FFFFFF); }
+    #pos-cart-panel { background: var(--pos-cart-bg, #FFFFFF); }
 
     .stitch-pos-shell {
         --pos-ticket-w: 36%;
@@ -993,7 +1010,7 @@
                     <span style="width:7px;height:7px;border-radius:50%;background:var(--cafe-mint);display:inline-block;" title="Live ERP Connected"></span>
                 </div>
                 <div style="font-size:10.5px;color:var(--cafe-muted);font-weight:600;white-space:nowrap;">
-                    {{ $companyName }} &bull;
+                    {{ $companyName }}@if(!empty($activeBranchName)) &bull; <span id="pos-branch-badge" style="color:var(--cafe-primary);font-weight:700;">{{ $activeBranchName }}</span>@endif &bull;
                     <span id="pos-shift-badge">
                         @if($activeShift)
                             Shift #{{ $activeShift['id'] }} (₹{{ number_format((float)($activeShift['cash_in_hand'] ?? 0), 0) }})
@@ -1062,6 +1079,9 @@
             </button>
             <button type="button" id="btn-customize-pos" class="stitch-icon-btn" title="Customize POS" onclick="openPosCustomizeModal()">
                 <i class="fa fa-sliders"></i>
+            </button>
+            <button type="button" id="btn-pos-colors" class="stitch-icon-btn" title="POS Colors &amp; Theme" onclick="openPosCustomizeModal('colors')">
+                <i class="fa fa-paint-brush"></i>
             </button>
             <button type="button" class="stitch-icon-btn" title="Print Settings &amp; Label Studio" onclick="openPrintStudioModal('80mm')">
                 <i class="fa fa-qrcode"></i>
@@ -1139,7 +1159,11 @@
                         <span class="stitch-cat-count">{{ count($posProducts) }}</span>
                     </button>
                     @foreach($posCategories as $cat)
-                        <button type="button" class="stitch-cat-tab" data-cat="{{ $cat['id'] }}" onclick="selectCategory('{{ $cat['id'] }}', this)">
+                        <button type="button" class="stitch-cat-tab" data-cat="{{ $cat['id'] }}"
+                            @if(!empty($cat['color_hex']) || !empty($cat['text_color_hex']))
+                                style="{{ !empty($cat['color_hex']) ? 'background:' . e($cat['color_hex']) . ';border-color:' . e($cat['color_hex']) . ';' : '' }}{{ !empty($cat['text_color_hex']) ? 'color:' . e($cat['text_color_hex']) . ';' : '' }}"
+                            @endif
+                            onclick="selectCategory('{{ $cat['id'] }}', this)">
                             <span style="overflow:hidden;text-overflow:ellipsis;">{{ $cat['name'] }}</span>
                             <span class="stitch-cat-count">{{ collect($posProducts)->where('category_id', $cat['id'])->count() }}</span>
                         </button>
@@ -1412,6 +1436,9 @@
                     <button type="button" class="stitch-builder-tab" data-builder-tab="cart" onclick="switchPosCustomizerTab('cart')">
                         <i class="fa fa-shopping-cart"></i> Order Cart Elements
                     </button>
+                    <button type="button" class="stitch-builder-tab" data-builder-tab="colors" onclick="switchPosCustomizerTab('colors')">
+                        <i class="fa fa-paint-brush"></i> Colors &amp; Theme
+                    </button>
                 </div>
 
                 <!-- TAB 1: Per-Layout Width & Height Dimensions -->
@@ -1561,6 +1588,70 @@
                     <div id="pos-cart-elements-builder"></div>
                 </div>
 
+                <!-- TAB 4: Colors & Theme Studio -->
+                <div id="pos-builder-tab-colors" style="display:none;">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span style="font-size:11px;font-weight:800;color:var(--cafe-muted);">SECTION &amp; THEME COLORS (SYNCED TO WEB + MOBILE)</span>
+                        <button type="button" class="btn btn-xs btn-outline-danger" style="border-radius:999px;font-weight:700;" onclick="resetPosColorsTheme()">Reset All Colors</button>
+                    </div>
+                    <div class="row mb-3" style="row-gap:8px;">
+                        <div class="col-6 col-md-4">
+                            <label class="small font-weight-bold d-block mb-1">Header Background</label>
+                            <input type="color" id="clr-header-bg" class="form-control form-control-sm p-1 js-pos-sec-clr" data-key="header_bg" value="{{ $posColors['header_bg'] ?? '#FFFFFF' }}">
+                        </div>
+                        <div class="col-6 col-md-4">
+                            <label class="small font-weight-bold d-block mb-1">Category Rail</label>
+                            <input type="color" id="clr-sidebar-bg" class="form-control form-control-sm p-1 js-pos-sec-clr" data-key="sidebar_bg" value="{{ $posColors['sidebar_bg'] ?? '#FFFFFF' }}">
+                        </div>
+                        <div class="col-6 col-md-4">
+                            <label class="small font-weight-bold d-block mb-1">POS Canvas</label>
+                            <input type="color" id="clr-canvas-bg" class="form-control form-control-sm p-1 js-pos-sec-clr" data-key="canvas_bg" value="{{ $posColors['canvas_bg'] ?? '#FBF4EA' }}">
+                        </div>
+                        <div class="col-6 col-md-4">
+                            <label class="small font-weight-bold d-block mb-1">Order Cart Pane</label>
+                            <input type="color" id="clr-cart-bg" class="form-control form-control-sm p-1 js-pos-sec-clr" data-key="cart_bg" value="{{ $posColors['cart_bg'] ?? '#FFFFFF' }}">
+                        </div>
+                        <div class="col-6 col-md-4">
+                            <label class="small font-weight-bold d-block mb-1">Menu Card Background</label>
+                            <input type="color" id="clr-card-bg" class="form-control form-control-sm p-1 js-pos-sec-clr" data-key="card_bg" value="{{ $posColors['card_bg'] ?? '#FFFFFF' }}">
+                        </div>
+                        <div class="col-6 col-md-4">
+                            <label class="small font-weight-bold d-block mb-1">Primary Accent / Pay Button</label>
+                            <input type="color" id="clr-primary-btn" class="form-control form-control-sm p-1 js-pos-sec-clr" data-key="primary_btn" value="{{ $posColors['primary_btn'] ?? '#C2542D' }}">
+                        </div>
+                    </div>
+
+                    <div class="mb-2" style="font-size:11px;font-weight:800;color:var(--cafe-muted);">CATEGORY COLORS</div>
+                    <div id="pos-cat-colors-list" class="row mb-3" style="row-gap:6px;">
+                        @foreach($posCategories as $cat)
+                        <div class="col-6 col-md-4">
+                            <div class="d-flex align-items-center justify-content-between p-2 border rounded bg-light">
+                                <span class="small font-weight-bold text-truncate mr-1">{{ $cat['name'] }}</span>
+                                <input type="color" class="js-pos-cat-clr" data-cat-id="{{ $cat['id'] }}" value="{{ $cat['color_hex'] ?? '#F3E9DC' }}" style="width:32px;height:26px;border:0;background:transparent;">
+                            </div>
+                        </div>
+                        @endforeach
+                    </div>
+
+                    <div class="mb-2" style="font-size:11px;font-weight:800;color:var(--cafe-muted);">ITEM CARD COLORS</div>
+                    <div id="pos-item-colors-list" class="row mb-3" style="max-height:170px;overflow-y:auto;row-gap:6px;">
+                        @foreach(array_slice($posProducts, 0, 40) as $prod)
+                        <div class="col-6 col-md-4">
+                            <div class="d-flex align-items-center justify-content-between p-2 border rounded bg-light">
+                                <span class="small text-truncate mr-1">{{ $prod['name'] }}</span>
+                                <input type="color" class="js-pos-item-clr" data-prod-id="{{ $prod['id'] }}" value="{{ $prod['pos_color_hex'] ?? '#FFFFFF' }}" style="width:32px;height:26px;border:0;background:transparent;">
+                            </div>
+                        </div>
+                        @endforeach
+                    </div>
+
+                    <div class="text-right">
+                        <button type="button" class="btn btn-sm btn-primary font-weight-bold" id="btn-save-pos-colors" onclick="savePosColorsTheme()">
+                            <i class="fa fa-save"></i> Save Colors to Terminal
+                        </button>
+                    </div>
+                </div>
+
                 <div class="d-flex mt-3" style="gap:8px;">
                     <button type="button" class="btn btn-sm flex-fill" style="background:var(--cafe-primary);color:#fff;font-weight:700;border-radius:10px;" onclick="$('#posCustomizeModal').modal('hide'); openPosLayoutsModal();">
                         <i class="fa fa-th-large"></i> Open 10-Layout Studio
@@ -1663,6 +1754,9 @@
     const POS_ORDERS_URL = '{{ route("cafe.pos.orders") }}';
     const POS_SHIFT_OPEN_URL = '{{ route("cafe.pos.shifts.open") }}';
     const POS_PRINT_JOB_URL_TEMPLATE = '{{ route("cafe.pos.orders.print-job", ["id" => "__ID__"]) }}';
+    const POS_COLORS_URL = '{{ route("cafe.pos.colors") }}';
+    let posCategoryColorsMap = @json($posCatColorMap);
+    let posSectionColors = @json($posColors);
     const POS_PRICE_TIERS = @json($posPriceTiers);
     const POS_COMPANY_NAME = @json($companyName);
     const POS_UPI_VPA = @json($upiVpa ?? '');
@@ -2010,9 +2104,12 @@
         headerElements: JSON.parse(JSON.stringify(DEFAULT_HEADER_ELEMENTS)),
         cartElements: JSON.parse(JSON.stringify(DEFAULT_CART_ELEMENTS))
     };
+    const SERVER_PRINT_DEFAULTS = @json($bootstrap['pos_setting'] ?? []);
     let posPrintPrefs = {
-        format: '80mm',
-        transport: 'browser',
+        format: (SERVER_PRINT_DEFAULTS.invoice_option === 'a4')
+            ? 'a4'
+            : (SERVER_PRINT_DEFAULTS.thermal_invoice_size || '80mm'),
+        transport: (SERVER_PRINT_DEFAULTS.default_print_transport === 'serial') ? 'serial' : 'browser',
         autoPrintOnPay: false
     };
 
@@ -2262,7 +2359,7 @@
             shell.style.setProperty('--pos-grid-h', `${dims.workspaceHeightPx}px`);
         } else if (dims.workspaceHeightMode === 'auto') {
             shell.style.setProperty('--pos-grid-h', 'auto');
-        } else if (window.innerWidth <= 991) {
+        } else if (window.innerWidth <= 1199 || window.innerHeight < 760) {
             shell.style.setProperty('--pos-grid-h', 'auto');
         } else {
             const top = Math.max(0, workspace.getBoundingClientRect().top);
@@ -2443,10 +2540,124 @@
         document.querySelectorAll('.stitch-builder-tab').forEach(b => {
             b.classList.toggle('active', b.dataset.builderTab === tabName);
         });
-        ['sizes', 'workspace', 'cart'].forEach(t => {
+        ['sizes', 'workspace', 'cart', 'colors'].forEach(t => {
             const panel = document.getElementById(`pos-builder-tab-${t}`);
             if (panel) panel.style.display = t === tabName ? 'block' : 'none';
         });
+    }
+
+    function applyPosColorsToDom(sections, catColorsMap, itemColorsMap) {
+        const root = document.documentElement;
+        if (sections.canvas_bg) root.style.setProperty('--cafe-canvas', sections.canvas_bg);
+        if (sections.card_bg) root.style.setProperty('--cafe-surface', sections.card_bg);
+        if (sections.primary_btn) {
+            root.style.setProperty('--cafe-primary', sections.primary_btn);
+            root.style.setProperty('--pos-card-accent', sections.primary_btn);
+        }
+        if (sections.header_bg) root.style.setProperty('--pos-header-bg', sections.header_bg);
+        if (sections.sidebar_bg) root.style.setProperty('--pos-sidebar-bg', sections.sidebar_bg);
+        if (sections.cart_bg) root.style.setProperty('--pos-cart-bg', sections.cart_bg);
+
+        if (catColorsMap) {
+            document.querySelectorAll('#pos-category-strip .stitch-cat-tab[data-cat]').forEach(btn => {
+                const cid = btn.getAttribute('data-cat');
+                if (cid && cid !== 'all' && catColorsMap[cid] && catColorsMap[cid].bg) {
+                    btn.style.background = catColorsMap[cid].bg;
+                    btn.style.borderColor = catColorsMap[cid].bg;
+                    if (catColorsMap[cid].text) btn.style.color = catColorsMap[cid].text;
+                } else if (cid !== 'all') {
+                    btn.style.background = '';
+                    btn.style.borderColor = '';
+                    btn.style.color = '';
+                }
+            });
+        }
+        if (itemColorsMap) {
+            catalogProducts.forEach(p => {
+                if (Object.prototype.hasOwnProperty.call(itemColorsMap, String(p.id))) {
+                    p.pos_color_hex = itemColorsMap[String(p.id)];
+                }
+            });
+            renderCatalog();
+        }
+    }
+
+    document.addEventListener('input', function (e) {
+        if (e.target && e.target.classList && e.target.classList.contains('js-pos-sec-clr')) {
+            const key = e.target.getAttribute('data-key');
+            if (key) {
+                posSectionColors[key] = e.target.value;
+                applyPosColorsToDom(posSectionColors, null, null);
+            }
+        }
+    });
+
+    function savePosColorsTheme() {
+        const sections = {};
+        document.querySelectorAll('.js-pos-sec-clr').forEach(inp => {
+            sections[inp.getAttribute('data-key')] = inp.value;
+        });
+        const catPayload = [];
+        const catMap = {};
+        document.querySelectorAll('.js-pos-cat-clr').forEach(inp => {
+            const cid = Number(inp.getAttribute('data-cat-id'));
+            const hex = inp.value;
+            if (cid && hex && hex.toUpperCase() !== '#F3E9DC') {
+                catPayload.push({ id: cid, color_hex: hex });
+                catMap[String(cid)] = { bg: hex, text: null };
+            }
+        });
+        const itemPayload = [];
+        const itemMap = {};
+        document.querySelectorAll('.js-pos-item-clr').forEach(inp => {
+            const pid = Number(inp.getAttribute('data-prod-id'));
+            const hex = inp.value;
+            if (pid && hex && hex.toUpperCase() !== '#FFFFFF') {
+                itemPayload.push({ id: pid, pos_color_hex: hex });
+                itemMap[String(pid)] = hex;
+            }
+        });
+
+        fetch(POS_COLORS_URL, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-CSRF-TOKEN': POS_CSRF
+            },
+            body: JSON.stringify({
+                pos_colors: sections,
+                category_colors: catPayload,
+                product_colors: itemPayload
+            })
+        })
+        .then(r => r.json())
+        .then(() => {
+            posSectionColors = sections;
+            posCategoryColorsMap = catMap;
+            applyPosColorsToDom(sections, catMap, itemMap);
+            $('#posCustomizeModal').modal('hide');
+        }).catch(() => {});
+    }
+
+    function resetPosColorsTheme() {
+        fetch(POS_COLORS_URL, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-CSRF-TOKEN': POS_CSRF
+            },
+            body: JSON.stringify({ reset: true })
+        })
+        .then(r => r.json())
+        .then(() => {
+            posSectionColors = { header_bg: '#FFFFFF', sidebar_bg: '#FFFFFF', canvas_bg: '#FBF4EA', cart_bg: '#FFFFFF', card_bg: '#FFFFFF', primary_btn: '#C2542D' };
+            posCategoryColorsMap = {};
+            catalogProducts.forEach(p => { p.pos_color_hex = null; });
+            applyPosColorsToDom(posSectionColors, {}, {});
+            renderCatalog();
+        }).catch(() => {});
     }
 
     function syncDimSlidersToModal() {
@@ -2768,10 +2979,13 @@
             const stock = Number(item.stock_qty ?? 0);
             const isSoldOut = item.in_stock === false;
             const price = tierPrice(item);
+            const catClr = posCategoryColorsMap[String(item.category_id)]?.bg || '';
+            const cardTint = item.pos_color_hex || catClr || '';
+            const cardStyle = cardTint ? `style="border-color:${cardTint};box-shadow:inset 3px 0 0 ${cardTint};"` : '';
 
             if (density === 'list_rows') {
                 return `
-                    <div class="stitch-product-row ${qty > 0 ? 'in-cart' : ''} ${isSoldOut ? 'sold-out' : ''}"
+                    <div class="stitch-product-row ${qty > 0 ? 'in-cart' : ''} ${isSoldOut ? 'sold-out' : ''}" ${cardStyle}
                          onclick="${isSoldOut ? '' : `addToCart(${item.id}, 1)`}">
                         <div class="d-flex align-items-center" style="gap:8px;min-width:0;flex:1;">
                             ${item.code ? `<span style="font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:6px;background:var(--cafe-surface-tonal);color:var(--cafe-muted);white-space:nowrap;">${item.code}</span>` : ''}
@@ -2799,7 +3013,7 @@
             const isMicro = density === 'micro';
             const isLarge = density === 'large';
             return `
-                <div class="stitch-product-card ${qty > 0 ? 'in-cart' : ''} ${isSoldOut ? 'sold-out' : ''}"
+                <div class="stitch-product-card ${qty > 0 ? 'in-cart' : ''} ${isSoldOut ? 'sold-out' : ''}" ${cardStyle}
                      onclick="${isSoldOut ? '' : `addToCart(${item.id}, 1)`}">
                     <div class="d-flex justify-content-between align-items-center" style="gap:4px;">
                         <span style="font-size:${isMicro ? '9.5px' : '10px'};font-weight:700;padding:1px 6px;border-radius:999px;background:var(--cafe-surface-tonal);color:var(--cafe-muted);white-space:nowrap;">
@@ -3331,9 +3545,11 @@
 
         const pageSize = selectedPrintFormat === '58mm'
             ? '58mm auto'
-            : (selectedPrintFormat === 'sticker_50x25'
-                ? '50mm 25mm'
-                : (selectedPrintFormat === 'neck_tag_50x38' ? '50mm 38mm' : '80mm auto'));
+            : (selectedPrintFormat === 'a4'
+                ? 'A4 portrait'
+                : (selectedPrintFormat === 'sticker_50x25'
+                    ? '50mm 25mm'
+                    : (selectedPrintFormat === 'neck_tag_50x38' ? '50mm 38mm' : '80mm auto')));
 
         const iframe = document.createElement('iframe');
         iframe.style.position = 'fixed';
@@ -3358,110 +3574,6 @@
     .d-flex { display: flex; }
     .justify-content-between { justify-content: space-between; }
     hr { border: none; border-top: 1px dashed #000; margin: 4px 0; }
-    /* Retractable Top Bar + Multi-Bill Rush Tabs + Sleek Single-Row Footer */
-    #stitch-pos-shell.pos-toolbar-retracted .stitch-pos-grid {
-        height: var(--pos-grid-h, calc(100vh - 100px));
-    }
-    .stitch-retract-handle-row {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        margin: -3px 0 4px;
-    }
-    .stitch-retract-pill {
-        border: 1px solid var(--cafe-hairline);
-        background: var(--cafe-surface);
-        color: var(--cafe-muted);
-        border-radius: 999px;
-        font-size: 10px;
-        font-weight: 800;
-        padding: 1px 10px;
-        line-height: 1.4;
-        cursor: pointer;
-        transition: all 0.14s ease;
-    }
-    .stitch-retract-pill:hover {
-        color: var(--cafe-primary);
-        border-color: var(--cafe-primary);
-    }
-    .stitch-bill-tabs-bar {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 4px;
-        padding: 6px 10px;
-        background: var(--cafe-surface-tonal);
-        border-bottom: 1px solid var(--cafe-hairline);
-        border-radius: 14px 14px 0 0;
-        order: -10 !important;
-    }
-    .stitch-quick-slider-group {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        background: var(--cafe-surface);
-        border: 1px solid var(--cafe-hairline);
-        border-radius: 999px;
-        padding: 2px 10px;
-        font-size: 10.5px;
-        font-weight: 800;
-        color: var(--cafe-muted);
-    }
-    .stitch-bill-tab {
-        border: 1px solid var(--cafe-hairline);
-        background: #fff;
-        color: var(--cafe-ink);
-        border-radius: 999px;
-        padding: 3px 9px;
-        font-size: 11px;
-        font-weight: 800;
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        white-space: nowrap;
-        cursor: pointer;
-        transition: all 0.12s ease;
-    }
-    .stitch-bill-tab.active {
-        background: var(--cafe-primary);
-        color: #fff;
-        border-color: var(--cafe-primary);
-        box-shadow: 0 2px 6px rgba(194, 84, 45, 0.22);
-    }
-    .stitch-bill-tab-close {
-        font-size: 12px;
-        line-height: 1;
-        opacity: 0.72;
-        padding: 0 2px;
-    }
-    .stitch-bill-tab-close:hover { opacity: 1; }
-    .stitch-bill-add-btn {
-        border: 1px dashed var(--cafe-primary);
-        background: rgba(194, 84, 45, 0.08);
-        color: var(--cafe-primary);
-        border-radius: 999px;
-        padding: 3px 9px;
-        font-size: 11px;
-        font-weight: 800;
-        white-space: nowrap;
-        cursor: pointer;
-        flex-shrink: 0;
-    }
-    .stitch-rush-action-row {
-        display: flex;
-        align-items: center;
-        gap: 5px;
-        flex-wrap: wrap;
-    }
-    .stitch-rush-action-row .stitch-segmented {
-        flex: 0 0 auto;
-        padding: 2px;
-    }
-    .stitch-rush-action-row .stitch-seg-btn {
-        padding: 4px 8px;
-        font-size: 11px;
-        flex: 0 0 auto;
-    }
 </style>
 </head>
 <body>${paper.innerHTML}</body>
@@ -3514,8 +3626,13 @@
             return;
         }
         try {
-            const port = await navigator.serial.requestPort();
-            await port.open({ baudRate: 9600 });
+            const grantedPorts = await navigator.serial.getPorts();
+            const port = (grantedPorts && grantedPorts.length > 0)
+                ? grantedPorts[0]
+                : await navigator.serial.requestPort();
+            if (!port.readable && !port.writable) {
+                await port.open({ baudRate: 9600 });
+            }
             const writer = port.writable.getWriter();
             const bytes = new TextEncoder().encode(buildWebEscPosPayload());
             await writer.write(bytes);

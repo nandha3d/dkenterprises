@@ -140,9 +140,15 @@ class Common
         View::share('role', $role);
         View::share('permission_list', DB::table('permissions')->get());
         View::share('role_has_permissions', DB::table('role_has_permissions')->where('role_id', $roleId)->get());
-        $role_has_permissions_list = DB::table('permissions')
-            ->join('role_has_permissions', 'permissions.id', '=', 'role_has_permissions.permission_id')
-            ->where('role_id', $roleId)->select('permissions.name')->get();
+        if (Auth::check()) {
+            $effectiveNames = app(\App\Services\Platform\PermissionResolverService::class)
+                ->effectivePermissionsForUser(Auth::user(), $context?->companyId);
+            $role_has_permissions_list = collect($effectiveNames)->map(fn ($name) => (object) ['name' => $name]);
+        } else {
+            $role_has_permissions_list = DB::table('permissions')
+                ->join('role_has_permissions', 'permissions.id', '=', 'role_has_permissions.permission_id')
+                ->where('role_id', $roleId)->select('permissions.name')->get();
+        }
         View::share('role_has_permissions_list', $role_has_permissions_list);
         $categories_list = $remember('category_list', 60*60*24*365, function () use ($context) {
             return DB::table('categories')->when($context, fn ($q) => $q->where('company_id', $context->companyId))

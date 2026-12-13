@@ -120,6 +120,7 @@
                         <th>{{ __('db.reference') }} No</th>
                         <th>{{ __('db.Warehouse') }}</th>
                         <th>{{ __('db.category') }}</th>
+                        <th>Qty / Unit</th>
                         <th>{{ __('db.Amount') }}</th>
                         <th>{{ __('db.Note') }}</th>
                         <th class="not-exported">{{ __('db.action') }}</th>
@@ -128,6 +129,7 @@
                 <tfoot class="tfoot active">
                     <th></th>
                     <th>{{ __('db.Total') }}</th>
+                    <th></th>
                     <th></th>
                     <th></th>
                     <th></th>
@@ -171,13 +173,22 @@
                         <input type="text" name="created_at" class="form-control date" placeholder="{{ __('Choose date') }}" />
                     </div>
                     <div class="col-md-6 form-group">
-                        <label class="font-weight-bold">{{ __('db.Expense Category') }} *</label>
-                        <select name="expense_category_id" class="form-control" required>
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <label class="font-weight-bold mb-0">{{ __('db.Expense Category') }} *</label>
+                            <button type="button" class="btn btn-xs btn-outline-primary py-0 px-2 btn-toggle-inline-expcat">+ New</button>
+                        </div>
+                        <select name="expense_category_id" class="form-control js-exp-cat-select" required>
                             <option value="0">{{ __('db.Employee Expense') }}</option>
                             @foreach ($lims_expense_category_list as $expense_category)
                                 <option value="{{ $expense_category->id }}">{{ $expense_category->name . ' (' . $expense_category->code . ')' }}</option>
                             @endforeach
                         </select>
+                        <div class="input-group input-group-sm mt-1 d-none js-inline-expcat-box">
+                            <input type="text" class="form-control js-inline-expcat-name" placeholder="New category name...">
+                            <div class="input-group-append">
+                                <button type="button" class="btn btn-success btn-save-inline-expcat">Add</button>
+                            </div>
+                        </div>
                     </div>
                     <div class="col-md-6 form-group">
                         <label class="font-weight-bold">{{ __('db.Warehouse') }} *</label>
@@ -186,6 +197,14 @@
                                 <option value="{{ $warehouse->id }}">{{ $warehouse->name }}</option>
                             @endforeach
                         </select>
+                    </div>
+                    <div class="col-md-3 form-group">
+                        <label class="font-weight-bold">Qty</label>
+                        <input type="number" name="qty" step="any" min="0.001" value="1" class="form-control">
+                    </div>
+                    <div class="col-md-3 form-group">
+                        <label class="font-weight-bold">Unit</label>
+                        <input type="text" name="unit" list="expense-unit-datalist" placeholder="Nos / Kg / Ltr" class="form-control">
                     </div>
                     <div class="col-md-6 form-group">
                         <label class="font-weight-bold">{{ __('db.Amount') }} *</label>
@@ -286,6 +305,8 @@
             $("#editModal select[name='warehouse_id']").val(data['warehouse_id']);
             $("#editModal select[name='expense_category_id']").val(data['expense_category_id']);
             $("#editModal select[name='account_id']").val(data['account_id']);
+            $("#editModal input[name='qty']").val(data['qty'] || 1);
+            $("#editModal input[name='unit']").val(data['unit'] || '');
             $("#editModal input[name='amount']").val(data['amount']);
             $("#editModal input[name='expense_id']").val(data['id']);
             $("#editModal textarea[name='note']").val(data['note']);
@@ -341,6 +362,7 @@
             { "data": "reference_no" },
             { "data": "warehouse" },
             { "data": "expenseCategory" },
+            { "data": "qty_unit" },
             { "data": "amount" },
             { "data": "note" },
             { "data": "options" }
@@ -360,7 +382,7 @@
         'columnDefs': [
             {
                 "orderable": false,
-                'targets': [0, 3, 4, 6, 7]
+                'targets': [0, 3, 4, 5, 7, 8]
             },
             {
                 'render': function(data, type, row, meta) {

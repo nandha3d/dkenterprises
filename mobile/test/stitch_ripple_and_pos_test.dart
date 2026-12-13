@@ -136,6 +136,7 @@ class _FakePosRepository extends PosRepository {
     double shippingCost = 0,
     double roundOffAmount = 0,
     String priceTier = 'Retail MRP',
+    String? paymentMethod,
     String? saleNote,
     required List<PosPaymentSplit> payments,
     required List<PosCartItem> items,
@@ -186,6 +187,23 @@ class _FakePosRepository extends PosRepository {
       ),
     );
   }
+}
+
+class _FakePosAuthNotifier extends StateNotifier<AuthState> implements AuthNotifier {
+  _FakePosAuthNotifier([AuthState? initial])
+      : super(
+          initial ??
+              const AuthState(
+                isAuthenticated: true,
+                token: 'fake',
+                user: UserProfile(id: 1, name: 'Cashier', username: 'cashier', role: 'cashier'),
+                companies: [CompanyInfo(id: 1, name: 'Aran Cafe', industry: 'cafe_bakery')],
+                activeCompany: CompanyInfo(id: 1, name: 'Aran Cafe', industry: 'cafe_bakery'),
+              ),
+        );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void main() {
@@ -264,6 +282,7 @@ void main() {
         overrides: [
           sharedPreferencesProvider.overrideWithValue(prefs),
           localDatabaseProvider.overrideWithValue(db),
+          authNotifierProvider.overrideWith((ref) => _FakePosAuthNotifier()),
           posRepositoryProvider.overrideWithValue(repo),
         ],
       );

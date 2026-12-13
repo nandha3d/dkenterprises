@@ -19,8 +19,15 @@ class AttendanceController extends Controller
 {
     public function index(Request $request)
     {
-        $role = Role::find(Auth::user()->role_id);
-        if ((int) Auth::user()->role_id === 1 || ($role && $role->hasPermissionTo('attendance'))) {
+        $user = Auth::user();
+        $companyId = (int) ($request->attributes->get(CompanyContext::class)?->companyId
+            ?? session('active_company_id')
+            ?? session('company_id')
+            ?? ($user ? StaffIdentityResolver::resolveLockedCompanyId($user) : 1));
+        $geoService = app(\App\Services\Hrm\GeofenceAttendanceService::class);
+        $canMarkTeam = $geoService->canUserTakeTeamAttendance($user, $companyId);
+        $role = Role::find($user->role_id);
+        if ((int) $user->role_id === 1 || ($role && $role->hasPermissionTo('attendance')) || $canMarkTeam) {
             $lims_employee_list = Employee::where('is_active', true)->get();
             if ($lims_employee_list->isEmpty() && Auth::check()) {
                 $companyId = (int) ($request->attributes->get(CompanyContext::class)?->companyId
@@ -83,7 +90,26 @@ class AttendanceController extends Controller
                 }
             }
 
-            return view('backend.attendance.index', compact('lims_employee_list', 'lims_hrm_setting_data', 'lims_attendance_all','lims_warehouse_list'));
+            $companyIdForRoster = (int) ($request->attributes->get(CompanyContext::class)?->companyId
+                ?? session('active_company_id')
+                ?? session('company_id')
+                ?? ($user ? StaffIdentityResolver::resolveLockedCompanyId($user) : 1));
+            $todaySummary = $canMarkTeam
+                ? app(\App\Services\Hrm\DailyAttendanceSummaryService::class)->summaryForDate($companyIdForRoster, null, date('Y-m-d'))
+                : null;
+            $teamRoster = $todaySummary
+                ? array_merge($todaySummary['present'], $todaySummary['on_leave'], $todaySummary['absent'])
+                : [];
+            usort($teamRoster, fn ($a, $b) => strcmp($a['name'], $b['name']));
+
+            return view('backend.attendance.index', compact(
+                'lims_employee_list',
+                'lims_hrm_setting_data',
+                'lims_attendance_all',
+                'lims_warehouse_list',
+                'canMarkTeam',
+                'teamRoster'
+            ));
         }
         else
             return redirect()->back()->with('not_permitted', __('db.Sorry! You are not allowed to access this module'));
@@ -235,6 +261,76 @@ class AttendanceController extends Controller
             Attendance::wheredate('date', $att_selected[0])->where('employee_id', $att_selected[1])->delete();
         }
         return 'Attendance deleted successfully!';
+    }
+
+    public function bulkMark(Request $request)
+    {
+        $user = Auth::user();
+        $companyId = (int) ($request->attributes->get(CompanyContext::class)?->companyId
+            ?? session('active_company_id')
+            ?? session('company_id')
+            ?? ($user ? StaffIdentityResolver::resolveLockedCompanyId($user) : 1));
+        if (! app(\App\Services\Hrm\GeofenceAttendanceService::class)->canUserTakeTeamAttendance($user, $companyId)) {
+            return redirect()->back()->with('not_permitted', __('db.Sorry! You are not allowed to access this module'));
+        }
+
+        $date = $request->filled('date')
+            ? date('Y-m-d', strtotime((string) $request->input('date')))
+            : now()->toDateString();
+        $statuses = (array) $request->input('statuses', []);
+        $checkins = (array) $request->input('checkins', []);
+        $notes = (array) $request->input('notes', []);
+        $attCols = array_flip(\Illuminate\Support\Facades\Schema::getColumnListing('attendances'));
+        $markerId = (int) ($user?->id ?? 1);
+        $count = 0;
+
+        DB::transaction(function () use ($statuses, $checkins, $notes, $companyId, $date, $markerId, $attCols, &$count) {
+            foreach ($statuses as $empId => $rawStatus) {
+                $empId = (int) $empId;
+                $emp = Employee::withoutGlobalScopes()->where('company_id', $companyId)->find($empId);
+                if (! $emp) {
+                    continue;
+                }
+                $st = strtolower(trim((string) $rawStatus));
+                if (! in_array($st, ['present', 'late', 'half_day', 'absent'], true)) {
+                    continue;
+                }
+                $isLate = $st === 'late';
+                $isAbsent = $st === 'absent';
+                $checkin = $isAbsent ? '' : (trim((string) ($checkins[$empId] ?? '')) ?: now()->format('H:i:s'));
+
+                $att = Attendance::withoutGlobalScopes()
+                    ->whereDate('date', $date)
+                    ->where('employee_id', $emp->id)
+                    ->first() ?? new Attendance(['date' => $date, 'employee_id' => $emp->id]);
+
+                if (isset($attCols['company_id'])) {
+                    $att->company_id = $companyId;
+                }
+                $att->user_id = $emp->user_id ?: $markerId;
+                if (isset($attCols['marked_by_user_id'])) {
+                    $att->marked_by_user_id = $markerId;
+                }
+                $att->checkin = $checkin;
+                $att->status = ($isLate || $isAbsent) ? 0 : 1;
+                if (isset($attCols['attendance_status'])) {
+                    $att->attendance_status = $st;
+                }
+                if (isset($attCols['is_late'])) {
+                    $att->is_late = $isLate;
+                }
+                if (isset($attCols['source'])) {
+                    $att->source = 'delegated';
+                }
+                if (! empty($notes[$empId])) {
+                    $att->note = trim((string) $notes[$empId]);
+                }
+                $att->save();
+                $count++;
+            }
+        });
+
+        return redirect()->back()->with('message', "Delegated team attendance updated for {$count} staff member(s).");
     }
 
     public function delete($date, $employee_id)

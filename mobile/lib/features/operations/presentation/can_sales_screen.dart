@@ -99,6 +99,8 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
   double _jarDepositRate = 0.0;
   List<({String label, double rate})> _rateSlabs = const [];
   List<Map<String, dynamic>> _customers = [];
+  List<Map<String, dynamic>> _vehicles = [];
+  int? _selectedVehicleId;
 
   @override
   void initState() {
@@ -241,10 +243,19 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
         return list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
       },
     );
+    final vehiclesFuture = client.get(
+      ApiEndpoints.waterVehicles,
+      fromJson: (data) {
+        final raw = data is Map && data['data'] != null ? data['data'] : data;
+        final list = raw is List ? raw : (raw is Map && raw['vehicles'] is List ? raw['vehicles'] as List : const []);
+        return list.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      },
+    );
 
     final res = await custFuture;
     final manifestRes = await manifestFuture;
     final productsRes = await productsFuture;
+    final vehiclesRes = await vehiclesFuture;
     if (!mounted) return;
 
     setState(() {
@@ -264,7 +275,25 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
         final veh = m['vehicle'];
         if (veh is Map) {
           _vehicleNumber = veh['vehicle_number']?.toString() ?? _vehicleNumber;
-          _routeId = int.tryParse((veh['id'] ?? '').toString()) ?? _routeId;
+          _routeId = int.tryParse((veh['route_id'] ?? veh['id'] ?? '').toString()) ?? _routeId;
+          _selectedVehicleId = int.tryParse((veh['vehicle_id'] ?? veh['id'] ?? '').toString()) ?? _selectedVehicleId;
+        }
+        final mVehicles = (m['vehicles'] as List<dynamic>? ?? [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        final apiVehs = vehiclesRes.isSuccess ? (vehiclesRes.dataOrNull ?? <Map<String, dynamic>>[]) : <Map<String, dynamic>>[];
+        final combined = <Map<String, dynamic>>[];
+        final seen = <String>{};
+        for (final v in [...apiVehs, ...mVehicles]) {
+          final plate = (v['vehicle_number'] ?? v['vehicle_name'] ?? '').toString().trim().toUpperCase();
+          if (plate.isNotEmpty && seen.contains(plate)) continue;
+          if (plate.isNotEmpty) seen.add(plate);
+          combined.add(v);
+        }
+        if (combined.isNotEmpty) {
+          _vehicles = combined;
+          _selectedVehicleId ??= int.tryParse((combined.first['id'] ?? '').toString());
         }
         final inv = m['can_inventory'];
         if (inv is Map) {
@@ -1227,6 +1256,8 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
       if (_activeOrderId != null) 'order_id': _activeOrderId,
       if (_activeOrderNo != null && _activeOrderNo!.startsWith('ORD-')) 'client_order_ref': _activeOrderNo,
       if (_routeId != null) 'route_id': _routeId,
+      if (_selectedVehicleId != null) 'vehicle_id': _selectedVehicleId,
+      if (_vehicleNumber != null && _vehicleNumber!.isNotEmpty) 'vehicle_number': _vehicleNumber,
       if (_orderedCans > 0) 'ordered_cans': _orderedCans,
       if (_selectedCustomerId != null) 'customer_id': _selectedCustomerId,
       'customer_name': _customerController.text.trim(),
@@ -1647,6 +1678,69 @@ class _CanSalesScreenState extends ConsumerState<CanSalesScreen> {
               ),
             ),
           const SizedBox(height: 12),
+
+          if (_vehicles.isNotEmpty) ...[
+            Builder(
+              builder: (context) {
+                final vehicleIds = _vehicles
+                    .map((v) => int.tryParse((v['id'] ?? '').toString()))
+                    .whereType<int>()
+                    .toSet();
+                final guardedValue =
+                    _selectedVehicleId != null && vehicleIds.contains(_selectedVehicleId)
+                        ? _selectedVehicleId
+                        : null;
+                return DropdownButtonFormField<int>(
+                  value: guardedValue,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: 'Fleet Vehicle / Route',
+                    prefixIcon: const Icon(Icons.local_shipping_outlined, size: 18),
+                    filled: true,
+                    fillColor: isDark ? AppColors.darkSurface : Colors.white,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  ),
+                  items: _vehicles
+                      .map((v) {
+                        final id = int.tryParse((v['id'] ?? '').toString());
+                        if (id == null) return null;
+                        final plate = (v['vehicle_number'] ?? v['vehicle_no'] ?? v['name'] ?? 'Vehicle #$id').toString();
+                        final routeName = (v['route_name'] ?? '').toString().trim();
+                        final drv = (v['driver_name'] ?? '').toString().trim();
+                        final details = [
+                          if (routeName.isNotEmpty) routeName,
+                          if (drv.isNotEmpty) drv,
+                        ].join(' · ');
+                        return DropdownMenuItem<int>(
+                          value: id,
+                          child: Text(
+                            details.isNotEmpty ? '$plate — $details' : plate,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        );
+                      })
+                      .whereType<DropdownMenuItem<int>>()
+                      .toList(),
+                  onChanged: (val) {
+                    if (val == null) return;
+                    final match = _vehicles.firstWhere(
+                      (v) => int.tryParse((v['id'] ?? '').toString()) == val,
+                      orElse: () => const <String, dynamic>{},
+                    );
+                    setState(() {
+                      _selectedVehicleId = val;
+                      final plate = (match['vehicle_number'] ?? match['vehicle_no'] ?? '').toString().trim();
+                      if (plate.isNotEmpty) _vehicleNumber = plate;
+                      final rId = int.tryParse((match['route_id'] ?? '').toString());
+                      if (rId != null) _routeId = rId;
+                    });
+                  },
+                );
+              },
+            ),
+            const SizedBox(height: 12),
+          ],
 
           if (_isBakeryMode) ...[
             SizedBox(

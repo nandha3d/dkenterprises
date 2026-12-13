@@ -92,6 +92,9 @@ class HrmApiController extends BaseApiController
             'radius_meters' => 'required|integer|min:25|max:10000',
             'geofence_enabled' => 'nullable|boolean',
             'strict_mode' => 'nullable|boolean',
+            'auto_geofence_checkin' => 'nullable|boolean',
+            'auto_geofence_checkout' => 'nullable|boolean',
+            'geofence_exit_dwell_minutes' => 'nullable|integer|min:1|max:120',
             'block_mock_gps' => 'nullable|boolean',
             'extra_zones' => 'nullable|array',
             'extra_zones.*.name' => 'required_with:extra_zones|string|max:120',
@@ -325,6 +328,10 @@ class HrmApiController extends BaseApiController
             'shift_target_hours' => 8.0,
             'geofence' => $geofence,
             'can_manage_geofence' => $service->canUserManageGeofence(Auth::user(), $companyId),
+            'can_mark_team_attendance' => $service->canUserTakeTeamAttendance(Auth::user(), $companyId, $branchId),
+            'auto_geofence_checkin' => (bool) ($geofence['auto_geofence_checkin'] ?? false),
+            'auto_geofence_checkout' => (bool) ($geofence['auto_geofence_checkout'] ?? false),
+            'geofence_exit_dwell_minutes' => (int) ($geofence['geofence_exit_dwell_minutes'] ?? 10),
             'current_location' => [
                 'latitude' => $clientLat,
                 'longitude' => $clientLng,
@@ -1555,6 +1562,263 @@ class HrmApiController extends BaseApiController
                 ['slug' => 'tankerDriver', 'label' => 'Bulk Tanker Driver'],
             ],
         ], 'HRM metadata retrieved successfully');
+    }
+
+    /**
+     * List attendance delegates and company staff for delegate assignment (`GET /api/v1/hrm/attendance/delegates`).
+     */
+    public function attendanceDelegates(Request $request): JsonResponse
+    {
+        $companyId = $this->resolveActiveCompanyId($request);
+        $branchId = $request->filled('branch_id') ? (int) $request->query('branch_id') : null;
+        $service = app(GeofenceAttendanceService::class);
+
+        $delegates = $service->getDelegates($companyId, $branchId);
+        $config = $service->getConfig($companyId, $branchId);
+
+        $staff = DB::table('company_user as cu')
+            ->join('users as u', 'u.id', '=', 'cu.user_id')
+            ->leftJoin('roles as r', 'r.id', '=', 'u.role_id')
+            ->where('cu.company_id', $companyId)
+            ->where('u.is_active', true)
+            ->orderBy('u.name')
+            ->select('u.id', 'u.name', 'u.email', 'u.role_id', 'r.name as role_name')
+            ->get()
+            ->map(fn ($u) => [
+                'id' => (int) $u->id,
+                'name' => (string) $u->name,
+                'email' => $u->email ?? '',
+                'role_id' => (int) ($u->role_id ?? 0),
+                'role_name' => $u->role_name ?? 'Staff',
+            ])
+            ->values()
+            ->all();
+
+        return $this->sendResponse([
+            'delegates' => $delegates,
+            'staff' => $staff,
+            'auto_geofence_checkin' => (bool) ($config['auto_geofence_checkin'] ?? false),
+            'auto_geofence_checkout' => (bool) ($config['auto_geofence_checkout'] ?? false),
+            'geofence_exit_dwell_minutes' => (int) ($config['geofence_exit_dwell_minutes'] ?? 10),
+        ], 'Attendance delegates retrieved successfully');
+    }
+
+    /**
+     * Save attendance delegates and auto-geofence options (`POST /api/v1/hrm/attendance/delegates`).
+     */
+    public function saveAttendanceDelegates(Request $request): JsonResponse
+    {
+        $companyId = $this->resolveActiveCompanyId($request);
+        $service = app(GeofenceAttendanceService::class);
+        if (! $service->canUserManageGeofence(Auth::user(), $companyId)) {
+            return $this->sendError('Only administrators or managers can assign attendance delegates.', [], 403);
+        }
+
+        $branchId = $request->filled('branch_id') ? (int) $request->input('branch_id') : null;
+        $userIds = (array) $request->input('user_ids', []);
+        $delegates = $service->saveDelegates($companyId, $branchId, $userIds, (int) (Auth::id() ?? 1));
+
+        if ($request->hasAny(['auto_geofence_checkin', 'auto_geofence_checkout', 'geofence_exit_dwell_minutes'])) {
+            $current = $service->getConfig($companyId, $branchId);
+            $service->saveConfig($companyId, [
+                'scope' => $branchId ? 'branch' : 'company',
+                'branch_id' => $branchId,
+                'latitude' => $current['latitude'],
+                'longitude' => $current['longitude'],
+                'radius_meters' => $current['radius_meters'],
+                'geofence_enabled' => $current['geofence_enabled'],
+                'strict_mode' => $current['strict_mode'],
+                'block_mock_gps' => $current['block_mock_gps'],
+                'auto_geofence_checkin' => $request->has('auto_geofence_checkin')
+                    ? $request->boolean('auto_geofence_checkin')
+                    : ($current['auto_geofence_checkin'] ?? false),
+                'auto_geofence_checkout' => $request->has('auto_geofence_checkout')
+                    ? $request->boolean('auto_geofence_checkout')
+                    : ($current['auto_geofence_checkout'] ?? false),
+                'geofence_exit_dwell_minutes' => $request->filled('geofence_exit_dwell_minutes')
+                    ? (int) $request->input('geofence_exit_dwell_minutes')
+                    : ($current['geofence_exit_dwell_minutes'] ?? 10),
+            ], Auth::id());
+        }
+
+        return $this->sendResponse([
+            'delegates' => $delegates,
+            'config' => $service->getConfig($companyId, $branchId),
+        ], 'Attendance delegates updated cleanly');
+    }
+
+    /**
+     * Team roster for delegated attendance marking (`GET /api/v1/hrm/attendance/roster`).
+     */
+    public function attendanceRoster(Request $request): JsonResponse
+    {
+        $companyId = $this->resolveActiveCompanyId($request);
+        $branchId = $request->filled('branch_id') ? (int) $request->query('branch_id') : null;
+        $service = app(GeofenceAttendanceService::class);
+        if (! $service->canUserTakeTeamAttendance(Auth::user(), $companyId, $branchId)) {
+            return $this->sendError('You are not authorized to take team attendance.', [], 403);
+        }
+
+        $date = $request->filled('date')
+            ? date('Y-m-d', strtotime((string) $request->query('date')))
+            : now()->toDateString();
+
+        $summary = app(\App\Services\Hrm\DailyAttendanceSummaryService::class)
+            ->summaryForDate($companyId, $branchId, $date);
+
+        $roster = array_merge($summary['present'], $summary['on_leave'], $summary['absent']);
+        usort($roster, fn ($a, $b) => strcmp($a['name'], $b['name']));
+
+        return $this->sendResponse([
+            'date' => $date,
+            'counts' => $summary['counts'],
+            'roster' => $roster,
+        ], 'Team attendance roster retrieved');
+    }
+
+    /**
+     * Bulk mark attendance for team members by an assigned delegate/cashier (`POST /api/v1/hrm/attendance/bulk-mark`).
+     */
+    public function bulkMarkAttendance(Request $request): JsonResponse
+    {
+        $companyId = $this->resolveActiveCompanyId($request);
+        $branchId = $request->filled('branch_id') ? (int) $request->input('branch_id') : null;
+        $service = app(GeofenceAttendanceService::class);
+        if (! $service->canUserTakeTeamAttendance(Auth::user(), $companyId, $branchId)) {
+            return $this->sendError('You are not authorized to mark team attendance.', [], 403);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'date' => 'nullable|date',
+            'entries' => 'required|array|min:1',
+            'entries.*.employee_id' => 'required|integer',
+            'entries.*.status' => 'required|in:present,late,half_day,absent',
+            'entries.*.checkin' => 'nullable|string|max:16',
+            'entries.*.checkout' => 'nullable|string|max:16',
+            'entries.*.note' => 'nullable|string|max:250',
+        ]);
+        if ($validator->fails()) {
+            return $this->sendError('Validation Error', $validator->errors(), 422);
+        }
+
+        $date = $request->filled('date')
+            ? date('Y-m-d', strtotime((string) $request->input('date')))
+            : now()->toDateString();
+        $markerId = (int) (Auth::id() ?? 1);
+        $attCols = array_flip(Schema::getColumnListing('attendances'));
+        $saved = 0;
+
+        DB::transaction(function () use ($request, $companyId, $branchId, $date, $markerId, $attCols, &$saved) {
+            foreach ($request->input('entries', []) as $entry) {
+                $empId = (int) $entry['employee_id'];
+                $emp = Employee::withoutGlobalScopes()->where('company_id', $companyId)->find($empId);
+                if (! $emp) {
+                    continue;
+                }
+                $st = strtolower(trim((string) $entry['status']));
+                $isLate = $st === 'late';
+                $isAbsent = $st === 'absent';
+                $checkin = $isAbsent ? '' : (trim((string) ($entry['checkin'] ?? '')) ?: now()->format('H:i:s'));
+
+                $att = Attendance::withoutGlobalScopes()
+                    ->whereDate('date', $date)
+                    ->where('employee_id', $emp->id)
+                    ->first() ?? new Attendance([
+                        'date' => $date,
+                        'employee_id' => $emp->id,
+                    ]);
+
+                if (isset($attCols['company_id'])) {
+                    $att->company_id = $companyId;
+                }
+                if (isset($attCols['branch_id'])) {
+                    $att->branch_id = $branchId;
+                }
+                $att->user_id = $emp->user_id ?: $markerId;
+                if (isset($attCols['marked_by_user_id'])) {
+                    $att->marked_by_user_id = $markerId;
+                }
+                $att->checkin = $checkin;
+                if (! empty($entry['checkout'])) {
+                    $att->checkout = trim((string) $entry['checkout']);
+                }
+                $att->status = ($isLate || $isAbsent) ? 0 : 1;
+                if (isset($attCols['attendance_status'])) {
+                    $att->attendance_status = $st;
+                }
+                if (isset($attCols['is_late'])) {
+                    $att->is_late = $isLate;
+                }
+                if (isset($attCols['source'])) {
+                    $att->source = 'delegated';
+                }
+                if (! empty($entry['note'])) {
+                    $att->note = trim((string) $entry['note']);
+                }
+                $att->save();
+                $saved++;
+            }
+        });
+
+        $summary = app(\App\Services\Hrm\DailyAttendanceSummaryService::class)
+            ->summaryForDate($companyId, $branchId, $date);
+
+        return $this->sendResponse([
+            'saved_count' => $saved,
+            'date' => $date,
+            'summary' => $summary,
+        ], "Marked attendance for {$saved} staff member(s)");
+    }
+
+    /**
+     * Periodic background geofence heartbeat for automatic entry check-in & exit dwell check-out.
+     */
+    public function geofenceHeartbeat(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'latitude' => 'required|numeric|between:-90,90',
+            'longitude' => 'required|numeric|between:-180,180',
+            'branch_id' => 'nullable|integer',
+            'is_mock_gps' => 'nullable|boolean',
+        ]);
+        if ($validator->fails()) {
+            return $this->sendError('Validation Error', $validator->errors(), 422);
+        }
+
+        $user = Auth::user();
+        if (! $user) {
+            return $this->sendError('Unauthenticated', [], 401);
+        }
+
+        $companyId = $this->resolveActiveCompanyId($request);
+        $branchId = $request->filled('branch_id') ? (int) $request->input('branch_id') : null;
+        $res = app(GeofenceAttendanceService::class)->processGeofenceHeartbeat(
+            $user,
+            $companyId,
+            (float) $request->input('latitude'),
+            (float) $request->input('longitude'),
+            $branchId,
+            $request->boolean('is_mock_gps')
+        );
+
+        return $this->sendResponse($res, 'Geofence heartbeat processed');
+    }
+
+    /**
+     * Admin dashboard live attendance summary (`GET /api/v1/hrm/attendance/daily-summary`).
+     */
+    public function dailySummary(Request $request): JsonResponse
+    {
+        $companyId = $this->resolveActiveCompanyId($request);
+        $branchId = $request->filled('branch_id') ? (int) $request->query('branch_id') : null;
+        $date = $request->filled('date')
+            ? date('Y-m-d', strtotime((string) $request->query('date')))
+            : now()->toDateString();
+
+        $summary = app(\App\Services\Hrm\DailyAttendanceSummaryService::class)
+            ->summaryForDate($companyId, $branchId, $date);
+
+        return $this->sendResponse($summary, 'Daily staff attendance summary retrieved');
     }
 }
 

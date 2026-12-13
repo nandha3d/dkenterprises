@@ -235,6 +235,25 @@ class _CashierDashboardScreenState
             ),
             const SizedBox(height: 12),
 
+            Builder(
+              builder: (context) {
+                final authState = ref.watch(authNotifierProvider);
+                final canTakeTeamAttendance =
+                    authState.capabilities['can_mark_team_attendance'] == true ||
+                        authState.hasPermission('attendance-team-mark');
+                if (!canTakeTeamAttendance) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: _buildQuickActionTile(
+                    skin: skin,
+                    icon: Icons.how_to_reg_rounded,
+                    label: 'Take Team Attendance (Delegated Roster)',
+                    onTap: () => context.push('/hrm/attendance?tab=roster'),
+                  ),
+                );
+              },
+            ),
+
             // 7. Alert Chips Row (Open KOTs / Held + Low Stock)
             Row(
               children: [

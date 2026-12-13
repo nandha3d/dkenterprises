@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../features/accounting/presentation/accounting_books_screen.dart';
 import '../../features/accounting/presentation/payment_collection_screen.dart';
+import '../../features/admin/presentation/permission_matrix_screen.dart';
 import '../../features/auth/presentation/login_screen.dart';
 import '../../features/customers/presentation/customer_form_screen.dart';
 import '../../features/dashboard/presentation/admin_hubs.dart';
@@ -19,6 +20,7 @@ import '../../features/operations/presentation/cafe_pos_screen.dart';
 import '../../features/operations/presentation/can_order_screen.dart';
 import '../../features/operations/presentation/can_sales_screen.dart';
 import '../../features/operations/presentation/delivery_schedules_screen.dart';
+import '../../features/operations/presentation/driver_ledger_screen.dart';
 import '../../features/operations/presentation/driver_surrender_screen.dart';
 import '../../features/operations/presentation/plant_refill_screen.dart';
 import '../../features/operations/presentation/quick_purchase_screen.dart';
@@ -337,7 +339,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/hrm/attendance',
-        builder: (context, state) => const AttendanceScreen(),
+        builder: (context, state) => AttendanceScreen(initialTab: state.uri.queryParameters['tab']),
+      ),
+      GoRoute(
+        path: '/admin/permissions',
+        builder: (context, state) => const PermissionMatrixScreen(),
       ),
       GoRoute(
         path: '/reports',
@@ -391,6 +397,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/operations/driver-surrender',
         builder: (context, state) => const DriverSurrenderScreen(),
+      ),
+      GoRoute(
+        path: '/driver/ledger',
+        builder: (context, state) => const DriverLedgerScreen(),
       ),
       GoRoute(
         path: '/water/driver-surrender',

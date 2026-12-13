@@ -154,11 +154,20 @@ class QuickActionSheet extends ConsumerWidget {
         ),
         const _ActionItem(
           title: 'Driver Cash Surrender',
-          subtitle: 'End-of-day settlement',
+          subtitle: 'Quick & manual settlement',
           icon: Icons.price_check_rounded,
           color: Color(0xFF0284C7),
           route: '/operations/driver-surrender',
           badge: 'EOD',
+          enabled: true,
+        ),
+        const _ActionItem(
+          title: 'Driver Ledger',
+          subtitle: 'Items sold, qty & settlements',
+          icon: Icons.menu_book_rounded,
+          color: AppColors.aquaPrimary,
+          route: '/driver/ledger',
+          badge: 'BOOK',
           enabled: true,
         ),
         const _ActionItem(

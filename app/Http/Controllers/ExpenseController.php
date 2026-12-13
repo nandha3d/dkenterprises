@@ -143,8 +143,14 @@ class ExpenseController extends Controller
                 $nestedData['key'] = $key;
                 $nestedData['date'] = date(config('date_format'), strtotime($expense->created_at->toDateString()));
                 $nestedData['reference_no'] = $expense->reference_no;
-                $nestedData['warehouse'] = $expense->warehouse->name;
-                $nestedData['expenseCategory'] = $expense->expense_category_id ==0 ? 'Employee Expense' :  $expense->expenseCategory->name;
+                $nestedData['warehouse'] = $expense->warehouse?->name ?? 'N/A';
+                $nestedData['expenseCategory'] = $expense->expense_category_id == 0 ? 'Employee Expense' : ($expense->expenseCategory?->name ?? 'General');
+                $qtyVal = (float) ($expense->qty ?? 1);
+                $qtyFormatted = rtrim(rtrim(number_format($qtyVal, 3, '.', ''), '0'), '.');
+                $unitStr = trim((string) ($expense->unit ?? ''));
+                $nestedData['qty'] = $qtyVal;
+                $nestedData['unit'] = $unitStr;
+                $nestedData['qty_unit'] = $unitStr !== '' ? "{$qtyFormatted} {$unitStr}" : $qtyFormatted;
                 $nestedData['amount'] = number_format($expense->amount, config('decimal'));
                 $nestedData['note'] = $expense->note;
                 $nestedData['options'] = '<div class="btn-group">
@@ -237,7 +243,27 @@ class ExpenseController extends Controller
         $data['reference_no'] = 'pending';
         $data['user_id'] = Auth::id();
         $data['employee_id'] = $request->employee_id ?? null;
-        $data['type'] = $request->type ?? null;
+        $data['type'] = $request->type ?? $request->expense_type ?? null;
+        $data['company_id'] = $data['company_id']
+            ?? session('active_company_id')
+            ?? (Auth::check() ? DB::table('company_user')->where('user_id', Auth::id())->where('is_default', 1)->value('company_id') : null)
+            ?? 1;
+
+        $qty = max(0.001, (float) ($request->input('qty', 1) ?: 1));
+        $unit = $request->filled('unit') ? trim((string) $request->input('unit')) : null;
+        $unitId = $request->filled('unit_id') ? (int) $request->input('unit_id') : null;
+        $unitPrice = $request->filled('unit_price') ? (float) $request->input('unit_price') : null;
+        $amount = (float) ($data['amount'] ?? 0);
+        if ($amount <= 0 && $unitPrice !== null && $unitPrice > 0) {
+            $amount = round($qty * $unitPrice, 2);
+        } elseif ($amount > 0 && ($unitPrice === null || $unitPrice <= 0) && $qty > 0) {
+            $unitPrice = round($amount / $qty, 4);
+        }
+        $data['qty'] = $qty;
+        $data['unit'] = $unit;
+        $data['unit_id'] = $unitId;
+        $data['unit_price'] = $unitPrice;
+        $data['amount'] = $amount;
 
         // record pos page expense in cash register
         if(isset($data['cash_register'])){
@@ -313,24 +339,123 @@ class ExpenseController extends Controller
         } else {
             $data['created_at'] = date('Y-m-d H:i:s');
         }
+        $data['type'] = $request->type ?? $request->expense_type ?? $lims_expense_data->type;
+        $qty = max(0.001, (float) ($request->input('qty', $lims_expense_data->qty ?? 1) ?: 1));
+        $unit = $request->has('unit') ? (trim((string) $request->input('unit')) ?: null) : $lims_expense_data->unit;
+        $unitId = $request->filled('unit_id') ? (int) $request->input('unit_id') : $lims_expense_data->unit_id;
+        $unitPrice = $request->filled('unit_price') ? (float) $request->input('unit_price') : $lims_expense_data->unit_price;
+        $amount = (float) ($data['amount'] ?? $lims_expense_data->amount ?? 0);
+        if ($amount <= 0 && $unitPrice !== null && $unitPrice > 0) {
+            $amount = round($qty * $unitPrice, 2);
+        } elseif ($amount > 0 && $qty > 0) {
+            $unitPrice = round($amount / $qty, 4);
+        }
+        $data['qty'] = $qty;
+        $data['unit'] = $unit;
+        $data['unit_id'] = $unitId;
+        $data['unit_price'] = $unitPrice;
+        $data['amount'] = $amount;
         $lims_expense_data->update($data);
         return redirect('expenses')->with('message', __('db.Data updated successfully'));
     }
 
     public function deleteBySelection(Request $request)
     {
-        $expense_id = $request['expenseIdArray'];
-        foreach ($expense_id as $id) {
-            $lims_expense_data = Expense::find($id);
-            $lims_expense_data->delete();
+        if (!$this->userCanDeleteExpense()) {
+            return response()->json(['message' => __('db.Sorry! You are not allowed to access this module')], 403);
+        }
+        $expenseIds = (array) ($request['expenseIdArray'] ?? []);
+        foreach ($expenseIds as $id) {
+            $expense = Expense::find($id);
+            if ($expense) {
+                $this->deleteExpenseSafely($expense, 'Bulk delete from expense register');
+            }
         }
         return 'Expense deleted successfully!';
     }
 
     public function destroy($id)
     {
+        if (!$this->userCanDeleteExpense()) {
+            return redirect()->back()->with('not_permitted', __('db.Sorry! You are not allowed to access this module'));
+        }
         $lims_expense_data = Expense::findOrFail($id);
-        $lims_expense_data->delete();
-        return redirect('expenses')->with('not_permitted', __('db.Data deleted successfully'));
+        $this->deleteExpenseSafely($lims_expense_data, 'Deleted from expense register');
+        return redirect('expenses')->with('message', __('db.Data deleted successfully'));
+    }
+
+    private function userCanDeleteExpense(): bool
+    {
+        $user = Auth::user();
+        if (!$user) {
+            return false;
+        }
+        if ((int) ($user->role_id ?? 99) <= 2) {
+            return true;
+        }
+        if (class_exists(\App\Services\Platform\PermissionResolverService::class)) {
+            return app(\App\Services\Platform\PermissionResolverService::class)->userHasPermission($user, 'expenses-delete');
+        }
+        $role = Role::find($user->role_id);
+        return $role ? $role->hasPermissionTo('expenses-delete') : false;
+    }
+
+    private function deleteExpenseSafely(Expense $expense, string $reason): void
+    {
+        DB::transaction(function () use ($expense, $reason) {
+            $locked = Expense::whereKey($expense->id)->lockForUpdate()->firstOrFail();
+            $companyId = (int) ($locked->company_id ?: (session('active_company_id') ?? 1));
+
+            try {
+                $context = app(\App\Services\Platform\CompanyContextResolver::class)->resolve(Auth::id(), $companyId);
+                $journals = \App\Models\Accounting\JournalEntry::withOwnedItems($context)
+                    ->where('reference_type', 'expense')
+                    ->where('reference_id', $locked->id)
+                    ->whereNull('reversal_of_id')
+                    ->get();
+
+                $accService = app(\App\Services\Accounting\AccountingService::class);
+                foreach ($journals as $je) {
+                    $alreadyReversed = \App\Models\Accounting\JournalEntry::forCompany($context)
+                        ->where('reversal_of_id', $je->id)
+                        ->exists();
+                    if ($alreadyReversed || $je->status !== 'posted') {
+                        continue;
+                    }
+                    $revDate = max(now()->toDateString(), $je->entry_date ? $je->entry_date->toDateString() : now()->toDateString());
+                    $lines = $je->items->map(fn ($line) => [
+                        'chart_of_account_id' => $line->chart_of_account_id,
+                        'debit' => (float) $line->credit,
+                        'credit' => (float) $line->debit,
+                        'memo' => $line->memo,
+                        'partner_type' => $line->partner_type,
+                        'partner_id' => $line->partner_id,
+                    ])->all();
+                    $accService->postJournalEntry([
+                        'entry_date' => $revDate,
+                        'reference_type' => 'reversal',
+                        'reference_id' => $je->id,
+                        'reference_no' => $je->entry_number,
+                        'description' => 'Expense Reversal: ' . $reason,
+                        'posting_key' => 'reversal:' . $je->id . ':v1',
+                        'reversal_of_id' => $je->id,
+                        'void_reason' => $reason,
+                    ], $lines, $context);
+                }
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Expense delete GL reversal warning: ' . $e->getMessage());
+            }
+
+            if ($locked->document) {
+                $docPath = public_path('documents/expense/' . $locked->document);
+                if (is_file($docPath)) {
+                    @unlink($docPath);
+                }
+            }
+
+            $locked->deleted_by = Auth::id();
+            $locked->save();
+            $locked->delete();
+        });
     }
 }

@@ -11,12 +11,13 @@ class PosRepository {
   final ApiClient _client;
   final LocalDatabase _db;
   final int? activeCompanyId;
+  final int? activeBranchId;
   final Uuid _uuid = const Uuid();
 
-  PosRepository(this._client, this._db, {this.activeCompanyId});
+  PosRepository(this._client, this._db, {this.activeCompanyId, this.activeBranchId});
 
-  String get _bootstrapCacheKey => 'pos_bootstrap_v1_company_${activeCompanyId ?? 0}';
-  String get _shiftCacheKey => 'pos_active_shift_v1_company_${activeCompanyId ?? 0}';
+  String get _bootstrapCacheKey => 'pos_bootstrap_v1_company_${activeCompanyId ?? 0}_branch_${activeBranchId ?? 0}';
+  String get _shiftCacheKey => 'pos_active_shift_v1_company_${activeCompanyId ?? 0}_branch_${activeBranchId ?? 0}';
 
   Map<String, dynamic> _unwrapMap(dynamic raw) {
     if (raw is Map && raw['data'] is Map) {
@@ -36,11 +37,17 @@ class PosRepository {
   Future<void> _saveBootstrapCache(PosBootstrapData data) async {
     await _db.saveCache(_bootstrapCacheKey, {
       'company_id': data.companyId,
+      if (data.branchId != null) 'branch_id': data.branchId,
+      if (data.branchName != null) 'branch_name': data.branchName,
+      if (data.branchCode != null) 'branch_code': data.branchCode,
+      if (data.companyName != null) 'company_name': data.companyName,
       'active_warehouse_id': data.activeWarehouseId,
       'default_customer_id': data.defaultCustomerId,
       'default_biller_id': data.defaultBillerId,
       'order_types': data.orderTypes,
       'payment_methods': data.paymentMethods,
+      if (data.posColors.isNotEmpty) 'pos_colors': data.posColors,
+      if (data.posSetting.isNotEmpty) 'pos_setting': data.posSetting,
       'categories': data.categories.map((c) => c.toJson()).toList(),
       'products': data.products.map((p) => p.toJson()).toList(),
       'warehouses': data.warehouses.map((w) => w.toJson()).toList(),
@@ -547,16 +554,18 @@ class PosRepository {
     double roundOffAmount = 0,
     String priceTier = 'Retail MRP',
     String? saleNote,
+    String? paymentMethod,
     required List<PosPaymentSplit> payments,
     required List<PosCartItem> items,
   }) async {
-    final totalPaid = payments.fold<double>(0, (sum, p) => sum + p.amount);
+    final nonCreditPayments = payments.where((p) => p.amount > 0 && p.method.toLowerCase() != 'credit').toList();
+    final totalPaid = nonCreditPayments.fold<double>(0, (sum, p) => sum + p.amount);
     final computedTotal = (items.fold<double>(0, (sum, i) => sum + i.lineTotal) -
             orderDiscount +
             shippingCost +
             roundOffAmount)
         .clamp(0.0, double.infinity);
-    final primaryMethod = payments.isNotEmpty ? payments.first.method : 'Cash';
+    final primaryMethod = paymentMethod ?? (nonCreditPayments.isNotEmpty ? nonCreditPayments.first.method : 'Credit');
     final lineNotes = <String, String>{
       for (final i in items)
         if (i.note != null && i.note!.trim().isNotEmpty) i.product.id.toString(): i.note!.trim(),
@@ -579,7 +588,11 @@ class PosRepository {
       if (!hold) ...{
         'payment_method': primaryMethod,
         'paid_amount': totalPaid,
-        'payments': payments.map((p) => p.toJson()).toList(),
+        'is_credit': primaryMethod.toLowerCase() == 'credit' || totalPaid <= 0,
+        'payments': payments
+            .where((p) => p.amount > 0 && p.method.toLowerCase() != 'credit')
+            .map((p) => p.toJson())
+            .toList(),
       },
       'items': items
           .map((i) => {

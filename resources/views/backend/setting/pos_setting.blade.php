@@ -104,6 +104,37 @@
                             </div>
                             <hr>
                             <div class="row">
+                                <div class="col-md-12 mb-2">
+                                    <h4>Default Receipt &amp; Print Size</h4>
+                                </div>
+                                <div class="form-group col-md-4">
+                                    <label>Invoice Format</label>
+                                    @php $invOpt = $lims_pos_setting_data->invoice_option ?? 'thermal'; @endphp
+                                    <select name="invoice_option" class="form-control">
+                                        <option value="thermal" @selected($invOpt === 'thermal')>Thermal Receipt (Default)</option>
+                                        <option value="a4" @selected($invOpt === 'a4')>A4 Standard Invoice</option>
+                                    </select>
+                                </div>
+                                <div class="form-group col-md-4">
+                                    <label>Thermal Paper Size</label>
+                                    @php $thSize = $lims_pos_setting_data->thermal_invoice_size ?? '80mm'; @endphp
+                                    <select name="thermal_invoice_size" class="form-control">
+                                        <option value="80mm" @selected($thSize === '80mm')>80mm Thermal Roll</option>
+                                        <option value="58mm" @selected($thSize === '58mm')>58mm Compact Roll</option>
+                                    </select>
+                                </div>
+                                <div class="form-group col-md-4">
+                                    <label>Default Print Transport</label>
+                                    @php $trOpt = $lims_pos_setting_data->default_print_transport ?? 'browser'; @endphp
+                                    <select name="default_print_transport" class="form-control">
+                                        <option value="browser" @selected($trOpt === 'browser')>Thermal Iframe Print (Default)</option>
+                                        <option value="serial" @selected($trOpt === 'serial')>Direct USB / Serial ESC/POS</option>
+                                        <option value="auto" @selected($trOpt === 'auto')>Auto Detect</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <hr>
+                            <div class="row">
                                 <div class="col-md-12 mb-3">
                                     <h4>Payment Options  <x-info title="Selected payment gateways will show on pos page" type="info" /></h4>
                                 </div>

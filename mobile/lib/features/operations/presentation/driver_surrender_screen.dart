@@ -42,6 +42,8 @@ class _DriverSurrenderScreenState extends ConsumerState<DriverSurrenderScreen>
   int _expectedFilledOnTruck = 0;
   int _expectedEmptiesOnTruck = 0;
   double _expectedCashCollected = 0.0;
+  double _alreadySurrenderedToday = 0.0;
+  double _pendingCashInHand = 0.0;
   int _resolvedRouteOrVehicleId = 1;
   String _tankerVehicleNo = 'Assigned Tanker';
   int _completedTripsToday = 0;
@@ -57,8 +59,12 @@ class _DriverSurrenderScreenState extends ConsumerState<DriverSurrenderScreen>
 
   Future<void> _loadRouteManifestAndFinancials() async {
     final client = ref.read(apiClientProvider);
+    final authState = ref.read(authNotifierProvider);
+    final isTanker = ref.read(activeDriverFlavorProvider) == RippleDriverFlavor.tanker ||
+        (authState.activeCompany?.industry ?? '') == 'bulk_water';
     final manifestRes = await client.get(
       ApiEndpoints.driverManifest,
+      queryParameters: isTanker ? {'driver_type': 'tanker'} : null,
       fromJson: (data) {
         if (data is Map && data['data'] is Map) {
           return Map<String, dynamic>.from(data['data'] as Map);
@@ -74,7 +80,6 @@ class _DriverSurrenderScreenState extends ConsumerState<DriverSurrenderScreen>
       final cashMap = raw['cash'] is Map ? raw['cash'] as Map : const {};
       final vehicleMap = raw['vehicle'] is Map ? raw['vehicle'] as Map : const {};
       final statsMap = raw['stats'] is Map ? raw['stats'] as Map : const {};
-      final activeTripMap = raw['active_trip'] is Map ? raw['active_trip'] as Map : const {};
       setState(() {
         _manifestLoaded = true;
         _resolvedRouteOrVehicleId = int.tryParse((vehicleMap['id'] ?? 1).toString()) ?? 1;
@@ -83,8 +88,12 @@ class _DriverSurrenderScreenState extends ConsumerState<DriverSurrenderScreen>
         _totalKlDispatched = double.tryParse((statsMap['total_kl'] ?? 0).toString()) ?? 0.0;
         _expectedFilledOnTruck = int.tryParse((inv['remaining_full_cans'] ?? 0).toString()) ?? 0;
         _expectedEmptiesOnTruck = int.tryParse((inv['empty_cans_on_truck'] ?? 0).toString()) ?? 0;
-        final tankerTripCash = double.tryParse((activeTripMap['trip_rate'] ?? 0).toString()) ?? 0.0;
-        _expectedCashCollected = double.tryParse((cashMap['cash_collected_today'] ?? cashMap['in_hand'] ?? 0).toString()) ?? tankerTripCash;
+        final collectedToday = double.tryParse((cashMap['cash_collected_today'] ?? 0).toString()) ?? 0.0;
+        final surrenderedToday = double.tryParse((cashMap['surrendered'] ?? 0).toString()) ?? 0.0;
+        final inHand = double.tryParse((cashMap['in_hand'] ?? (collectedToday - surrenderedToday)).toString()) ?? 0.0;
+        _alreadySurrenderedToday = surrenderedToday;
+        _pendingCashInHand = inHand < 0 ? 0.0 : inHand;
+        _expectedCashCollected = _pendingCashInHand;
         if (_filledCansReturned == 0) _filledCansReturned = _expectedFilledOnTruck;
         if (_emptyCansReturned == 0) _emptyCansReturned = _expectedEmptiesOnTruck;
       });
@@ -133,6 +142,87 @@ class _DriverSurrenderScreenState extends ConsumerState<DriverSurrenderScreen>
   bool get _hasDenomInput =>
       _noteControllers.values.any((c) => (int.tryParse(c.text.trim()) ?? 0) > 0) ||
       (double.tryParse(_coinsController.text.trim()) ?? 0) > 0;
+
+  Future<void> _submitQuickFullSurrender() async {
+    if (_pendingCashInHand <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No pending cash in hand to quick-settle.')),
+      );
+      return;
+    }
+
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Quick Cash Surrender'),
+        content: Text(
+          'Settle full pending cash of ₹${_pendingCashInHand.toStringAsFixed(2)} in 1 click?',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton.icon(
+            onPressed: () => Navigator.pop(ctx, true),
+            icon: const Icon(Icons.bolt_rounded, size: 18),
+            label: const Text('Settle Full'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+
+    setState(() => _isSubmitting = true);
+    final client = ref.read(apiClientProvider);
+    final authState = ref.read(authNotifierProvider);
+    final isTanker = ref.read(activeDriverFlavorProvider) == RippleDriverFlavor.tanker ||
+        (authState.activeCompany?.industry ?? '') == 'bulk_water';
+
+    final payload = {
+      'driver_id': authState.user?.id ?? 1,
+      'route_id': _resolvedRouteOrVehicleId,
+      if (isTanker) 'vehicle_id': _resolvedRouteOrVehicleId,
+      'surrender_mode': 'quick_full',
+      'quick_full': true,
+      'settlement_type': isTanker ? 'tanker_freight' : 'can_route',
+      'cash_surrendered': _pendingCashInHand,
+      'empty_cans_returned': isTanker ? 0 : _emptyCansReturned,
+      'filled_cans_returned': isTanker ? 0 : _filledCansReturned,
+      'damaged_cans_reported': isTanker ? 0 : _damagedCansReported,
+      'notes': _notesController.text.trim(),
+      'client_timestamp': DateTime.now().toIso8601String(),
+    };
+
+    final settledAmount = _pendingCashInHand;
+
+    final result = await client.post(
+      ApiEndpoints.driverCashSurrender,
+      data: payload,
+      idempotencyKey: const Uuid().v4(),
+      fromJson: (data) => data,
+    );
+
+    if (!mounted) return;
+    setState(() => _isSubmitting = false);
+
+    if (result.isSuccess) {
+      ref.read(dashboardRefreshSignalProvider.notifier).state++;
+      await _loadRouteManifestAndFinancials();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Quick cash surrender of ₹${settledAmount.toStringAsFixed(2)} settled!'),
+          backgroundColor: AppColors.success,
+        ),
+      );
+      if (!widget.embedded) Navigator.of(context).pop();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(result.failureOrNull?.message ?? 'Quick cash surrender failed.'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
 
   Future<void> _submitSurrender() async {
     if (_netSurrender < 0) {
@@ -187,6 +277,7 @@ class _DriverSurrenderScreenState extends ConsumerState<DriverSurrenderScreen>
     setState(() => _isSubmitting = false);
 
     if (result.isSuccess) {
+      ref.read(dashboardRefreshSignalProvider.notifier).state++;
       final raw = result.dataOrNull;
       final dataMap = raw is Map && raw['data'] is Map ? raw['data'] as Map : (raw is Map ? raw : {});
       final audit = dataMap['audit_summary'] is Map ? dataMap['audit_summary'] as Map : const {};
@@ -206,6 +297,8 @@ class _DriverSurrenderScreenState extends ConsumerState<DriverSurrenderScreen>
       if (widget.embedded) {
         _expensesController.clear();
         _notesController.clear();
+        _collectedController.clear();
+        await _loadRouteManifestAndFinancials();
       } else {
         Navigator.of(context).pop();
       }
@@ -263,6 +356,53 @@ class _DriverSurrenderScreenState extends ConsumerState<DriverSurrenderScreen>
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          // 1-Click Quick Cash Surrender Banner
+          Card(
+            color: AppColors.rippleMint.withValues(alpha: 0.08),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'PENDING CASH IN HAND',
+                            style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.rippleMint),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '₹${_pendingCashInHand.toStringAsFixed(2)}',
+                            style: AppTypography.title.copyWith(fontSize: 24, fontWeight: FontWeight.w800, color: textCol),
+                          ),
+                          Text(
+                            'Settled Today: ₹${_alreadySurrenderedToday.toStringAsFixed(2)}',
+                            style: AppTypography.caption,
+                          ),
+                        ],
+                      ),
+                      FilledButton.icon(
+                        key: const Key('quick_cash_surrender_btn'),
+                        onPressed: (_isSubmitting || _pendingCashInHand <= 0) ? null : _submitQuickFullSurrender,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppColors.rippleMint,
+                          foregroundColor: Colors.white,
+                        ),
+                        icon: const Icon(Icons.bolt_rounded, size: 18),
+                        label: const Text('Quick Surrender'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+
           // Blind Note Denomination Calculator
           Card(
             child: Padding(

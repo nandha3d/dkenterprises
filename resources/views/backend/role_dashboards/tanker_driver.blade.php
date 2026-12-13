@@ -57,6 +57,18 @@
                             </p>
                         </div>
                         <div class="col-md-4 text-md-right mt-3 mt-md-0">
+                            <a href="{{ route('water-logistics.driver-ledger') }}" class="btn btn-outline-dark btn-sm mr-2">
+                                <i class="fa fa-book mr-1"></i> Driver Ledger
+                            </a>
+                            <form method="POST" action="{{ route('water-logistics.driver-surrender.store') }}" class="d-inline mr-2">
+                                @csrf
+                                <input type="hidden" name="vehicle_id" value="{{ $vehicle['id'] ?? '' }}">
+                                <input type="hidden" name="surrender_mode" value="quick_full">
+                                <input type="hidden" name="settlement_type" value="tanker_freight">
+                                <button type="submit" class="btn btn-success btn-sm" @disabled(($manifest['cash']['in_hand'] ?? 0) <= 0)>
+                                    <i class="fa fa-bolt mr-1"></i> Quick Settle ₹{{ number_format((float) ($manifest['cash']['in_hand'] ?? 0), 0) }}
+                                </button>
+                            </form>
                             <a href="{{ route('water-logistics.schedules.index', ['vertical' => 'tanker']) }}" class="btn btn-outline-info btn-sm mr-2">
                                 <i class="fa fa-calendar mr-1"></i> Recurring Schedules
                             </a>

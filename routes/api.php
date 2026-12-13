@@ -143,9 +143,9 @@ Route::prefix('v1')->group(function () {
         Route::post('driver-surrender', [WaterLogisticsApiController::class, 'driverCashSurrender'])->name('api.v1.driver-surrender.alias');
         Route::post('spot-audit', [WaterLogisticsApiController::class, 'spotAudit'])->name('api.v1.spot-audit.alias');
         Route::get('customers/{id}/history', [WaterLogisticsApiController::class, 'customerFullHistory'])->name('api.v1.customers.history.alias');
-        Route::post('operations/cafe-pos', [CafeApiController::class, 'storeOrder'])->name('api.v1.cafe-pos.alias');
-        Route::post('mobile/operations/cafe-pos', [CafeApiController::class, 'storeOrder'])->name('api.v1.mobile.cafe-pos.alias');
-        Route::post('cafe-orders', [CafeApiController::class, 'storeOrder'])->name('api.v1.cafe-orders.alias');
+        Route::post('operations/cafe-pos', [CafeApiController::class, 'storeOrder'])->middleware('company.context')->name('api.v1.cafe-pos.alias');
+        Route::post('mobile/operations/cafe-pos', [CafeApiController::class, 'storeOrder'])->middleware('company.context')->name('api.v1.mobile.cafe-pos.alias');
+        Route::post('cafe-orders', [CafeApiController::class, 'storeOrder'])->middleware('company.context')->name('api.v1.cafe-orders.alias');
         Route::post('stock-count', [InventoryApiController::class, 'stockCount'])->middleware('company.context')->name('api.v1.stock-count.alias');
         Route::post('admin/reset-demo-data', [WaterLogisticsApiController::class, 'resetDemoDataForGolive'])->name('api.v1.admin.reset-demo-data');
 
@@ -155,6 +155,8 @@ Route::prefix('v1')->group(function () {
             Route::post('/', [SaleApiController::class, 'store'])->middleware('company.context')->name('api.v1.sales.store');
             Route::get('{id}', [SaleApiController::class, 'show'])->middleware('company.context')->name('api.v1.sales.show');
             Route::post('{id}/payments', [SaleApiController::class, 'addPayment'])->middleware('company.context')->name('api.v1.sales.add-payment');
+            Route::post('{id}/reverse', [SaleApiController::class, 'reverse'])->middleware('company.context')->name('api.v1.sales.reverse');
+            Route::delete('{id}', [SaleApiController::class, 'destroy'])->middleware('company.context')->name('api.v1.sales.destroy');
         });
 
         // Quotations & Proforma Estimates (A-14)
@@ -282,9 +284,15 @@ Route::prefix('v1')->group(function () {
             Route::post('schedules/{id}/generate-now', [WaterLogisticsApiController::class, 'generateScheduleNow'])->name('api.v1.water.schedules.generate-now');
             Route::post('schedules/generate-due', [WaterLogisticsApiController::class, 'generateDueSchedules'])->name('api.v1.water.schedules.generate-due');
             Route::post('can-deliveries', [WaterLogisticsApiController::class, 'storeCanDelivery'])->name('api.v1.water.can-deliveries');
+            Route::get('plant-intakes', [WaterLogisticsApiController::class, 'plantIntakesIndex'])->name('api.v1.water.plant-intakes.index');
             Route::post('plant-intakes', [WaterLogisticsApiController::class, 'storePlantIntake'])->name('api.v1.water.plant-intakes');
             Route::post('driver-surrender', [WaterLogisticsApiController::class, 'driverCashSurrender'])->name('api.v1.water.driver-surrender');
+            Route::get('driver-ledger', [WaterLogisticsApiController::class, 'driverLedger'])->name('api.v1.water.driver-ledger');
+            Route::get('driver-settlements', [WaterLogisticsApiController::class, 'driverSettlements'])->name('api.v1.water.driver-settlements');
         });
+
+        Route::get('mobile/driver/ledger', [WaterLogisticsApiController::class, 'driverLedger'])->name('api.v1.mobile.driver.ledger');
+        Route::get('mobile/driver-settlements', [WaterLogisticsApiController::class, 'driverSettlements'])->name('api.v1.mobile.driver-settlements');
 
         // Fleet Dispatch & Vehicle Aliases (maps ApiEndpoints.fleet* directly)
         Route::prefix('fleet')->group(function () {
@@ -303,7 +311,7 @@ Route::prefix('v1')->group(function () {
         });
 
         // INDUSTRY ADDON: Bakery & Cafe POS
-        Route::prefix('cafe')->group(function () {
+        Route::prefix('cafe')->middleware('company.context')->group(function () {
             Route::get('menu', [CafeApiController::class, 'menu'])->name('api.v1.cafe.menu');
             Route::post('orders', [CafeApiController::class, 'storeOrder'])->name('api.v1.cafe.orders');
             Route::post('cafe-orders', [CafeApiController::class, 'storeOrder'])->name('api.v1.cafe.cafe-orders');
@@ -331,6 +339,7 @@ Route::prefix('v1')->group(function () {
             Route::post('wastage', [\App\Http\Controllers\Api\V1\PosApiController::class, 'storeWastage'])->name('api.v1.pos.wastage.store');
             Route::get('reorder-requests', [\App\Http\Controllers\Api\V1\PosApiController::class, 'reorderRequests'])->name('api.v1.pos.reorder-requests.index');
             Route::post('reorder-requests', [\App\Http\Controllers\Api\V1\PosApiController::class, 'storeReorderRequest'])->name('api.v1.pos.reorder-requests.store');
+            Route::post('colors', [\App\Http\Controllers\Api\V1\PosApiController::class, 'saveColors'])->name('api.v1.pos.colors.save');
         });
 
         // INDUSTRY ADDON: Repair & RMA Service Center
@@ -347,6 +356,8 @@ Route::prefix('v1')->group(function () {
             Route::post('batch', [ExpenseApiController::class, 'storeBatch'])->name('api.v1.expenses.batch');
             Route::get('accounts-summary', [ExpenseApiController::class, 'accountsSummary'])->name('api.v1.expenses.accounts-summary');
             Route::get('categories', [ExpenseApiController::class, 'categories'])->name('api.v1.expenses.categories');
+            Route::post('categories', [ExpenseApiController::class, 'storeCategory'])->name('api.v1.expenses.categories.store');
+            Route::delete('{id}', [ExpenseApiController::class, 'destroy'])->name('api.v1.expenses.destroy');
         });
 
         // Organization & HRM (Attendance, Leaves, Staff, Drivers & Payroll)
@@ -365,6 +376,12 @@ Route::prefix('v1')->group(function () {
             // Attendance Tracking & Calculation Summary
             Route::get('attendance/geofence', [HrmApiController::class, 'getGeofenceConfig'])->name('api.v1.hrm.attendance.geofence.get');
             Route::post('attendance/geofence', [HrmApiController::class, 'updateGeofenceConfig'])->name('api.v1.hrm.attendance.geofence.update');
+            Route::get('attendance/delegates', [HrmApiController::class, 'attendanceDelegates'])->name('api.v1.hrm.attendance.delegates');
+            Route::post('attendance/delegates', [HrmApiController::class, 'saveAttendanceDelegates'])->name('api.v1.hrm.attendance.delegates.save');
+            Route::get('attendance/roster', [HrmApiController::class, 'attendanceRoster'])->name('api.v1.hrm.attendance.roster');
+            Route::post('attendance/bulk-mark', [HrmApiController::class, 'bulkMarkAttendance'])->name('api.v1.hrm.attendance.bulk-mark');
+            Route::post('attendance/geofence-heartbeat', [HrmApiController::class, 'geofenceHeartbeat'])->name('api.v1.hrm.attendance.geofence-heartbeat');
+            Route::get('attendance/daily-summary', [HrmApiController::class, 'dailySummary'])->name('api.v1.hrm.attendance.daily-summary');
             Route::get('attendance/status', [HrmApiController::class, 'status'])->name('api.v1.hrm.attendance.status');
             Route::post('attendance/check-in', [HrmApiController::class, 'checkIn'])->name('api.v1.hrm.check-in');
             Route::post('attendance/check-out', [HrmApiController::class, 'checkOut'])->name('api.v1.hrm.check-out');
@@ -389,6 +406,14 @@ Route::prefix('v1')->group(function () {
             Route::get('purchases', [ReportApiController::class, 'purchases'])->name('api.v1.reports.purchases');
             Route::get('stock', [ReportApiController::class, 'stock'])->name('api.v1.reports.stock');
             Route::get('customers/{id}/ledger', [ReportApiController::class, 'customerLedger'])->name('api.v1.reports.customer-ledger');
+        });
+
+        // Super Admin Role & Staff Read/Write Permission Matrix
+        Route::prefix('permissions')->group(function () {
+            Route::get('matrix', [\App\Http\Controllers\Api\V1\PermissionMatrixApiController::class, 'matrix'])->name('api.v1.permissions.matrix');
+            Route::put('roles/{roleId}', [\App\Http\Controllers\Api\V1\PermissionMatrixApiController::class, 'updateRole'])->name('api.v1.permissions.roles.update');
+            Route::get('users/{userId}', [\App\Http\Controllers\Api\V1\PermissionMatrixApiController::class, 'showUser'])->name('api.v1.permissions.users.show');
+            Route::put('users/{userId}', [\App\Http\Controllers\Api\V1\PermissionMatrixApiController::class, 'updateUser'])->name('api.v1.permissions.users.update');
         });
     });
 });

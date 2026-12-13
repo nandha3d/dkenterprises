@@ -166,7 +166,7 @@ void main() {
   });
 
   testWidgets('ExecutiveDashboardScreen renders Stitch A-01 Live Fleet Strip & Quick Modules for DK Waters (packaged_water)', (tester) async {
-    tester.view.physicalSize = const Size(1200, 2000);
+    tester.view.physicalSize = const Size(1200, 3200);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -207,7 +207,7 @@ void main() {
   });
 
   testWidgets('ExecutiveDashboardScreen renders Stitch A-01 Live Fleet Strip & Quick Modules for TMWS (bulk_water)', (tester) async {
-    tester.view.physicalSize = const Size(1200, 2000);
+    tester.view.physicalSize = const Size(1200, 3200);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);

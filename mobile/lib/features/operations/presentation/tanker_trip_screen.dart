@@ -1037,7 +1037,9 @@ class _TankerTripScreenState extends ConsumerState<TankerTripScreen> {
           if (!_isOutsourcedVehicle && _tankers.isNotEmpty) ...[
             DropdownButtonFormField<int>(
               key: const Key('tanker_trip_vehicle_dropdown'),
-              initialValue: _tankerId,
+              value: _tankers.any((t) => int.tryParse((t['id'] ?? '').toString()) == _tankerId)
+                  ? _tankerId
+                  : null,
               isExpanded: true,
               decoration: const InputDecoration(
                 labelText: 'Vehicle Number (Switch Tanker Driven Today)',

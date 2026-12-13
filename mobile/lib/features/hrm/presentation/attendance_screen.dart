@@ -16,7 +16,9 @@ import '../../location/location_picker_screen.dart';
 
 /// Stitch D-14 / T-09 / C-42: Geofenced Attendance, Plant Radar, Biometric Liveness & Shift Log.
 class AttendanceScreen extends ConsumerStatefulWidget {
-  const AttendanceScreen({super.key});
+  final String? initialTab;
+
+  const AttendanceScreen({super.key, this.initialTab});
 
   @override
   ConsumerState<AttendanceScreen> createState() => _AttendanceScreenState();
@@ -51,6 +53,16 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
   bool _blockMockGps = true;
   bool _isMockGps = false;
   bool _canManageGeofence = false;
+  bool _canMarkTeamAttendance = false;
+  bool _autoGeofenceCheckin = false;
+  bool _autoGeofenceCheckout = false;
+  int _geofenceExitDwellMinutes = 10;
+  bool _showTeamRosterTab = false;
+  bool _isLoadingRoster = false;
+  bool _isSavingRoster = false;
+  List<Map<String, dynamic>> _teamRoster = [];
+  final Map<int, String> _rosterStatusEdits = {};
+  String? _autoHeartbeatFeedback;
   String _scope = 'company';
   int? _selectedBranchId;
 
@@ -62,6 +74,7 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
   @override
   void initState() {
     super.initState();
+    _showTeamRosterTab = widget.initialTab == 'roster';
     Future.microtask(_loadAttendanceStatus);
   }
 
@@ -198,6 +211,14 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
         _scope = geo['scope']?.toString() ?? _scope;
         _selectedBranchId = (geo['branch_id'] as num?)?.toInt();
         _canManageGeofence = data['can_manage_geofence'] == true || _hasAdminPrivileges(ref.read(authNotifierProvider));
+        _canMarkTeamAttendance = data['can_mark_team_attendance'] == true ||
+            _canManageGeofence ||
+            ref.read(authNotifierProvider).capabilities['can_mark_team_attendance'] == true;
+        _autoGeofenceCheckin = data['auto_geofence_checkin'] == true || geo['auto_geofence_checkin'] == true;
+        _autoGeofenceCheckout = data['auto_geofence_checkout'] == true || geo['auto_geofence_checkout'] == true;
+        _geofenceExitDwellMinutes = (data['geofence_exit_dwell_minutes'] as num?)?.toInt() ??
+            (geo['geofence_exit_dwell_minutes'] as num?)?.toInt() ??
+            10;
         _depotName = geo['depot_name']?.toString() ?? _depotName;
         _depotLat = depotLat;
         _depotLng = depotLng;
@@ -217,6 +238,9 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
           _weeklyHours = rawWeekly.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
         }
       });
+      if (_showTeamRosterTab && _canMarkTeamAttendance) {
+        unawaited(_loadTeamRoster());
+      }
     } else {
       setState(() {
         _isLoadingStatus = false;
@@ -470,13 +494,19 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
           ],
         ),
         actions: [
-          if (canManageGeofence)
+          if (canManageGeofence) ...[
+            IconButton(
+              icon: const Icon(Icons.groups_2_outlined),
+              tooltip: 'Delegates & Auto-Geofence',
+              onPressed: _showDelegatesAndAutoConfigSheet,
+            ),
             IconButton(
               key: const Key('attendance_configure_geofence_btn'),
               icon: const Icon(Icons.tune_rounded),
               tooltip: 'Set Fence Point',
               onPressed: _showConfigureGeofenceSheet,
             ),
+          ],
           IconButton(
             icon: const Icon(Icons.my_location_rounded),
             tooltip: 'Refresh GPS Lock',
@@ -492,8 +522,71 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
       body: Column(
         children: [
           if (_isLoadingStatus) const LinearProgressIndicator(minHeight: 2),
+          if (_canMarkTeamAttendance || _hasAdminPrivileges(authState))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+              child: SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<bool>(
+                  showSelectedIcon: false,
+                  segments: const [
+                    ButtonSegment<bool>(
+                      value: false,
+                      icon: Icon(Icons.fingerprint_rounded, size: 17),
+                      label: Text('My Shift', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                    ),
+                    ButtonSegment<bool>(
+                      value: true,
+                      icon: Icon(Icons.how_to_reg_rounded, size: 17),
+                      label: Text('Team Roster', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                    ),
+                  ],
+                  selected: {_showTeamRosterTab},
+                  onSelectionChanged: (sel) {
+                    final next = sel.first;
+                    setState(() => _showTeamRosterTab = next);
+                    if (next) _loadTeamRoster();
+                  },
+                ),
+              ),
+            ),
+          if (_autoGeofenceCheckin || _autoGeofenceCheckout)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
+              child: Material(
+                color: AppColors.rippleMint.withValues(alpha: 0.12),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  side: BorderSide(color: AppColors.rippleMint.withValues(alpha: 0.35)),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.sensors_rounded, size: 18, color: AppColors.success),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Auto-Geofence Active (${_autoGeofenceCheckin ? 'Entry In' : ''}'
+                          '${_autoGeofenceCheckin && _autoGeofenceCheckout ? ' · ' : ''}'
+                          '${_autoGeofenceCheckout ? 'Exit Out ${_geofenceExitDwellMinutes}m dwell' : ''})'
+                          '${_autoHeartbeatFeedback != null ? '\n$_autoHeartbeatFeedback' : ''}',
+                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: skin.ink),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: _triggerManualGeofenceHeartbeat,
+                        child: const Text('Ping Now', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           Expanded(
-            child: AdaptivePageConstraint(
+            child: _showTeamRosterTab
+                ? _buildTeamRosterBody(skin)
+                : AdaptivePageConstraint(
               maxWidth: 1600,
               child: Builder(
                 builder: (context) {
@@ -545,6 +638,7 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
           ),
 
           // 4. Sticky 72px Tactile CHECK IN / CHECK OUT Action Slab
+          if (!_showTeamRosterTab)
           Container(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
             decoration: BoxDecoration(
@@ -1349,6 +1443,333 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _triggerManualGeofenceHeartbeat() async {
+    await _refreshGpsLock();
+    if (!mounted || _currentLat == null || _currentLng == null) return;
+    final res = await ref.read(apiClientProvider).post<Map<String, dynamic>>(
+      ApiEndpoints.attendanceGeofenceHeartbeat,
+      data: {
+        'latitude': _currentLat,
+        'longitude': _currentLng,
+        if (_selectedBranchId != null) 'branch_id': _selectedBranchId,
+        'is_mock_gps': _isMockGps,
+      },
+      fromJson: (raw) => raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{},
+    );
+    if (!mounted) return;
+    final raw = res.dataOrNull ?? const <String, dynamic>{};
+    final d = raw['data'] is Map ? Map<String, dynamic>.from(raw['data'] as Map) : raw;
+    final action = (d['action'] ?? 'noop').toString();
+    setState(() {
+      _autoHeartbeatFeedback = 'Last ping: $action (${d['distance_meters'] ?? '?'}m)';
+    });
+    if (action == 'auto_checked_in' || action == 'auto_checked_out') {
+      await _loadAttendanceStatus();
+    }
+  }
+
+  Future<void> _loadTeamRoster() async {
+    setState(() => _isLoadingRoster = true);
+    final res = await ref.read(apiClientProvider).get<Map<String, dynamic>>(
+      ApiEndpoints.attendanceRoster,
+      fromJson: (raw) {
+        if (raw is Map && raw['data'] is Map) {
+          return Map<String, dynamic>.from(raw['data'] as Map);
+        }
+        return raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
+      },
+    );
+    if (!mounted) return;
+    final list = (res.dataOrNull?['roster'] as List<dynamic>? ?? const [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    setState(() {
+      _isLoadingRoster = false;
+      _teamRoster = list;
+      for (final m in list) {
+        final empId = int.tryParse((m['employee_id'] ?? '').toString());
+        if (empId == null) continue;
+        final rawStatus = (m['status'] ?? 'present').toString().toLowerCase();
+        _rosterStatusEdits.putIfAbsent(
+          empId,
+          () => ['present', 'late', 'half_day', 'absent'].contains(rawStatus)
+              ? rawStatus
+              : (rawStatus == 'on_leave' ? 'absent' : 'present'),
+        );
+      }
+    });
+  }
+
+  Future<void> _submitBulkRosterAttendance() async {
+    if (_teamRoster.isEmpty) return;
+    setState(() => _isSavingRoster = true);
+    final now = DateTime.now();
+    final dateStr =
+        '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+
+    final entries = <Map<String, dynamic>>[];
+    for (final m in _teamRoster) {
+      final empId = int.tryParse((m['employee_id'] ?? '').toString());
+      if (empId == null) continue;
+      entries.add({
+        'employee_id': empId,
+        'status': _rosterStatusEdits[empId] ?? 'present',
+      });
+    }
+
+    final res = await ref.read(apiClientProvider).post<Map<String, dynamic>>(
+      ApiEndpoints.attendanceBulkMark,
+      data: {'date': dateStr, 'entries': entries},
+      fromJson: (raw) => raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{},
+    );
+    if (!mounted) return;
+    setState(() => _isSavingRoster = false);
+
+    if (res.isSuccess) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Team attendance saved for ${entries.length} staff member(s)!'),
+          backgroundColor: AppColors.success,
+        ),
+      );
+      await _loadTeamRoster();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res.failureOrNull?.message ?? 'Failed to submit team attendance.'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
+
+  Widget _buildTeamRosterBody(RippleSkin skin) {
+    if (_isLoadingRoster && _teamRoster.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    return Column(
+      children: [
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: _loadTeamRoster,
+            child: _teamRoster.isEmpty
+                ? ListView(
+                    padding: const EdgeInsets.all(24),
+                    children: [
+                      Center(
+                        child: Text(
+                          'No active company staff found in roster.',
+                          style: TextStyle(color: skin.muted),
+                        ),
+                      ),
+                    ],
+                  )
+                : ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 90),
+                    itemCount: _teamRoster.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                    itemBuilder: (_, idx) {
+                      final m = _teamRoster[idx];
+                      final empId = int.tryParse((m['employee_id'] ?? '').toString()) ?? idx;
+                      final current = _rosterStatusEdits[empId] ?? 'present';
+                      final name = (m['name'] ?? 'Staff #$empId').toString();
+                      final dept = (m['department'] ?? '').toString();
+                      return Material(
+                        color: skin.surface,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          side: BorderSide(color: skin.hairline),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Expanded(
+                                    child: Text(name, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: skin.ink)),
+                                  ),
+                                  if (dept.isNotEmpty)
+                                    Text(dept, style: TextStyle(fontSize: 11, color: skin.muted)),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              SizedBox(
+                                width: double.infinity,
+                                child: SegmentedButton<String>(
+                                  showSelectedIcon: false,
+                                  style: ButtonStyle(
+                                    visualDensity: VisualDensity.compact,
+                                    textStyle: WidgetStateProperty.all(const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                                  ),
+                                  segments: const [
+                                    ButtonSegment(value: 'present', label: Text('Present')),
+                                    ButtonSegment(value: 'late', label: Text('Late')),
+                                    ButtonSegment(value: 'half_day', label: Text('Half')),
+                                    ButtonSegment(value: 'absent', label: Text('Absent')),
+                                  ],
+                                  selected: {current},
+                                  onSelectionChanged: (sel) {
+                                    setState(() => _rosterStatusEdits[empId] = sel.first);
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: SizedBox(
+              width: double.infinity,
+              height: 48,
+              child: FilledButton.icon(
+                onPressed: _isSavingRoster ? null : _submitBulkRosterAttendance,
+                icon: _isSavingRoster
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    : const Icon(Icons.check_circle_outline_rounded),
+                label: Text(_isSavingRoster ? 'Saving Team Roster...' : 'Submit Team Attendance'),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _showDelegatesAndAutoConfigSheet() async {
+    final res = await ref.read(apiClientProvider).get<Map<String, dynamic>>(
+      ApiEndpoints.attendanceDelegates,
+      fromJson: (raw) {
+        if (raw is Map && raw['data'] is Map) {
+          return Map<String, dynamic>.from(raw['data'] as Map);
+        }
+        return raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
+      },
+    );
+    if (!mounted) return;
+    final data = res.dataOrNull ?? const <String, dynamic>{};
+    final staff = (data['staff'] as List<dynamic>? ?? const [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final initialIds = (data['delegates'] as List<dynamic>? ?? const [])
+        .whereType<Map>()
+        .map((d) => int.tryParse((d['user_id'] ?? '').toString()))
+        .whereType<int>()
+        .toSet();
+    var autoIn = data['auto_geofence_checkin'] == true || _autoGeofenceCheckin;
+    var autoOut = data['auto_geofence_checkout'] == true || _autoGeofenceCheckout;
+    final dwellCtrl = TextEditingController(
+      text: (data['geofence_exit_dwell_minutes'] ?? _geofenceExitDwellMinutes).toString(),
+    );
+    final selectedIds = <int>{...initialIds};
+
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => SafeArea(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              16,
+              16,
+              16 + MediaQuery.viewInsetsOf(ctx).bottom,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Auto-Geofence & Attendance Delegates', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 8),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Auto Geofence Check-In on Entry'),
+                    value: autoIn,
+                    onChanged: (v) => setModalState(() => autoIn = v),
+                  ),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Auto Geofence Check-Out on Exit'),
+                    value: autoOut,
+                    onChanged: (v) => setModalState(() => autoOut = v),
+                  ),
+                  TextField(
+                    controller: dwellCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Exit Dwell Buffer (minutes)',
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text('Delegated Staff (can mark attendance for all)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 6),
+                  ...staff.map((u) {
+                    final uid = int.tryParse((u['id'] ?? '').toString()) ?? 0;
+                    return CheckboxListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text((u['name'] ?? 'User #$uid').toString()),
+                      subtitle: Text((u['role_name'] ?? 'Staff').toString(), style: const TextStyle(fontSize: 11)),
+                      value: selectedIds.contains(uid),
+                      onChanged: (checked) {
+                        setModalState(() {
+                          if (checked == true) {
+                            selectedIds.add(uid);
+                          } else {
+                            selectedIds.remove(uid);
+                          }
+                        });
+                      },
+                    );
+                  }),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 46,
+                    child: FilledButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('Save Attendance Config'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final dwell = int.tryParse(dwellCtrl.text.trim()) ?? 10;
+    dwellCtrl.dispose();
+    if (saved != true || !mounted) return;
+
+    await ref.read(apiClientProvider).post(
+      ApiEndpoints.attendanceDelegates,
+      data: {
+        'user_ids': selectedIds.toList(),
+        if (_selectedBranchId != null) 'branch_id': _selectedBranchId,
+        'auto_geofence_checkin': autoIn,
+        'auto_geofence_checkout': autoOut,
+        'geofence_exit_dwell_minutes': dwell.clamp(1, 120),
+      },
+      fromJson: (d) => d,
+    );
+    if (!mounted) return;
+    await _loadAttendanceStatus();
   }
 }
 

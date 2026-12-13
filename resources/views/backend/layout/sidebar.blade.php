@@ -532,6 +532,9 @@
                 @if($nav->allows('users-index'))
                     <li id="user-list-menu"><a href="{{route('user.index')}}">{{__('db.User List')}}</a></li>
                 @endif
+                @if((int)(Auth::user()?->role_id ?? 99) <= 2)
+                    <li id="permission-matrix-menu"><a href="{{route('permissions.matrix')}}">Permission Matrix</a></li>
+                @endif
                 @if($nav->allows('sale-agents'))
                     <li id="sale-agent-menu"><a href="{{route('sale-agents.index')}}">{{__('db.Sale Agents')}}</a></li>
                 @endif

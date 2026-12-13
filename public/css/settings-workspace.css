@@ -448,3 +448,29 @@ body.dark-mode .settings-workspace-view .bootstrap-select > .btn {
 @media (max-width: 1350px) {
     .settings-command-bar .comm-actions .btn span { display: none; }
 }
+
+@media (max-width: 1199.98px) {
+    html:has(.settings-workspace-view),
+    body:has(.settings-workspace-view) {
+        height: auto !important;
+        max-height: none !important;
+        overflow-y: auto !important;
+        -webkit-overflow-scrolling: touch;
+    }
+    body:has(.settings-workspace-view) #content {
+        height: auto !important;
+        max-height: none !important;
+        overflow: visible !important;
+        padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+    .settings-workspace-view,
+    .settings-workspace-view .settings-card-wrapper,
+    .settings-workspace-view .desk-card-wrapper,
+    .settings-workspace-view > .table-responsive,
+    .settings-workspace-view .dataTables_wrapper {
+        height: auto !important;
+        max-height: none !important;
+        flex: none !important;
+        overflow: visible !important;
+    }
+}

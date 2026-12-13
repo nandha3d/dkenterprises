@@ -29,17 +29,42 @@ class ExpenseCategoryController extends Controller
 
     public function store(Request $request)
     {
-        $this->validate($request, [
+        $request->validate([
+            'name' => ['required', 'string', 'max:191'],
             'code' => [
+                'nullable',
                 'max:255',
-                    Rule::unique('expense_categories')->where(function ($query) {
+                Rule::unique('expense_categories')->where(function ($query) {
                     return $query->where('is_active', 1);
                 }),
-            ]
+            ],
         ]);
 
-        $data = $request->all();
-        ExpenseCategory::create($data);
+        $data = $request->only(['name', 'code', 'company_id', 'is_active']);
+        if (empty($data['code'])) {
+            $data['code'] = 'EXP-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
+        }
+        $data['is_active'] = true;
+        if (empty($data['company_id'])) {
+            $companyId = $request->attributes->get(\App\Services\Platform\CompanyContext::class)?->companyId
+                ?? session('active_company_id')
+                ?? (\Illuminate\Support\Facades\Auth::check()
+                    ? DB::table('company_user')->where('user_id', \Illuminate\Support\Facades\Auth::id())->where('is_default', 1)->value('company_id')
+                    : null)
+                ?? 1;
+            $data['company_id'] = (int) $companyId;
+        }
+
+        $category = ExpenseCategory::create($data);
+
+        if ($request->expectsJson() || $request->ajax()) {
+            return response()->json([
+                'id' => $category->id,
+                'code' => $category->code,
+                'name' => $category->name,
+            ], 201);
+        }
+
         return redirect('expense_categories')->with('message', __('db.Data inserted successfully'));
     }
 

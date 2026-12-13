@@ -113,9 +113,77 @@ class RoleController extends Controller
             }
         }
 
-        cache()->forget('permissions');
+        $resolver = app(\App\Services\Platform\PermissionResolverService::class);
+        $resolver->flushCacheForRole((int) $role->id);
 
         return redirect('role')->with('message', __('db.Permission updated successfully'));
+    }
+
+    public function permissionMatrix(Request $request)
+    {
+        abort_unless((int) (Auth::user()?->role_id ?? 99) <= 2, 403);
+        $resolver = app(\App\Services\Platform\PermissionResolverService::class);
+        $resolver->ensureCatalogPermissionsExist();
+
+        $modules = $resolver->getModuleCatalog();
+        $roles = Roles::where('is_active', true)->orderBy('id')->get();
+        $selectedRoleId = (int) ($request->query('role_id') ?: ($roles->firstWhere('id', '>', 2)?->id ?? ($roles->first()?->id ?? 1)));
+        $selectedRolePerms = $resolver->getRolePermissionsCollection($selectedRoleId)->pluck('name')->all();
+
+        $staff = \App\Models\User::where('is_active', true)
+            ->orderBy('name')
+            ->get(['id', 'name', 'email', 'role_id', 'is_active']);
+        $selectedUserId = (int) ($request->query('user_id') ?: ($staff->first()?->id ?? 0));
+        $selectedUser = $selectedUserId ? \App\Models\User::find($selectedUserId) : null;
+        $userOverrides = [];
+        $userEffective = [];
+        if ($selectedUser) {
+            $userEffective = $resolver->effectivePermissionsForUser($selectedUser);
+            $userOverrides = \Illuminate\Support\Facades\DB::table('user_permission_overrides as uo')
+                ->join('permissions as p', 'p.id', '=', 'uo.permission_id')
+                ->where('uo.user_id', $selectedUser->id)
+                ->pluck('uo.effect', 'p.name')
+                ->all();
+        }
+        $activeTab = $request->query('tab') === 'user' || $request->filled('user_id') ? 'user' : 'role';
+
+        return view('backend.role.permission_matrix', compact(
+            'modules',
+            'roles',
+            'selectedRoleId',
+            'selectedRolePerms',
+            'staff',
+            'selectedUserId',
+            'selectedUser',
+            'userOverrides',
+            'userEffective',
+            'activeTab'
+        ));
+    }
+
+    public function saveRoleMatrix(Request $request, int $roleId)
+    {
+        abort_unless((int) (Auth::user()?->role_id ?? 99) <= 2, 403);
+        $resolver = app(\App\Services\Platform\PermissionResolverService::class);
+        $permNames = (array) $request->input('permissions', []);
+        $resolver->syncRolePermissions($roleId, $permNames);
+
+        return redirect()
+            ->route('permissions.matrix', ['tab' => 'role', 'role_id' => $roleId])
+            ->with('message', 'Role read/write permissions updated and caches refreshed.');
+    }
+
+    public function saveUserMatrix(Request $request, int $userId)
+    {
+        abort_unless((int) (Auth::user()?->role_id ?? 99) <= 2, 403);
+        $resolver = app(\App\Services\Platform\PermissionResolverService::class);
+        $overrides = (array) $request->input('overrides', []);
+        $companyId = $request->filled('company_id') ? (int) $request->input('company_id') : null;
+        $resolver->syncUserOverrides($userId, $overrides, $companyId, (int) Auth::id());
+
+        return redirect()
+            ->route('permissions.matrix', ['tab' => 'user', 'user_id' => $userId])
+            ->with('message', 'Staff permission overrides saved successfully.');
     }
 
     public function destroy($id)

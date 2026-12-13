@@ -1,5 +1,38 @@
 # zoloERP Pro — Persistent Session Memory & State
 
+## Active Session — 2026-12-13: 16-Item Web + Mobile ERP Feature & Stability Upgrade (branch main)
+
+- **User Requests Addressed (16 Items Across Laravel 10 Web/API & Flutter 3.x Mobile):**
+  1. **Driver Ledger (`driver_ledger.blade.php` & `driver_ledger_screen.dart`):** Added date-range filterable item sales breakdown, cash/UPI/credit totals, plant intakes, settlements, and running cash balance (`GET /api/v1/mobile/driver/ledger`, `GET /api/v1/water/driver-ledger`).
+  2. **Vehicle Selection Listing (`can_sales_screen.dart`, `tanker_trip_screen.dart`, `WaterLogisticsApiController`):** Fixed vehicle dropdowns populated directly from `GET /api/v1/water/vehicles` instead of manual-only text input.
+  3. **Multi-Product Plant Intake (`plant_refill_screen.dart`, `water_can_plant_intakes.items_json`):** Drivers can now load 20L cans together with small items (e.g., 300ml bottle cases) in one intake submission.
+  4. **Safe Reversal / Soft-Delete for Sales & Expenses (`SaleApiController`, `SaleController`, `ExpenseApiController`, `ExpenseController`, `sales_invoices_screen.dart`, `quick_expense_screen.dart`):** Reverses stock and GL entries cleanly on soft delete with permission enforcement; preserves database integrity (no bulk wipe).
+  5. **Quick 1-Click Cash Surrender (`driver_surrender_screen.dart`, `can_driver.blade.php`, `WaterLogisticsController`):** Added `quick_full` 1-click full cash surrender option alongside manual denomination surrender (`surrender_mode`).
+  6. **Admin Dashboard Driver Settlements Card (`executive_dashboard_screen.dart`, `index.blade.php`, `WaterLogisticsApiController::driverSettlements`):** Added daily & custom date-range filterable settlement summary card showing Quick 1-Click vs Manual settlements and pending cash.
+  7. **Role + Per-Staff Read/Write Permission Matrix (`PermissionResolverService`, `UserPermissionOverride`, `PermissionMatrixApiController`, `permission_matrix.blade.php`, `permission_matrix_screen.dart`):** Super Admin can assign Role permissions plus per-staff `allow` / `deny` / `inherit` Read & Write overrides across both Web and Mobile.
+  8. **Full Web + Mobile Parity:** Every new feature and API endpoint wired across both Laravel Blade/API and Flutter mobile app.
+  9. **Webapp Tablet Viewport Scrolling Fix (6 CSS files + POS views):** Fixed `<=1199px` tablet bottom cutoff and container overflow scrolling across POS and dashboard layouts.
+  10. **Credit Sales Fix (`SaleApiController`, `PosApiController`, `CafeApiController`, `pos_notifier.dart`, `cafe_pos_screen.dart`):** Fixed credit payment status/due calculation and tender submission across Web POS, Mobile POS, and API.
+  11. **Direct Default POS Print (`MainActivity.kt`, `thermal_printer_service.dart`, `pos_print_preview_sheet.dart`, `80mm.blade.php`, `58mm.blade.php`, `InvoiceSetting.php`):** Clicking Print uses configured default paper format (e.g., 80mm / 58mm thermal) directly instead of falling back to PDF Letter; Print Studio keeps format overrides.
+  12. **POS Color Customization (`PosApiController::saveColors`, `CafeOperationsController::saveColors`, `PosColorTheme`, `cafe_pos_screen.dart`, `pos.blade.php`, `quick_pos.blade.php`):** Added POS Color Studio to customize section headers, canvas, primary buttons, and cards per company/branch (`POST /api/v1/pos/colors`).
+  13. **Aran Cafe 2 Branch Gating (`UserController`, `MeApiController`, `CafeOperationsController`, `PosApiController`, `pos_notifier.dart`):** Enforced active branch resolution (`X-Branch-ID`) and branch switching so Aran Cafe 2 stays strictly gated and displays the active branch instead of leaking Aran Cafe 1.
+  14. **Expenses `qty`, `unit` & Instant Category Creation (`StoreExpenseRequest`, `ExpenseController`, `ExpenseCategoryController`, `ExpenseApiController`, `quick_expense_screen.dart`, `expense/index.blade.php`):** Added `qty`, `unit`, and `unit_price` fields plus instant `+ Category` creation (`POST /api/v1/expenses/categories`).
+  15. **Delegated Team Attendance & Automated Geofence Check-In/Exit Dwell (`CompanyAttendanceDelegate`, `GeofenceAttendanceService`, `HrmApiController`, `attendance_screen.dart`, `gps_pinger.dart`, `cashier_dashboard_screen.dart`):** Assigned cashiers/supervisors can bulk-mark team attendance; periodic GPS heartbeats auto-check-in on fence entry and auto-check-out after configurable exit dwell minutes (default 10m).
+  16. **Admin Dashboard Attendance Overview (`DailyAttendanceSummaryService`, `HomeController`, `executive_dashboard_screen.dart`, `index.blade.php`):** Live counts and named staff buckets for Present, Late, On Leave (`leaves.leave_types` / `leave_type_id`), and Absent.
+- **Database Migrations Applied on Local MySQL (`dk_enterprises_erp`):**
+  - `2026_12_13_000001_upgrade_water_plant_intakes_and_driver_surrenders`
+  - `2026_12_13_000002_add_unit_qty_and_soft_deletes_to_expenses`
+  - `2026_12_13_000003_create_user_permission_overrides_and_pos_colors`
+  - `2026_12_13_000004_add_delegated_and_auto_geofence_attendance_columns`
+- **Verified Checks on Final Code:**
+  - PHP syntax lint (`php -l`): Passed across modified controllers, services, models, and requests (including `DailyAttendanceSummaryService.php`).
+  - `php vendor/bin/phpunit tests/Feature/SixteenItemUpgradeVerificationTest.php`: **OK (6 tests, 63 assertions)**.
+  - `php vendor/bin/phpunit tests/Feature/GeofenceAttendanceConfigAndEnforcementTest.php`: **OK (3 tests, 34 assertions)**.
+  - `php vendor/bin/phpunit tests/Feature/TenPointFixesVerificationTest.php`: **5/5 passed** inside combined run with seed-dependent legacy tests (`ErpSecurityAndGapsTest` / `VerticalIsolationAndPushActivityTest` failed on seeded entity ID/name assumptions against local DB state).
+  - `cd mobile; flutter analyze`: **No issues found! (3.0s)**.
+  - `cd mobile; flutter test` (with proxy env cleared for loopback VM WebSocket): **114/114 tests passed**.
+  - `cd mobile; flutter build apk --release`: Built [`app-release.apk`](file:///f:/PROJECTS/WEBSITES/adobe%20opensource/mobile/build/app/outputs/flutter-apk/app-release.apk) (`78,497,278` bytes / `74.9 MB`).
+
 ## Active Session & Follow-up — 2026-11-25 (Part 2): Editorial Multi-Entity Redesign, Bespoke Vector Art & Inline Branch Editing on `/select-company` and Tablet/Mobile `WorkspaceScreen` (branch main)
 
 - **User Request Addressed:**

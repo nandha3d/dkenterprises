@@ -323,6 +323,272 @@
         </section>
     </div>
 
+    @php
+        $dsSummary = $driver_settlements['summary'] ?? [];
+        $dsActivities = $driver_settlements['activities'] ?? [];
+        $dsRange = $driver_settlements['range'] ?? ['start_date' => date('Y-m-d'), 'end_date' => date('Y-m-d')];
+    @endphp
+    <section class="dash-card mt-3" id="dash-driver-settlements-card" aria-labelledby="dash-settlements-title">
+        <div class="dash-panel-head flex-wrap" style="gap: 10px;">
+            <div class="dash-heading">
+                <span class="dash-icon dash-tone-success"><i class="fa fa-money" aria-hidden="true"></i></span>
+                <div>
+                    <h2 id="dash-settlements-title">Driver Cash Settlements</h2>
+                    <p id="ds-range-label">{{ $dsRange['label'] ?? 'Today' }} ({{ $dsSummary['settlement_count'] ?? 0 }} settlements)</p>
+                </div>
+            </div>
+            <div class="d-flex flex-wrap align-items-center" style="gap: 6px;">
+                <div class="btn-group btn-group-sm" role="group" aria-label="Settlement period">
+                    <button type="button" class="btn btn-outline-primary active js-ds-period" data-period="today">Today</button>
+                    <button type="button" class="btn btn-outline-primary js-ds-period" data-period="yesterday">Yesterday</button>
+                    <button type="button" class="btn btn-outline-primary js-ds-period" data-period="7d">7 Days</button>
+                    <button type="button" class="btn btn-outline-primary js-ds-period" data-period="this_month">Month</button>
+                </div>
+                <input type="date" id="ds-start-date" class="form-control form-control-sm" style="width:auto;" value="{{ $dsRange['start_date'] ?? date('Y-m-d') }}">
+                <input type="date" id="ds-end-date" class="form-control form-control-sm" style="width:auto;" value="{{ $dsRange['end_date'] ?? date('Y-m-d') }}">
+                <button type="button" id="ds-apply-custom" class="btn btn-primary btn-sm">Filter</button>
+            </div>
+        </div>
+        <div class="row text-center border-bottom pb-2 mb-2">
+            <div class="col-md-3 col-6">
+                <small class="text-muted text-uppercase">Settled Cash</small>
+                <div class="font-weight-bold text-success" id="ds-total-settled">{{ $money($dsSummary['total_surrendered'] ?? 0) }}</div>
+            </div>
+            <div class="col-md-3 col-6">
+                <small class="text-muted text-uppercase">Pending Cash</small>
+                <div class="font-weight-bold text-warning" id="ds-total-pending">{{ $money($dsSummary['total_pending_cash'] ?? 0) }}</div>
+            </div>
+            <div class="col-md-3 col-6">
+                <small class="text-muted text-uppercase">Settlements (Quick / Manual)</small>
+                <div class="font-weight-bold" id="ds-mode-counts">{{ (int) ($dsSummary['quick_count'] ?? 0) }} Quick / {{ (int) ($dsSummary['manual_count'] ?? 0) }} Manual</div>
+            </div>
+            <div class="col-md-3 col-6">
+                <small class="text-muted text-uppercase">Empties / Shortage</small>
+                <div class="font-weight-bold" id="ds-empties-short">{{ (int) ($dsSummary['empties_returned'] ?? 0) }} Cans / {{ $money($dsSummary['total_shortage'] ?? 0) }}</div>
+            </div>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-sm dash-table" id="ds-activity-table">
+                <thead>
+                    <tr>
+                        <th>Receipt</th>
+                        <th>Date</th>
+                        <th>Driver</th>
+                        <th>Vehicle</th>
+                        <th>Mode</th>
+                        <th class="dash-number">Settled</th>
+                        <th class="dash-number">Empties</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody id="ds-activity-tbody">
+                    @forelse($dsActivities as $act)
+                        <tr>
+                            <td><span class="badge badge-light border">{{ $act['receipt_no'] }}</span></td>
+                            <td>{{ $act['date'] }} <small class="text-muted">{{ $act['time'] }}</small></td>
+                            <td><strong>{{ $act['driver_name'] }}</strong></td>
+                            <td>{{ $act['vehicle_no'] }}</td>
+                            <td>
+                                <span class="badge {{ ($act['surrender_mode'] ?? 'manual') === 'quick_full' ? 'badge-success' : 'badge-info' }}">
+                                    {{ ($act['surrender_mode'] ?? 'manual') === 'quick_full' ? 'Quick 1-Click' : 'Manual' }}
+                                </span>
+                            </td>
+                            <td class="dash-number font-weight-bold text-success">{{ $money($act['cash_surrendered'] ?? 0) }}</td>
+                            <td class="dash-number">{{ (int) ($act['empty_cans_returned'] ?? 0) }}</td>
+                            <td><small>{{ $act['status'] }}</small></td>
+                        </tr>
+                    @empty
+                        <tr><td colspan="8" class="text-center text-muted py-2">No driver settlements in this date range.</td></tr>
+                    @endforelse
+                </tbody>
+            </table>
+        </div>
+    </section>
+    <script>
+    (function () {
+        var endpoint = @json(route('dashboard.driverSettlements'));
+        var currSym = @json($currency_symbol ?? '₹');
+        function fmtMoney(v) { return currSym + ' ' + Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+        function loadSettlements(params) {
+            var qs = new URLSearchParams(params).toString();
+            fetch(endpoint + '?' + qs, { headers: { 'Accept': 'application/json' } })
+                .then(function (r) { return r.json(); })
+                .then(function (json) {
+                    var d = json.data || {};
+                    var s = d.summary || {};
+                    var r = d.range || {};
+                    document.getElementById('ds-range-label').textContent = (r.label || 'Range') + ' (' + (s.settlement_count || 0) + ' settlements)';
+                    document.getElementById('ds-total-settled').textContent = fmtMoney(s.total_surrendered);
+                    document.getElementById('ds-total-pending').textContent = fmtMoney(s.total_pending_cash);
+                    document.getElementById('ds-mode-counts').textContent = (s.quick_count || 0) + ' Quick / ' + (s.manual_count || 0) + ' Manual';
+                    document.getElementById('ds-empties-short').textContent = (s.empties_returned || 0) + ' Cans / ' + fmtMoney(s.total_shortage);
+                    if (r.start_date) document.getElementById('ds-start-date').value = r.start_date;
+                    if (r.end_date) document.getElementById('ds-end-date').value = r.end_date;
+                    var tbody = document.getElementById('ds-activity-tbody');
+                    var rows = d.activities || [];
+                    if (!rows.length) {
+                        tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-2">No driver settlements in this date range.</td></tr>';
+                        return;
+                    }
+                    tbody.innerHTML = rows.map(function (a) {
+                        var isQuick = a.surrender_mode === 'quick_full';
+                        return '<tr>' +
+                            '<td><span class="badge badge-light border">' + (a.receipt_no || '') + '</span></td>' +
+                            '<td>' + (a.date || '') + ' <small class="text-muted">' + (a.time || '') + '</small></td>' +
+                            '<td><strong>' + (a.driver_name || '') + '</strong></td>' +
+                            '<td>' + (a.vehicle_no || '') + '</td>' +
+                            '<td><span class="badge ' + (isQuick ? 'badge-success' : 'badge-info') + '">' + (isQuick ? 'Quick 1-Click' : 'Manual') + '</span></td>' +
+                            '<td class="dash-number font-weight-bold text-success">' + fmtMoney(a.cash_surrendered) + '</td>' +
+                            '<td class="dash-number">' + (a.empty_cans_returned || 0) + '</td>' +
+                            '<td><small>' + (a.status || '') + '</small></td>' +
+                            '</tr>';
+                    }).join('');
+                }).catch(function () {});
+        }
+        document.querySelectorAll('.js-ds-period').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                document.querySelectorAll('.js-ds-period').forEach(function (b) { b.classList.remove('active'); });
+                btn.classList.add('active');
+                loadSettlements({ period: btn.getAttribute('data-period') });
+            });
+        });
+        document.getElementById('ds-apply-custom')?.addEventListener('click', function () {
+            document.querySelectorAll('.js-ds-period').forEach(function (b) { b.classList.remove('active'); });
+            loadSettlements({
+                period: 'custom',
+                start_date: document.getElementById('ds-start-date').value,
+                end_date: document.getElementById('ds-end-date').value
+            });
+        });
+    })();
+    </script>
+
+    @php
+        $attToday = $attendance_today ?? ['date' => now()->toDateString(), 'counts' => [], 'present' => [], 'late' => [], 'on_leave' => [], 'absent' => []];
+        $attCounts = $attToday['counts'] ?? [];
+    @endphp
+    <section class="dash-card" aria-labelledby="dash-attendance-title">
+        <div class="dash-panel-head d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div class="dash-heading">
+                <span class="dash-icon dash-tone-info"><i class="dripicons-user-group" aria-hidden="true"></i></span>
+                <div>
+                    <h2 id="dash-attendance-title">Staff Attendance Overview</h2>
+                    <p id="att-date-label">{{ $attToday['date'] ?? now()->toDateString() }} · {{ (int) ($attCounts['total_staff'] ?? 0) }} total staff</p>
+                </div>
+            </div>
+            <div class="d-flex align-items-center gap-1 flex-wrap">
+                <input type="date" id="att-filter-date" class="form-control form-control-sm" style="width:auto;" value="{{ $attToday['date'] ?? now()->toDateString() }}">
+                <button type="button" class="btn btn-sm btn-primary" id="att-refresh-btn">Refresh</button>
+                <a href="{{ route('attendance.index') }}" class="btn btn-sm btn-outline-secondary">Open Attendance</a>
+            </div>
+        </div>
+        <div class="row g-2 mb-3">
+            <div class="col-6 col-md-3">
+                <div class="p-2 border rounded bg-light">
+                    <small class="text-muted text-uppercase d-block">Present</small>
+                    <strong class="h5 mb-0 text-success" id="att-present-count">{{ (int) ($attCounts['present_count'] ?? 0) }}</strong>
+                    <small class="text-muted d-block">On Time: <span id="att-ontime-count">{{ (int) ($attCounts['on_time_count'] ?? 0) }}</span></small>
+                </div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="p-2 border rounded bg-light">
+                    <small class="text-muted text-uppercase d-block">Late</small>
+                    <strong class="h5 mb-0 text-warning" id="att-late-count">{{ (int) ($attCounts['late_count'] ?? 0) }}</strong>
+                </div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="p-2 border rounded bg-light">
+                    <small class="text-muted text-uppercase d-block">On Leave</small>
+                    <strong class="h5 mb-0 text-info" id="att-leave-count">{{ (int) ($attCounts['on_leave_count'] ?? 0) }}</strong>
+                </div>
+            </div>
+            <div class="col-6 col-md-3">
+                <div class="p-2 border rounded bg-light">
+                    <small class="text-muted text-uppercase d-block">Absent</small>
+                    <strong class="h5 mb-0 text-danger" id="att-absent-count">{{ (int) ($attCounts['absent_count'] ?? 0) }}</strong>
+                </div>
+            </div>
+        </div>
+        <div class="row g-2" id="att-buckets-container">
+            <div class="col-md-3 col-sm-6">
+                <div class="small font-weight-bold text-success mb-1">Present</div>
+                <div id="att-list-present" class="d-flex flex-wrap gap-1">
+                    @forelse(($attToday['present'] ?? []) as $p)
+                        <span class="badge badge-light border text-dark mr-1 mb-1">{{ $p['name'] }} @if(!empty($p['checkin']))<small class="text-muted">({{ substr($p['checkin'], 0, 5) }})</small>@endif</span>
+                    @empty
+                        <small class="text-muted">None</small>
+                    @endforelse
+                </div>
+            </div>
+            <div class="col-md-3 col-sm-6">
+                <div class="small font-weight-bold text-warning mb-1">Late Arrivals</div>
+                <div id="att-list-late" class="d-flex flex-wrap gap-1">
+                    @forelse(($attToday['late'] ?? []) as $p)
+                        <span class="badge badge-warning text-dark mr-1 mb-1">{{ $p['name'] }} @if(!empty($p['late_minutes']))({{ $p['late_minutes'] }}m)@endif</span>
+                    @empty
+                        <small class="text-muted">None</small>
+                    @endforelse
+                </div>
+            </div>
+            <div class="col-md-3 col-sm-6">
+                <div class="small font-weight-bold text-info mb-1">On Leave</div>
+                <div id="att-list-leave" class="d-flex flex-wrap gap-1">
+                    @forelse(($attToday['on_leave'] ?? []) as $p)
+                        <span class="badge badge-info mr-1 mb-1">{{ $p['name'] }} ({{ $p['leave_type'] ?? 'Leave' }})</span>
+                    @empty
+                        <small class="text-muted">None</small>
+                    @endforelse
+                </div>
+            </div>
+            <div class="col-md-3 col-sm-6">
+                <div class="small font-weight-bold text-danger mb-1">Absent / Not Checked In</div>
+                <div id="att-list-absent" class="d-flex flex-wrap gap-1">
+                    @forelse(($attToday['absent'] ?? []) as $p)
+                        <span class="badge badge-light border text-danger mr-1 mb-1">{{ $p['name'] }}</span>
+                    @empty
+                        <small class="text-muted">None</small>
+                    @endforelse
+                </div>
+            </div>
+        </div>
+    </section>
+    <script>
+    (function () {
+        var attEndpoint = @json(route('dashboard.attendanceSummary'));
+        function renderChips(elId, list, cls, fmtExtra) {
+            var el = document.getElementById(elId);
+            if (!el) return;
+            if (!list || !list.length) {
+                el.innerHTML = '<small class="text-muted">None</small>';
+                return;
+            }
+            el.innerHTML = list.map(function (p) {
+                var extra = fmtExtra ? fmtExtra(p) : '';
+                return '<span class="badge ' + cls + ' mr-1 mb-1">' + (p.name || '') + extra + '</span>';
+            }).join('');
+        }
+        document.getElementById('att-refresh-btn')?.addEventListener('click', function () {
+            var d = document.getElementById('att-filter-date')?.value || '';
+            fetch(attEndpoint + '?date=' + encodeURIComponent(d), { headers: { 'Accept': 'application/json' } })
+                .then(function (r) { return r.json(); })
+                .then(function (json) {
+                    var res = json.data || {};
+                    var c = res.counts || {};
+                    document.getElementById('att-date-label').textContent = (res.date || d) + ' · ' + (c.total_staff || 0) + ' total staff';
+                    document.getElementById('att-present-count').textContent = c.present_count || 0;
+                    document.getElementById('att-ontime-count').textContent = c.on_time_count || 0;
+                    document.getElementById('att-late-count').textContent = c.late_count || 0;
+                    document.getElementById('att-leave-count').textContent = c.on_leave_count || 0;
+                    document.getElementById('att-absent-count').textContent = c.absent_count || 0;
+                    renderChips('att-list-present', res.present, 'badge-light border text-dark', function (p) { return p.checkin ? ' (' + p.checkin.slice(0,5) + ')' : ''; });
+                    renderChips('att-list-late', res.late, 'badge-warning text-dark', function (p) { return p.late_minutes ? ' (' + p.late_minutes + 'm)' : ''; });
+                    renderChips('att-list-leave', res.on_leave, 'badge-info', function (p) { return p.leave_type ? ' (' + p.leave_type + ')' : ''; });
+                    renderChips('att-list-absent', res.absent, 'badge-light border text-danger');
+                }).catch(function () {});
+        });
+    })();
+    </script>
+
     @if (!empty($daily_labels))
         <section class="dash-card" aria-labelledby="dash-daily-sales-title">
             <div class="dash-panel-head">

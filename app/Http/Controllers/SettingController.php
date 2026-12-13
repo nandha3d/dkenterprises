@@ -638,9 +638,25 @@ class SettingController extends Controller
         $lims_hrm_setting_data = HrmSetting::latest()->first();
         $companyId = $this->resolveHrmCompanyId($request);
         $branchId = $request->filled('branch_id') ? (int) $request->query('branch_id') : null;
-        $geofenceConfig = app(GeofenceAttendanceService::class)->getConfig($companyId, $branchId);
+        $geoService = app(GeofenceAttendanceService::class);
+        $geofenceConfig = $geoService->getConfig($companyId, $branchId);
+        $attendanceDelegates = $geoService->getDelegates($companyId, $branchId);
+        $delegateUserIds = array_map(fn ($d) => (int) $d['user_id'], $attendanceDelegates);
+        $companyStaffUsers = DB::table('company_user as cu')
+            ->join('users as u', 'u.id', '=', 'cu.user_id')
+            ->where('cu.company_id', $companyId)
+            ->where('u.is_active', true)
+            ->orderBy('u.name')
+            ->select('u.id', 'u.name', 'u.email', 'u.role_id')
+            ->get();
 
-        return view('backend.setting.hrm_setting', compact('lims_hrm_setting_data', 'geofenceConfig', 'companyId'));
+        return view('backend.setting.hrm_setting', compact(
+            'lims_hrm_setting_data',
+            'geofenceConfig',
+            'companyId',
+            'delegateUserIds',
+            'companyStaffUsers'
+        ));
     }
 
     public function hrmGeofenceStore(Request $request)
@@ -684,6 +700,9 @@ class SettingController extends Controller
             'radius_meters' => (int) $validated['radius_meters'],
             'geofence_enabled' => $request->boolean('geofence_enabled'),
             'strict_mode' => $request->boolean('strict_mode'),
+            'auto_geofence_checkin' => $request->boolean('auto_geofence_checkin'),
+            'auto_geofence_checkout' => $request->boolean('auto_geofence_checkout'),
+            'geofence_exit_dwell_minutes' => max(1, min(120, (int) ($request->input('geofence_exit_dwell_minutes', 10) ?: 10))),
             'block_mock_gps' => $request->boolean('block_mock_gps'),
         ];
         if ($extraZones !== null) {
@@ -691,6 +710,14 @@ class SettingController extends Controller
         }
 
         $service->saveConfig($companyId, $payload, Auth::id());
+        if ($request->has('delegate_user_ids') || $request->has('delegates_form_submitted')) {
+            $service->saveDelegates(
+                $companyId,
+                $scope === 'branch' && ! empty($validated['branch_id']) ? (int) $validated['branch_id'] : null,
+                (array) $request->input('delegate_user_ids', []),
+                (int) Auth::id()
+            );
+        }
 
         $params = ($scope === 'branch' && ! empty($validated['branch_id']))
             ? ['branch_id' => (int) $validated['branch_id']]
@@ -777,7 +804,37 @@ class SettingController extends Controller
         else
             $pos_setting->show_print_invoice = true;
 
+        $invoiceOption = in_array($data['invoice_option'] ?? 'thermal', ['thermal', 'a4'], true)
+            ? $data['invoice_option']
+            : 'thermal';
+        $thermalSize = in_array($data['thermal_invoice_size'] ?? '80mm', ['80mm', '58mm'], true)
+            ? $data['thermal_invoice_size']
+            : '80mm';
+        $printTransport = in_array($data['default_print_transport'] ?? 'browser', ['browser', 'serial', 'auto'], true)
+            ? $data['default_print_transport']
+            : 'browser';
+
+        $pos_setting->invoice_option = $invoiceOption;
+        $pos_setting->thermal_invoice_size = $thermalSize;
+        $pos_setting->default_print_transport = $printTransport;
+
         $pos_setting->save();
+
+        // Sync company-level POS print defaults for active company if present
+        $context = $request->attributes->get(CompanyContext::class);
+        if ($context) {
+            $company = \App\Models\Company::find($context->companyId);
+            if ($company) {
+                $settings = is_array($company->settings_json) ? $company->settings_json : [];
+                $settings['pos_print'] = [
+                    'invoice_option' => $invoiceOption,
+                    'thermal_invoice_size' => $thermalSize,
+                    'default_print_transport' => $printTransport,
+                ];
+                $company->settings_json = $settings;
+                $company->save();
+            }
+        }
         cache()->forget('pos_setting');
         return redirect()->back()->with('message', __('db.POS setting updated successfully'));
     }

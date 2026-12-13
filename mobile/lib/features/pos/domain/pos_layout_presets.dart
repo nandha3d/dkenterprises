@@ -645,3 +645,94 @@ EffectivePosLayout resolveEffectivePosLayout({
     cartItemsMinHeightPx: dims.cartItemsMinHeightPx,
   );
 }
+
+@immutable
+class PosColorTheme {
+  final String? headerBg;
+  final String? sidebarBg;
+  final String? canvasBg;
+  final String? cartBg;
+  final String? cardBg;
+  final String? cardAccent;
+  final String? primaryBtn;
+  final String? categoryChipBg;
+  final String? categoryChipText;
+
+  const PosColorTheme({
+    this.headerBg,
+    this.sidebarBg,
+    this.canvasBg,
+    this.cartBg,
+    this.cardBg,
+    this.cardAccent,
+    this.primaryBtn,
+    this.categoryChipBg,
+    this.categoryChipText,
+  });
+
+  static const PosColorTheme defaults = PosColorTheme();
+
+  factory PosColorTheme.fromJson(Map<String, dynamic>? json) {
+    if (json == null || json.isEmpty) return defaults;
+    String? pick(String key) {
+      final s = json[key]?.toString().trim() ?? '';
+      return s.isEmpty ? null : s;
+    }
+
+    return PosColorTheme(
+      headerBg: pick('header_bg'),
+      sidebarBg: pick('sidebar_bg'),
+      canvasBg: pick('canvas_bg'),
+      cartBg: pick('cart_bg'),
+      cardBg: pick('card_bg'),
+      cardAccent: pick('card_accent'),
+      primaryBtn: pick('primary_btn'),
+      categoryChipBg: pick('category_chip_bg'),
+      categoryChipText: pick('category_chip_text'),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        if (headerBg != null) 'header_bg': headerBg,
+        if (sidebarBg != null) 'sidebar_bg': sidebarBg,
+        if (canvasBg != null) 'canvas_bg': canvasBg,
+        if (cartBg != null) 'cart_bg': cartBg,
+        if (cardBg != null) 'card_bg': cardBg,
+        if (cardAccent != null) 'card_accent': cardAccent,
+        if (primaryBtn != null) 'primary_btn': primaryBtn,
+        if (categoryChipBg != null) 'category_chip_bg': categoryChipBg,
+        if (categoryChipText != null) 'category_chip_text': categoryChipText,
+      };
+
+  static Color? parseHex(String? raw) {
+    if (raw == null) return null;
+    final clean = raw.trim().replaceFirst('#', '');
+    if (!RegExp(r'^[0-9A-Fa-f]{6}$').hasMatch(clean)) return null;
+    final val = int.tryParse('FF$clean', radix: 16);
+    return val != null ? Color(val) : null;
+  }
+
+  PosColorTheme copyWith({
+    String? headerBg,
+    String? sidebarBg,
+    String? canvasBg,
+    String? cartBg,
+    String? cardBg,
+    String? cardAccent,
+    String? primaryBtn,
+    String? categoryChipBg,
+    String? categoryChipText,
+  }) {
+    return PosColorTheme(
+      headerBg: headerBg ?? this.headerBg,
+      sidebarBg: sidebarBg ?? this.sidebarBg,
+      canvasBg: canvasBg ?? this.canvasBg,
+      cartBg: cartBg ?? this.cartBg,
+      cardBg: cardBg ?? this.cardBg,
+      cardAccent: cardAccent ?? this.cardAccent,
+      primaryBtn: primaryBtn ?? this.primaryBtn,
+      categoryChipBg: categoryChipBg ?? this.categoryChipBg,
+      categoryChipText: categoryChipText ?? this.categoryChipText,
+    );
+  }
+}

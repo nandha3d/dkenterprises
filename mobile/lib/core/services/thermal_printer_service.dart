@@ -142,6 +142,12 @@ class ThermalPrinterService {
       }
       final usbRes = await printViaUsb(bytes: bytes);
       if (usbRes.success) return usbRes;
+      final prefs = await SharedPreferences.getInstance();
+      final savedLanIp = prefs.getString(prefLanIpKey)?.trim();
+      if (savedLanIp != null && savedLanIp.isNotEmpty) {
+        final lanRes = await printViaLan(ip: savedLanIp, port: cfg.lanPort, bytes: bytes);
+        if (lanRes.success) return lanRes;
+      }
     }
 
     final html = buildReceiptHtml(
@@ -159,8 +165,9 @@ class ThermalPrinterService {
       taxAmount: taxAmount,
       grandTotal: grandTotal,
       is58mm: is58,
+      format: cfg.format,
     );
-    return printViaSystem(jobName: referenceNo, html: html);
+    return printViaSystem(jobName: referenceNo, html: html, format: cfg.format);
   }
 
   Future<void> saveBluetoothTarget(ThermalPrinterDevice device) async {
@@ -310,15 +317,17 @@ class ThermalPrinterService {
   Future<ThermalPrintResult> printViaSystem({
     required String jobName,
     required String html,
+    String format = '80mm',
   }) async {
     try {
       await _channel.invokeMethod<dynamic>('printSystemHtml', {
         'jobName': jobName,
         'html': html,
+        'format': format,
       });
       return ThermalPrintResult(
         success: true,
-        message: 'Opened Android system print dialog ($jobName).',
+        message: 'Sent $format receipt to system print ($jobName).',
       );
     } on PlatformException catch (e) {
       return ThermalPrintResult(
@@ -465,8 +474,11 @@ class ThermalPrinterService {
     double taxAmount = 0,
     required double grandTotal,
     bool is58mm = false,
+    String? format,
   }) {
-    final widthMm = is58mm ? '58mm' : '80mm';
+    final normalized = (format ?? (is58mm ? '58mm' : '80mm')).toLowerCase();
+    final widthMm = normalized == 'a4' ? '210mm' : (normalized == '58mm' || is58mm ? '58mm' : '80mm');
+    final pageDecl = normalized == 'a4' ? 'A4 portrait' : '$widthMm auto';
     final rows = items.map((i) {
       final q = (i.qty - i.qty.roundToDouble()).abs() < 0.001
           ? i.qty.round().toString()
@@ -489,7 +501,7 @@ class ThermalPrinterService {
 <head>
 <meta charset="utf-8">
 <style>
-  @page { size: $widthMm auto; margin: 2mm; }
+  @page { size: $pageDecl; margin: 2mm; }
   body { font-family: monospace; font-size: 12px; color: #000; margin: 0; padding: 2mm; }
   .center { text-align: center; }
   .bold { font-weight: bold; }

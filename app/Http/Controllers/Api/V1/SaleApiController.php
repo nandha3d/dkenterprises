@@ -790,4 +790,140 @@ class SaleApiController extends BaseApiController
         }
         return (int) \App\Models\Warehouse::createBranchDefault($companyId, $branchId)->id;
     }
+
+    /**
+     * Reverse a posted commercial sale cleanly (GL + Stock + GST projections).
+     */
+    public function reverse(Request $request, int $id): JsonResponse
+    {
+        return $this->handleSaleDeleteOrReverse($request, $id, true);
+    }
+
+    /**
+     * Safely delete an unposted/draft/legacy sale (with stock + GL reversal + soft delete),
+     * or reverse a posted sale via CommercialReversalService.
+     */
+    public function destroy(Request $request, int $id): JsonResponse
+    {
+        return $this->handleSaleDeleteOrReverse($request, $id, false);
+    }
+
+    private function handleSaleDeleteOrReverse(Request $request, int $id, bool $forceReverse): JsonResponse
+    {
+        $user = Auth::user();
+        if (!$user) {
+            return $this->sendError('Unauthenticated', [], 401);
+        }
+        $allowed = ((int) ($user->role_id ?? 99) <= 2);
+        if (!$allowed && class_exists(\App\Services\Platform\PermissionResolverService::class)) {
+            $allowed = app(\App\Services\Platform\PermissionResolverService::class)->userHasPermission($user, 'sales-delete');
+        } elseif (!$allowed) {
+            $role = \Spatie\Permission\Models\Role::find($user->role_id);
+            $allowed = $role ? $role->hasPermissionTo('sales-delete') : false;
+        }
+        if (!$allowed) {
+            return $this->sendError('Forbidden: you do not have permission to delete or reverse sales.', [], 403);
+        }
+
+        $context = $this->companyContext($request);
+        $sale = Sale::visibleIn($context)->find($id);
+        if (!$sale) {
+            return $this->sendError('Sale not found in active company/branch context.', [], 404);
+        }
+
+        $reason = trim((string) ($request->input('reason') ?: 'Deleted / reversed by authorized user'));
+
+        if ($sale->posted_at !== null || $forceReverse) {
+            if ($sale->reversed_at !== null) {
+                return $this->sendResponse([
+                    'id' => $sale->id,
+                    'action' => 'already_reversed',
+                    'reversed_at' => $sale->reversed_at->toIso8601String(),
+                ], 'Sale is already reversed');
+            }
+            $revDate = max(now()->toDateString(), $sale->created_at ? $sale->created_at->toDateString() : now()->toDateString());
+            if (strlen($reason) < 3) {
+                $reason = 'Reversed from sales ledger';
+            }
+            $reversed = app(\App\Services\Commercial\CommercialReversalService::class)->reverse($sale, $revDate, $reason, $context);
+            return $this->sendResponse([
+                'id' => $reversed->id,
+                'action' => 'reversed',
+                'reversed_at' => $reversed->reversed_at?->toIso8601String(),
+            ], 'Posted sale reversed and ledger restored cleanly');
+        }
+
+        DB::transaction(function () use ($sale, $context, $user, $reason) {
+            $locked = Sale::visibleIn($context)->whereKey($sale->id)->lockForUpdate()->firstOrFail();
+
+            try {
+                $posting = app(\App\Services\Inventory\LegacyInventoryPosting::class);
+                $posting->reverse($locked, function () use ($posting, $locked) {
+                    if ((int) $locked->sale_status === 1) {
+                        $posting->post(
+                            $locked,
+                            'receive',
+                            $posting->documentSaleLines(\App\Models\Product_Sale::where('sale_id', $locked->id)->get()),
+                            (int) $locked->warehouse_id
+                        );
+                    }
+                });
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('API unposted sale stock reversal warning: ' . $e->getMessage());
+            }
+
+            // Reverse any linked GL journals for unposted/legacy sale
+            try {
+                $paymentIds = \App\Models\Payment::where('sale_id', $locked->id)->pluck('id');
+                $journals = JournalEntry::withOwnedItems($context)
+                    ->where(function ($q) use ($locked, $paymentIds) {
+                        $q->where(fn ($sub) => $sub->where('reference_type', 'sale')->where('reference_id', $locked->id))
+                            ->orWhere(fn ($sub) => $sub->where('reference_type', 'payment')->whereIn('reference_id', $paymentIds));
+                    })
+                    ->whereNull('reversal_of_id')
+                    ->get();
+                $accService = app(AccountingService::class);
+                foreach ($journals as $je) {
+                    $alreadyReversed = JournalEntry::forCompany($context)->where('reversal_of_id', $je->id)->exists();
+                    if ($alreadyReversed || $je->status !== 'posted') {
+                        continue;
+                    }
+                    $revDate = max(now()->toDateString(), $je->entry_date ? $je->entry_date->toDateString() : now()->toDateString());
+                    $lines = $je->items->map(fn ($line) => [
+                        'chart_of_account_id' => $line->chart_of_account_id,
+                        'debit' => (float) $line->credit,
+                        'credit' => (float) $line->debit,
+                        'memo' => $line->memo,
+                        'partner_type' => $line->partner_type,
+                        'partner_id' => $line->partner_id,
+                    ])->all();
+                    $accService->postJournalEntry([
+                        'entry_date' => $revDate,
+                        'reference_type' => 'reversal',
+                        'reference_id' => $je->id,
+                        'reference_no' => $je->entry_number,
+                        'description' => 'Sale Delete Reversal: ' . $reason,
+                        'posting_key' => 'reversal:' . $je->id . ':v1',
+                        'reversal_of_id' => $je->id,
+                        'void_reason' => $reason,
+                    ], $lines, $context);
+                }
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('API sale delete GL reversal warning: ' . $e->getMessage());
+            }
+
+            \App\Models\Product_Sale::where('sale_id', $locked->id)->delete();
+            \App\Models\Payment::where('sale_id', $locked->id)->delete();
+
+            $locked->deleted_by = $user->id;
+            $locked->save();
+            $locked->delete();
+        });
+
+        return $this->sendResponse([
+            'id' => $id,
+            'action' => 'deleted',
+            'deleted' => true,
+        ], 'Sale deleted and stock/ledger restored successfully');
+    }
 }

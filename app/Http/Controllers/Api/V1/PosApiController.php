@@ -88,7 +88,7 @@ class PosApiController extends BaseApiController
             ->where('is_active', true)
             ->where('company_id', $companyId)
             ->orderBy('name')
-            ->get(['id', 'name', 'parent_id', 'image']);
+            ->get(['id', 'name', 'parent_id', 'image', 'color_hex', 'text_color_hex']);
 
         $productsQuery = Product::query()
             ->where('is_active', true)
@@ -98,7 +98,7 @@ class PosApiController extends BaseApiController
 
         $products = $productsQuery->take(200)->get([
             'id', 'name', 'code', 'type', 'price', 'cost', 'category_id',
-            'unit_id', 'sale_unit_id', 'tax_id', 'tax_method', 'image', 'featured',
+            'unit_id', 'sale_unit_id', 'tax_id', 'tax_method', 'image', 'pos_color_hex', 'featured',
             'qty', 'alert_quantity', 'is_active',
         ]);
 
@@ -130,6 +130,7 @@ class PosApiController extends BaseApiController
                 'tax_rate' => $product->tax_id ? (float) ($taxRates->get($product->tax_id) ?? 0) : 0.0,
                 'tax_method' => (int) ($product->tax_method ?? 1),
                 'image' => $product->image,
+                'pos_color_hex' => $product->pos_color_hex ?? null,
                 'is_featured' => (bool) ($product->featured ?? false),
                 'is_available' => (bool) ($product->is_active ?? true),
                 'stock_qty' => round($stock, 2),
@@ -175,16 +176,20 @@ class PosApiController extends BaseApiController
 
         $heldCount = Sale::query()
             ->where('company_id', $companyId)
+            ->where('branch_id', $context->branchId)
             ->where('sale_status', 3)
             ->count();
 
         $supportsTables = $this->companySupportsDiningTables($companyId);
         $companyRow = \App\Models\Company::find($companyId);
         $companySettings = is_array($companyRow?->settings_json) ? $companyRow->settings_json : [];
+        $branchRow = DB::table('company_branches')->where('id', $context->branchId)->first(['id', 'code', 'name']);
         $companyName = $companyRow?->trade_name ?: ($companyRow?->legal_name ?: 'ERP Company');
         $companyGstin = $companyRow?->gstin ?: null;
         $companyUpiVpa = $companySettings['upi_vpa']
             ?? ($companySettings['invoice_print']['upi_vpa'] ?? null);
+        $posPrintSettings = is_array($companySettings['pos_print'] ?? null) ? $companySettings['pos_print'] : [];
+        $posColors = is_array($companySettings['pos_colors'] ?? null) ? $companySettings['pos_colors'] : (object) [];
 
         return $this->sendResponse([
             'company_id' => $companyId,
@@ -192,6 +197,8 @@ class PosApiController extends BaseApiController
             'gstin' => $companyGstin,
             'upi_vpa' => $companyUpiVpa,
             'branch_id' => $context->branchId,
+            'branch_name' => $branchRow?->name,
+            'branch_code' => $branchRow?->code,
             'financial_year_id' => $context->financialYearId,
             'active_warehouse_id' => $warehouseId,
             'default_customer_id' => $defaultCustomerId,
@@ -199,11 +206,14 @@ class PosApiController extends BaseApiController
             'pos_setting' => [
                 'is_table' => $supportsTables && (bool) ($posSetting->is_table ?? true),
                 'cash_register' => (bool) ($posSetting->cash_register ?? true),
-                'thermal_invoice_size' => $posSetting->thermal_invoice_size ?? '80mm',
+                'invoice_option' => $posPrintSettings['invoice_option'] ?? ($posSetting->invoice_option ?? 'thermal'),
+                'thermal_invoice_size' => $posPrintSettings['thermal_invoice_size'] ?? ($posSetting->thermal_invoice_size ?? '80mm'),
+                'default_print_transport' => $posPrintSettings['default_print_transport'] ?? ($posSetting->default_print_transport ?? 'auto'),
                 'payment_options' => $posSetting?->payment_options
                     ? array_values(array_filter(explode(',', (string) $posSetting->payment_options)))
                     : ['Cash', 'UPI', 'Card', 'Credit'],
             ],
+            'pos_colors' => $posColors,
             'order_types' => $supportsTables ? ['dine_in', 'takeaway', 'delivery'] : ['takeaway', 'delivery'],
             'payment_methods' => ['Cash', 'UPI', 'Card', 'Credit'],
             'price_tiers' => [
@@ -307,7 +317,7 @@ class PosApiController extends BaseApiController
         ]);
 
         $companyWarehouseIds = Warehouse::query()
-            ->where('company_id', $context->companyId)
+            ->accessibleInBranch($context->companyId, $context->branchId)
             ->pluck('id');
 
         $query = CashRegister::query()
@@ -356,10 +366,11 @@ class PosApiController extends BaseApiController
         $companyId = $context->companyId;
         $perPage = min(max((int) $request->input('per_page', 30), 1), 100);
 
+        $branchId = $context->branchId;
         $query = Sale::query()
             ->with(['customer:id,name,phone_number', 'warehouse:id,name', 'payments:id,sale_id,paying_method,amount,payment_reference,created_at'])
             ->where('company_id', $companyId)
-            ->when($request->filled('branch_id'), fn ($q) => $q->where('branch_id', (int) $request->input('branch_id')))
+            ->where('branch_id', $branchId)
             ->when($request->filled('sale_status'), fn ($q) => $q->where('sale_status', (int) $request->input('sale_status')))
             ->when($request->filled('cash_register_id'), fn ($q) => $q->where('cash_register_id', (int) $request->input('cash_register_id')))
             ->when($request->filled('q'), function ($q) use ($request) {
@@ -378,9 +389,9 @@ class PosApiController extends BaseApiController
             : collect();
 
         $counts = [
-            'completed' => Sale::query()->where('company_id', $companyId)->where('sale_status', 1)->count(),
-            'held' => Sale::query()->where('company_id', $companyId)->where('sale_status', 3)->count(),
-            'with_returns' => Returns::query()->where('company_id', $companyId)->whereNotNull('sale_id')->distinct('sale_id')->count('sale_id'),
+            'completed' => Sale::query()->where('company_id', $companyId)->where('branch_id', $branchId)->where('sale_status', 1)->count(),
+            'held' => Sale::query()->where('company_id', $companyId)->where('branch_id', $branchId)->where('sale_status', 3)->count(),
+            'with_returns' => Returns::query()->where('company_id', $companyId)->where('branch_id', $branchId)->whereNotNull('sale_id')->distinct('sale_id')->count('sale_id'),
         ];
 
         $items = collect($paginator->items())
@@ -408,6 +419,7 @@ class PosApiController extends BaseApiController
         $sale = Sale::query()
             ->with(['customer:id,name,phone_number,email', 'warehouse:id,name', 'biller:id,name', 'payments'])
             ->where('company_id', $context->companyId)
+            ->where('branch_id', $context->branchId)
             ->find($id);
 
         if (!$sale) {
@@ -441,6 +453,7 @@ class PosApiController extends BaseApiController
 
         $draft = Sale::query()
             ->where('company_id', $context->companyId)
+            ->where('branch_id', $context->branchId)
             ->where('sale_status', 3)
             ->find($id);
 
@@ -466,6 +479,7 @@ class PosApiController extends BaseApiController
 
         $draft = Sale::query()
             ->where('company_id', $context->companyId)
+            ->where('branch_id', $context->branchId)
             ->where('sale_status', 3)
             ->find($id);
 
@@ -509,6 +523,7 @@ class PosApiController extends BaseApiController
 
         $sale = Sale::query()
             ->where('company_id', $context->companyId)
+            ->where('branch_id', $context->branchId)
             ->where('sale_status', 1)
             ->find($id);
 
@@ -732,6 +747,7 @@ class PosApiController extends BaseApiController
         $sales = Sale::query()
             ->with(['customer:id,name,phone_number'])
             ->where('company_id', $companyId)
+            ->where('branch_id', $context->branchId)
             ->whereIn('sale_status', [1, 3])
             ->latest('id')
             ->take(50)
@@ -806,6 +822,7 @@ class PosApiController extends BaseApiController
 
         $sale = Sale::query()
             ->where('company_id', $context->companyId)
+            ->where('branch_id', $context->branchId)
             ->find($id);
 
         if (!$sale) {
@@ -1513,7 +1530,7 @@ class PosApiController extends BaseApiController
             'paid_amount' => ['nullable', 'numeric', 'min:0'],
             'payments' => ['nullable', 'array'],
             'payments.*.method' => ['required_with:payments', 'string', 'in:Cash,UPI,Card,Credit Card,Bank,Cheque,Credit'],
-            'payments.*.amount' => ['required_with:payments', 'numeric', 'gt:0'],
+            'payments.*.amount' => ['required_with:payments', 'numeric', 'min:0'],
             'payments.*.note' => ['nullable', 'string', 'max:250'],
             'items' => [$existingDraft ? 'nullable' : 'required', 'array', 'min:1'],
             'items.*.product_id' => ['required_with:items', 'integer'],
@@ -1597,6 +1614,7 @@ class PosApiController extends BaseApiController
                     }
                     $occupied = Sale::query()
                         ->where('company_id', $context->companyId)
+                        ->where('branch_id', $context->branchId)
                         ->where('sale_status', 3)
                         ->where('table_id', $tableId)
                         ->when($existingDraft, fn ($q) => $q->where('id', '!=', $existingDraft->id))
@@ -1690,7 +1708,7 @@ class PosApiController extends BaseApiController
                     $paidAmount = round(min($paidAmount, $grandTotal), 2);
                     $paymentStatus = $paidAmount >= ($grandTotal - 0.01)
                         ? 4 // Paid
-                        : ($paidAmount > 0 ? 3 : 1); // Partial / Pending
+                        : ($paidAmount > 0 ? 3 : 2); // Partial / Due (Credit)
                 }
 
                 $reservation = null;
@@ -2125,6 +2143,7 @@ class PosApiController extends BaseApiController
         $heldByTable = Sale::query()
             ->with('customer:id,name')
             ->where('company_id', $context->companyId)
+            ->where('branch_id', $context->branchId)
             ->where('sale_status', 3)
             ->whereNotNull('table_id')
             ->get()
@@ -2501,5 +2520,128 @@ class PosApiController extends BaseApiController
         }
 
         return $data;
+    }
+
+    /**
+     * Save or reset POS section, category & product card colors for the active company.
+     */
+    public function saveColors(Request $request): JsonResponse
+    {
+        $context = $this->companyContext($request);
+        $companyId = $context->companyId;
+        $hexPattern = '/^#[0-9A-Fa-f]{6}$/';
+
+        $sanitizeHex = function (?string $raw) use ($hexPattern): ?string {
+            if ($raw === null) {
+                return null;
+            }
+            $val = trim($raw);
+            return preg_match($hexPattern, $val) ? strtoupper($val) : null;
+        };
+
+        $company = \App\Models\Company::findOrFail($companyId);
+        $settings = is_array($company->settings_json)
+            ? $company->settings_json
+            : (json_decode((string) ($company->settings_json ?? ''), true) ?: []);
+
+        if ($request->boolean('reset')) {
+            unset($settings['pos_colors']);
+            $company->settings_json = $settings;
+            $company->save();
+
+            if (Schema::hasColumn('categories', 'color_hex')) {
+                DB::table('categories')
+                    ->where('company_id', $companyId)
+                    ->update(['color_hex' => null, 'text_color_hex' => null]);
+            }
+            if (Schema::hasColumn('products', 'pos_color_hex')) {
+                DB::table('products')
+                    ->where('company_id', $companyId)
+                    ->update(['pos_color_hex' => null]);
+            }
+
+            return $this->sendResponse([
+                'pos_colors' => (object) [],
+                'reset' => true,
+            ], 'POS colors reset to defaults');
+        }
+
+        $allowedSectionKeys = [
+            'header_bg',
+            'sidebar_bg',
+            'canvas_bg',
+            'cart_bg',
+            'card_bg',
+            'card_accent',
+            'primary_btn',
+            'category_chip_bg',
+            'category_chip_text',
+        ];
+        $existingColors = is_array($settings['pos_colors'] ?? null) ? $settings['pos_colors'] : [];
+        $incomingSections = $request->input('pos_colors');
+        if (is_array($incomingSections)) {
+            foreach ($allowedSectionKeys as $key) {
+                if (array_key_exists($key, $incomingSections)) {
+                    $clean = $sanitizeHex($incomingSections[$key] === null ? null : (string) $incomingSections[$key]);
+                    if ($clean !== null) {
+                        $existingColors[$key] = $clean;
+                    } elseif ($incomingSections[$key] === null || $incomingSections[$key] === '') {
+                        unset($existingColors[$key]);
+                    }
+                }
+            }
+            $settings['pos_colors'] = $existingColors;
+            $company->settings_json = $settings;
+            $company->save();
+        }
+
+        $categoryColors = $request->input('category_colors');
+        if (is_array($categoryColors) && Schema::hasColumn('categories', 'color_hex')) {
+            foreach ($categoryColors as $row) {
+                if (! is_array($row) || empty($row['id'])) {
+                    continue;
+                }
+                $catId = (int) $row['id'];
+                $bgHex = array_key_exists('color_hex', $row) ? $sanitizeHex($row['color_hex'] ? (string) $row['color_hex'] : null) : null;
+                $txtHex = array_key_exists('text_color_hex', $row) ? $sanitizeHex($row['text_color_hex'] ? (string) $row['text_color_hex'] : null) : null;
+                DB::table('categories')
+                    ->where('id', $catId)
+                    ->where('company_id', $companyId)
+                    ->update([
+                        'color_hex' => $bgHex,
+                        'text_color_hex' => $txtHex,
+                    ]);
+            }
+        }
+
+        $productColors = $request->input('product_colors');
+        if (is_array($productColors) && Schema::hasColumn('products', 'pos_color_hex')) {
+            foreach ($productColors as $row) {
+                if (! is_array($row) || empty($row['id'])) {
+                    continue;
+                }
+                $prodId = (int) $row['id'];
+                $hex = array_key_exists('pos_color_hex', $row) ? $sanitizeHex($row['pos_color_hex'] ? (string) $row['pos_color_hex'] : null) : null;
+                DB::table('products')
+                    ->where('id', $prodId)
+                    ->where('company_id', $companyId)
+                    ->update(['pos_color_hex' => $hex]);
+            }
+        }
+
+        $updatedCategories = DB::table('categories')
+            ->where('company_id', $companyId)
+            ->where('is_active', 1)
+            ->get(['id', 'name', 'color_hex', 'text_color_hex']);
+        $updatedProducts = DB::table('products')
+            ->where('company_id', $companyId)
+            ->where('is_active', 1)
+            ->get(['id', 'name', 'pos_color_hex']);
+
+        return $this->sendResponse([
+            'pos_colors' => ! empty($existingColors) ? $existingColors : (object) [],
+            'categories' => $updatedCategories,
+            'products' => $updatedProducts,
+        ], 'POS colors updated cleanly');
     }
 }

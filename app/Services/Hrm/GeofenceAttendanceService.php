@@ -67,6 +67,87 @@ class GeofenceAttendanceService
     }
 
     /**
+     * Determine whether a staff member (admin, manager, permission holder, or delegated cashier)
+     * can mark attendance for all team members.
+     */
+    public function canUserTakeTeamAttendance(?User $user, int $companyId, ?int $branchId = null): bool
+    {
+        if (! $user) {
+            return false;
+        }
+        if ($this->canUserManageGeofence($user, $companyId)) {
+            return true;
+        }
+        if (class_exists(\App\Services\Platform\PermissionResolverService::class)) {
+            if (app(\App\Services\Platform\PermissionResolverService::class)->userHasPermission($user, 'attendance-team-mark', $companyId)) {
+                return true;
+            }
+        }
+        if (Schema::hasTable('company_attendance_delegates')) {
+            $exists = DB::table('company_attendance_delegates')
+                ->where('company_id', $companyId)
+                ->where('user_id', $user->id)
+                ->where('can_mark_all', true)
+                ->when($branchId !== null, fn ($q) => $q->where(fn ($sub) => $sub->whereNull('branch_id')->orWhere('branch_id', $branchId)))
+                ->exists();
+            if ($exists) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * List delegated team attendance markers for a company/branch.
+     */
+    public function getDelegates(int $companyId, ?int $branchId = null): array
+    {
+        if (! Schema::hasTable('company_attendance_delegates')) {
+            return [];
+        }
+        return DB::table('company_attendance_delegates as cad')
+            ->join('users as u', 'u.id', '=', 'cad.user_id')
+            ->where('cad.company_id', $companyId)
+            ->when($branchId !== null, fn ($q) => $q->where(fn ($sub) => $sub->whereNull('cad.branch_id')->orWhere('cad.branch_id', $branchId)))
+            ->orderBy('u.name')
+            ->select('cad.id', 'cad.user_id', 'cad.branch_id', 'cad.can_mark_all', 'u.name', 'u.email', 'u.role_id')
+            ->get()
+            ->map(fn ($r) => (array) $r)
+            ->all();
+    }
+
+    /**
+     * Replace attendance delegates for a company/branch scope.
+     */
+    public function saveDelegates(int $companyId, ?int $branchId, array $userIds, int $actorId): array
+    {
+        if (! Schema::hasTable('company_attendance_delegates')) {
+            return [];
+        }
+        $cleanIds = array_values(array_unique(array_filter(array_map('intval', $userIds), fn ($id) => $id > 0)));
+        DB::transaction(function () use ($companyId, $branchId, $cleanIds, $actorId) {
+            DB::table('company_attendance_delegates')
+                ->where('company_id', $companyId)
+                ->when($branchId === null, fn ($q) => $q->whereNull('branch_id'), fn ($q) => $q->where('branch_id', $branchId))
+                ->delete();
+
+            $now = now();
+            foreach ($cleanIds as $uid) {
+                DB::table('company_attendance_delegates')->insert([
+                    'company_id' => $companyId,
+                    'branch_id' => $branchId,
+                    'user_id' => $uid,
+                    'can_mark_all' => true,
+                    'assigned_by' => $actorId,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]);
+            }
+        });
+        return $this->getDelegates($companyId, $branchId);
+    }
+
+    /**
      * Great-circle distance in meters between two WGS84 coordinates.
      */
     public function haversineDistanceMeters(float $lat1, float $lon1, float $lat2, float $lon2): float
@@ -117,6 +198,11 @@ class GeofenceAttendanceService
                     : self::DEFAULT_RADIUS_METERS;
                 $bEnabled = isset($branchCols['geofence_enabled']) ? (bool) $row->geofence_enabled : true;
                 $bStrict = isset($branchCols['geofence_strict_mode']) ? (bool) $row->geofence_strict_mode : false;
+                $bAutoIn = isset($branchCols['auto_geofence_checkin']) ? (bool) $row->auto_geofence_checkin : false;
+                $bAutoOut = isset($branchCols['auto_geofence_checkout']) ? (bool) $row->auto_geofence_checkout : false;
+                $bDwell = isset($branchCols['geofence_exit_dwell_minutes']) && $row->geofence_exit_dwell_minutes
+                    ? (int) $row->geofence_exit_dwell_minutes
+                    : 10;
 
                 $branchEntry = [
                     'id' => (int) $row->id,
@@ -128,6 +214,9 @@ class GeofenceAttendanceService
                     'radius_meters' => $bRadius,
                     'geofence_enabled' => $bEnabled,
                     'strict_mode' => $bStrict,
+                    'auto_geofence_checkin' => $bAutoIn,
+                    'auto_geofence_checkout' => $bAutoOut,
+                    'geofence_exit_dwell_minutes' => $bDwell,
                     'is_configured' => $bLat !== null && $bLng !== null,
                 ];
                 $branches[] = $branchEntry;
@@ -143,6 +232,9 @@ class GeofenceAttendanceService
                         'radius_meters' => $bRadius,
                         'geofence_enabled' => $bEnabled,
                         'strict_mode' => $bStrict,
+                        'auto_geofence_checkin' => $bAutoIn,
+                        'auto_geofence_checkout' => $bAutoOut,
+                        'geofence_exit_dwell_minutes' => $bDwell,
                     ];
                     $configuredBranchZones[] = $zone;
                     if ($branchId !== null && (int) $row->id === (int) $branchId) {
@@ -169,6 +261,9 @@ class GeofenceAttendanceService
                     ? (bool) $companyGeo['geofence_enabled']
                     : true,
                 'strict_mode' => (bool) ($companyGeo['strict_mode'] ?? false),
+                'auto_geofence_checkin' => (bool) ($companyGeo['auto_geofence_checkin'] ?? false),
+                'auto_geofence_checkout' => (bool) ($companyGeo['auto_geofence_checkout'] ?? false),
+                'geofence_exit_dwell_minutes' => max(1, min(120, (int) ($companyGeo['geofence_exit_dwell_minutes'] ?? 10))),
             ];
             $zones[] = $companyPrimaryZone;
         }
@@ -221,6 +316,9 @@ class GeofenceAttendanceService
                 ? (bool) ($primary['geofence_enabled'] ?? true)
                 : (array_key_exists('geofence_enabled', $companyGeo) ? (bool) $companyGeo['geofence_enabled'] : true),
             'strict_mode' => $isConfigured ? (bool) ($primary['strict_mode'] ?? false) : false,
+            'auto_geofence_checkin' => (bool) ($primary['auto_geofence_checkin'] ?? ($companyGeo['auto_geofence_checkin'] ?? false)),
+            'auto_geofence_checkout' => (bool) ($primary['auto_geofence_checkout'] ?? ($companyGeo['auto_geofence_checkout'] ?? false)),
+            'geofence_exit_dwell_minutes' => max(1, min(120, (int) ($primary['geofence_exit_dwell_minutes'] ?? ($companyGeo['geofence_exit_dwell_minutes'] ?? 10)))),
             'block_mock_gps' => $blockMockGps,
             'zones' => $zones,
             'extra_zones' => $extraZones,
@@ -360,6 +458,15 @@ class GeofenceAttendanceService
         $blockMockGps = array_key_exists('block_mock_gps', $payload)
             ? filter_var($payload['block_mock_gps'], FILTER_VALIDATE_BOOLEAN)
             : true;
+        $autoCheckin = array_key_exists('auto_geofence_checkin', $payload)
+            ? filter_var($payload['auto_geofence_checkin'], FILTER_VALIDATE_BOOLEAN)
+            : null;
+        $autoCheckout = array_key_exists('auto_geofence_checkout', $payload)
+            ? filter_var($payload['auto_geofence_checkout'], FILTER_VALIDATE_BOOLEAN)
+            : null;
+        $dwellMinutes = isset($payload['geofence_exit_dwell_minutes']) && is_numeric($payload['geofence_exit_dwell_minutes'])
+            ? max(1, min(120, (int) $payload['geofence_exit_dwell_minutes']))
+            : null;
 
         $lat = isset($payload['latitude']) && is_numeric($payload['latitude']) ? (float) $payload['latitude'] : null;
         $lng = isset($payload['longitude']) && is_numeric($payload['longitude']) ? (float) $payload['longitude'] : null;
@@ -385,6 +492,15 @@ class GeofenceAttendanceService
             }
             if (isset($branchCols['geofence_strict_mode'])) {
                 $branch->geofence_strict_mode = $strictMode;
+            }
+            if ($autoCheckin !== null && isset($branchCols['auto_geofence_checkin'])) {
+                $branch->auto_geofence_checkin = $autoCheckin;
+            }
+            if ($autoCheckout !== null && isset($branchCols['auto_geofence_checkout'])) {
+                $branch->auto_geofence_checkout = $autoCheckout;
+            }
+            if ($dwellMinutes !== null && isset($branchCols['geofence_exit_dwell_minutes'])) {
+                $branch->geofence_exit_dwell_minutes = $dwellMinutes;
             }
             $branch->save();
         } else {
@@ -414,6 +530,9 @@ class GeofenceAttendanceService
                 'geofence_enabled' => $geofenceEnabled,
                 'strict_mode' => $strictMode,
                 'block_mock_gps' => $blockMockGps,
+                'auto_geofence_checkin' => $autoCheckin ?? (bool) ($existingGeo['auto_geofence_checkin'] ?? false),
+                'auto_geofence_checkout' => $autoCheckout ?? (bool) ($existingGeo['auto_geofence_checkout'] ?? false),
+                'geofence_exit_dwell_minutes' => $dwellMinutes ?? max(1, min(120, (int) ($existingGeo['geofence_exit_dwell_minutes'] ?? 10))),
                 'updated_by' => $userId,
                 'updated_at' => now()->toIso8601String(),
             ];
@@ -454,5 +573,211 @@ class GeofenceAttendanceService
         }
 
         return $this->getConfig($companyId, $scope === 'branch' ? $branchId : null);
+    }
+
+    /**
+     * Automated geofence check-in (on boundary entry) & dwell-buffered check-out (on exit).
+     */
+    public function processGeofenceHeartbeat(
+        User $user,
+        int $companyId,
+        float $lat,
+        float $lng,
+        ?int $branchId = null,
+        bool $isMockGps = false
+    ): array {
+        $eval = $this->evaluatePosition($companyId, $lat, $lng, $branchId, $isMockGps);
+        $config = $eval['config'] ?? $this->getConfig($companyId, $branchId);
+        $autoIn = (bool) ($config['auto_geofence_checkin'] ?? false);
+        $autoOut = (bool) ($config['auto_geofence_checkout'] ?? false);
+        $dwellMinutes = max(1, (int) ($config['geofence_exit_dwell_minutes'] ?? 10));
+
+        if ($eval['blocked']) {
+            return [
+                'action' => 'blocked',
+                'message' => $eval['block_reason'] ?? 'Mock GPS rejected.',
+                'inside_radius' => false,
+                'distance_meters' => $eval['distance_meters'],
+                'allowed_radius_meters' => $eval['allowed_radius_meters'],
+            ];
+        }
+
+        $employee = StaffIdentityResolver::syncUserEmployee($user, $companyId);
+        if (! $employee) {
+            return [
+                'action' => 'no_employee',
+                'message' => 'No employee profile linked to staff user.',
+                'inside_radius' => (bool) $eval['inside_radius'],
+                'distance_meters' => $eval['distance_meters'],
+            ];
+        }
+
+        $today = now()->toDateString();
+        $nowTime = now()->format('H:i:s');
+        $attCols = array_flip(Schema::getColumnListing('attendances'));
+
+        $att = \App\Models\Attendance::withoutGlobalScopes()
+            ->where('date', $today)
+            ->where('employee_id', $employee->id)
+            ->first();
+
+        $inside = (bool) $eval['inside_radius'];
+        $hasCheckin = $att && ! empty($att->checkin);
+        $hasCheckout = $att && ! empty($att->checkout) && $att->checkout !== '00:00:00';
+
+        // 1. Inside geofence -> Auto Check-in or reset pending exit timer
+        if ($inside) {
+            if ($att && $att->geofence_exit_detected_at !== null && isset($attCols['geofence_exit_detected_at'])) {
+                $att->geofence_exit_detected_at = null;
+                $att->save();
+            }
+
+            if ($autoIn && ! $hasCheckin) {
+                $hrmSetting = \App\Models\HrmSetting::latest()->first();
+                $isLate = false;
+                $lateMinutes = 0;
+                if ($hrmSetting && ! empty($hrmSetting->checkin)) {
+                    try {
+                        $scheduledIn = \Carbon\Carbon::parse($today . ' ' . $hrmSetting->checkin);
+                        $actualIn = \Carbon\Carbon::parse($today . ' ' . $nowTime);
+                        if ($actualIn->greaterThan($scheduledIn)) {
+                            $lateMinutes = (int) $scheduledIn->diffInMinutes($actualIn);
+                            $isLate = $lateMinutes > 0;
+                        }
+                    } catch (\Throwable $e) {
+                    }
+                }
+
+                $att = $att ?? new \App\Models\Attendance(['date' => $today, 'employee_id' => $employee->id]);
+                if (isset($attCols['company_id'])) {
+                    $att->company_id = $companyId;
+                }
+                if (isset($attCols['branch_id'])) {
+                    $att->branch_id = $eval['branch_id'];
+                }
+                $att->user_id = $user->id;
+                $att->checkin = $nowTime;
+                $att->status = $isLate ? 0 : 1;
+                if (isset($attCols['attendance_status'])) {
+                    $att->attendance_status = $isLate ? 'late' : 'present';
+                }
+                if (isset($attCols['is_late'])) {
+                    $att->is_late = $isLate;
+                }
+                if (isset($attCols['late_minutes'])) {
+                    $att->late_minutes = $lateMinutes;
+                }
+                if (isset($attCols['source'])) {
+                    $att->source = 'auto_geofence';
+                }
+                if (isset($attCols['auto_geofence_checkin'])) {
+                    $att->auto_geofence_checkin = true;
+                }
+                if (isset($attCols['within_geofence'])) {
+                    $att->within_geofence = true;
+                }
+                if (isset($attCols['latitude'])) {
+                    $att->latitude = $lat;
+                }
+                if (isset($attCols['longitude'])) {
+                    $att->longitude = $lng;
+                }
+                if (isset($attCols['distance_meters'])) {
+                    $att->distance_meters = (int) round($eval['distance_meters']);
+                }
+                if (isset($attCols['geofence_zone_name'])) {
+                    $att->geofence_zone_name = $eval['depot_name'];
+                }
+                $att->note = trim(($att->note ?? '') . " [Auto Geofence In @ {$nowTime} ({$eval['depot_name']})]");
+                $att->save();
+
+                return [
+                    'action' => 'auto_checked_in',
+                    'checkin' => $nowTime,
+                    'is_late' => $isLate,
+                    'inside_radius' => true,
+                    'distance_meters' => $eval['distance_meters'],
+                    'depot_name' => $eval['depot_name'],
+                ];
+            }
+
+            return [
+                'action' => $hasCheckin ? 'inside_active' : 'inside_idle',
+                'inside_radius' => true,
+                'distance_meters' => $eval['distance_meters'],
+                'depot_name' => $eval['depot_name'],
+            ];
+        }
+
+        // 2. Outside geofence -> Dwell timer -> Auto Check-out
+        if ($autoOut && $hasCheckin && ! $hasCheckout && $att) {
+            $exitAt = $att->geofence_exit_detected_at;
+            if (! $exitAt) {
+                if (isset($attCols['geofence_exit_detected_at'])) {
+                    $att->geofence_exit_detected_at = now();
+                    $att->save();
+                }
+                return [
+                    'action' => 'exit_dwell_started',
+                    'dwell_minutes' => $dwellMinutes,
+                    'dwell_minutes_remaining' => $dwellMinutes,
+                    'inside_radius' => false,
+                    'distance_meters' => $eval['distance_meters'],
+                ];
+            }
+
+            $elapsed = \Carbon\Carbon::parse($exitAt)->diffInMinutes(now());
+            if ($elapsed >= $dwellMinutes) {
+                $att->checkout = $nowTime;
+                if (isset($attCols['auto_geofence_checkout'])) {
+                    $att->auto_geofence_checkout = true;
+                }
+                if (isset($attCols['checkout_within_geofence'])) {
+                    $att->checkout_within_geofence = false;
+                }
+                if (isset($attCols['checkout_latitude'])) {
+                    $att->checkout_latitude = $lat;
+                }
+                if (isset($attCols['checkout_longitude'])) {
+                    $att->checkout_longitude = $lng;
+                }
+                if (isset($attCols['checkout_distance_meters'])) {
+                    $att->checkout_distance_meters = (int) round($eval['distance_meters']);
+                }
+                if (isset($attCols['worked_minutes']) && ! empty($att->checkin)) {
+                    try {
+                        $inT = \Carbon\Carbon::parse($today . ' ' . $att->checkin);
+                        $outT = \Carbon\Carbon::parse($today . ' ' . $nowTime);
+                        $att->worked_minutes = max(0, $inT->diffInMinutes($outT));
+                    } catch (\Throwable $e) {
+                    }
+                }
+                $att->note = trim(($att->note ?? '') . " [Auto Geofence Out after {$elapsed}m dwell]");
+                $att->save();
+
+                return [
+                    'action' => 'auto_checked_out',
+                    'checkout' => $nowTime,
+                    'inside_radius' => false,
+                    'distance_meters' => $eval['distance_meters'],
+                ];
+            }
+
+            return [
+                'action' => 'exit_dwell_pending',
+                'dwell_minutes' => $dwellMinutes,
+                'dwell_minutes_remaining' => max(1, $dwellMinutes - $elapsed),
+                'inside_radius' => false,
+                'distance_meters' => $eval['distance_meters'],
+            ];
+        }
+
+        return [
+            'action' => 'noop',
+            'inside_radius' => $inside,
+            'distance_meters' => $eval['distance_meters'],
+            'auto_geofence_checkin' => $autoIn,
+            'auto_geofence_checkout' => $autoOut,
+        ];
     }
 }

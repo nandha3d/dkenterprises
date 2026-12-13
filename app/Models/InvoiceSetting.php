@@ -60,9 +60,12 @@ class InvoiceSetting extends Model
     }
 
     public static function active_setting(){
-        $settings = static::where('status', 1)->first();
+        $settings = static::where('is_default', 1)->where('status', 1)->first();
         if($settings == null){
-            $settings = self::where('is_default',1)->first();
+            $settings = static::where('is_default', 1)->first();
+        }
+        if($settings == null){
+            $settings = static::where('status', 1)->first();
         }
         return $settings;
     }

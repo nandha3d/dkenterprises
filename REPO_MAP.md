@@ -13,13 +13,14 @@ app/
   Models/                 # Eloquent models (User, Company, Sale, Employee, Water*, Cafe*, etc.)
   Services/
     Accounting/           # Double-entry GL posting, COA, P&L, Balance Sheet
-    Platform/             # CompanyContext, CompanyContextResolver, NavigationAccess, MenuSwitches
+    Platform/             # CompanyContext, CompanyContextResolver, PermissionResolverService, NavigationAccess, MenuSwitches
+    Hrm/                  # GeofenceAttendanceService, DailyAttendanceSummaryService
     Inventory/            # LegacyInventoryPosting, stock valuation
   Support/                # StaffIdentityResolver (canonical staff/user/role/company sync)
   Traits/                 # MailInfo (DB mail_settings + .env transport), TenantInfo
 config/                   # app.php, auth.php, mail.php (Laravel 10 mailer array), commercial.php
 resources/views/
-  backend/                # Blade ERP UI (auth/, user/, sale/, cafe/, layout/, partials/)
+  backend/                # Blade ERP UI (auth/, role/permission_matrix, water/driver_ledger, user/, sale/, cafe/, layout/, partials/)
 routes/
   web.php                 # Web ERP routes (includes commercial, orders, operations, compliance)
   api.php                 # Sanctum /api/v1/* endpoints (public health/login/forgot-pass + auth:sanctum)
@@ -30,7 +31,7 @@ mobile/
     core/printing/        # ThermalPrinterService (instantPrintReceipt + saved settings)
     core/storage/         # LocalDatabase (SQLite/Drift), SecureStorageService
     core/sync/            # SyncWorker (offline-first outbox)
-    features/             # Feature modules: auth, cafe_pos, profile, customers, products, workspace, operations
+    features/             # Feature modules: auth, admin (permission_matrix), pos, dashboard, expenses, profile, customers, products, workspace, operations (driver_ledger, cafe_pos)
   test/                   # Flutter widget & unit tests
 tests/                    # PHPUnit Feature & Unit tests
 .agents/
@@ -44,7 +45,8 @@ tests/                    # PHPUnit Feature & Unit tests
 - **Web POS Terminal**: `SaleController::pos` -> `resources/views/backend/sale/pos.blade.php` (10 adaptive layouts + instant print)
 - **API v1 Gateway**: `routes/api.php` (`/api/v1/health`, `/api/v1/auth/*`, `/api/v1/mobile/*`, `/api/v1/water/*`, `/api/v1/hrm/*`)
 - **Mobile App Entry**: `mobile/lib/main.dart` -> `mobile/lib/core/providers.dart` -> `mobile/lib/core/routing/app_router.dart`
-- **Mobile POS**: `mobile/lib/screens/cafe_pos_screen.dart` + `pos_layout_presets.dart` + `ThermalPrinterService`
+- **Permission Matrix & Attendance Governance**: `PermissionResolverService` + `PermissionMatrixApiController` (`user_permission_overrides`), `DailyAttendanceSummaryService` + `GeofenceAttendanceService` (`company_attendance_delegates`)
+- **Mobile POS & Driver Modules**: `mobile/lib/features/operations/presentation/cafe_pos_screen.dart` + `pos_layout_presets.dart` (`PosColorTheme`) + `driver_ledger_screen.dart`, `mobile/lib/features/admin/presentation/permission_matrix_screen.dart`, and `ThermalPrinterService`
 
 ## 3. Core Database Schemas
 - **Identity & Auth**: `users` (`role_id`, `warehouse_id`, `biller_id`, `is_active`, `is_deleted`), `roles`, `permissions`, `personal_access_tokens` (Sanctum), `password_resets`, `mail_settings`, `general_settings`
@@ -63,7 +65,7 @@ tests/                    # PHPUnit Feature & Unit tests
 
 ## 5. Verification & Deploy Commands
 - **Local Cafe Demo Seed**: `php artisan dk:seed-local-cafe` (guarded by `APP_ENV=local`; creates Artisan Bakehouse & Cafe + 50 products locally only)
-- **PHP Unit Tests**: `vendor/bin/phpunit tests/Unit/UserPasswordFormTest.php tests/Unit/AuthAndAuditIntegrityTest.php tests/Unit/PosCustomizationAndLocalCafeTest.php`
-- **Flutter Static + Tests**: `flutter analyze --no-pub` and `flutter test` (inside `mobile/`)
-- **Release APK**: `flutter build apk --release` -> copy to `public/downloads/dk-track-field-erp.apk` + remote `public/dkenterprises.apk`
+- **PHP Unit Tests**: `php vendor/bin/phpunit tests/Feature/SixteenItemUpgradeVerificationTest.php`
+- **Flutter Static + Tests**: `flutter analyze` and `flutter test` (inside `mobile/`)
+- **Release APK**: `flutter build apk --release` -> `mobile/build/app/outputs/flutter-apk/app-release.apk`
 - **Live Deploy**: `git push origin main` -> SSH `/var/www/.../dkenterprises.animazon.in` -> `git pull origin main && php artisan optimize:clear`

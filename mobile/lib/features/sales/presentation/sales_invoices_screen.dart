@@ -88,6 +88,94 @@ class _SalesInvoicesScreenState extends ConsumerState<SalesInvoicesScreen> {
     }
   }
 
+  bool _canDeleteOrReverseSale(Map<String, dynamic> inv) {
+    final authState = ref.read(authNotifierProvider);
+    if (!authState.hasPermission('sales-delete')) {
+      return false;
+    }
+    return inv['reversed_at'] == null;
+  }
+
+  Future<void> _confirmDeleteOrReverseInvoice(Map<String, dynamic> inv) async {
+    final id = int.tryParse((inv['id'] ?? '').toString());
+    if (id == null) return;
+    final isPosted = inv['posted_at'] != null;
+    final refNo = inv['reference_no']?.toString() ?? '#$id';
+    final reasonCtrl = TextEditingController(
+      text: isPosted ? 'Reversed from mobile register' : 'Deleted draft/unposted invoice',
+    );
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(isPosted ? 'Reverse Posted Sale $refNo?' : 'Delete Sale $refNo?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              isPosted
+                  ? 'This invoice is posted. Reversing restores stock and creates a balanced reversal journal entry.'
+                  : 'This will restore inventory, reverse any linked entries, and archive the unposted sale.',
+              style: const TextStyle(fontSize: 13),
+            ),
+            if (isPosted) ...[
+              const SizedBox(height: 10),
+              TextField(
+                controller: reasonCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Reversal Reason',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(isPosted ? 'Reverse Sale' : 'Delete Sale'),
+          ),
+        ],
+      ),
+    );
+    final reason = reasonCtrl.text.trim();
+    reasonCtrl.dispose();
+    if (ok != true || !mounted) return;
+
+    final client = ref.read(apiClientProvider);
+    final res = isPosted
+        ? await client.post(
+            ApiEndpoints.saleReverse(id),
+            data: {'reason': reason.length >= 3 ? reason : 'Reversed from mobile'},
+            fromJson: (d) => d,
+          )
+        : await client.delete(
+            ApiEndpoints.saleDelete(id),
+            fromJson: (d) => d,
+          );
+    if (!mounted) return;
+    if (res.isSuccess) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(isPosted ? 'Sale $refNo reversed cleanly.' : 'Sale $refNo deleted & stock restored.'),
+          backgroundColor: AppColors.success,
+        ),
+      );
+      await _fetchInvoices();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res.failureOrNull?.message ?? 'Failed to remove sale.'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
+
   List<Map<String, dynamic>> get _filteredInvoices {
     final q = _searchCtrl.text.trim().toLowerCase();
     return _invoices.where((inv) {
@@ -297,7 +385,25 @@ class _SalesInvoicesScreenState extends ConsumerState<SalesInvoicesScreen> {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              StatusChip(status: status, customLabel: isPaid ? 'Paid' : 'Due'),
+              if (inv['reversed_at'] != null)
+                const StatusChip(status: DocumentStatus.pending, customLabel: 'Reversed')
+              else ...[
+                StatusChip(status: status, customLabel: isPaid ? 'Paid' : 'Due'),
+                if (_canDeleteOrReverseSale(inv)) ...[
+                  const SizedBox(width: 4),
+                  IconButton(
+                    tooltip: inv['posted_at'] != null ? 'Reverse Sale' : 'Delete Sale',
+                    icon: Icon(
+                      inv['posted_at'] != null ? Icons.undo_rounded : Icons.delete_outline_rounded,
+                      size: 18,
+                      color: AppColors.danger,
+                    ),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                    onPressed: () => _confirmDeleteOrReverseInvoice(inv),
+                  ),
+                ],
+              ],
             ],
           ),
           const SizedBox(height: 6),

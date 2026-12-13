@@ -8,11 +8,16 @@ import '../data/pos_repository.dart';
 import '../domain/pos_models.dart';
 
 final posRepositoryProvider = Provider<PosRepository>((ref) {
-  final activeCompanyId = ref.watch(authNotifierProvider.select((s) => s.activeCompany?.id));
+  final authKey = ref.watch(authNotifierProvider.select((s) => (
+        userId: s.user?.id,
+        companyId: s.activeCompany?.id,
+        branchId: s.activeBranch?.id,
+      )));
   return PosRepository(
     ref.watch(apiClientProvider),
     ref.watch(localDatabaseProvider),
-    activeCompanyId: activeCompanyId,
+    activeCompanyId: authKey.companyId,
+    activeBranchId: authKey.branchId,
   );
 });
 
@@ -590,6 +595,7 @@ class PosNotifier extends StateNotifier<PosTerminalState> {
   Future<ApiResult<PosOrderSummary>> submitOrder({
     required bool hold,
     required List<PosPaymentSplit> payments,
+    String? paymentMethod,
     String? saleNote,
   }) async {
     if (state.cart.isEmpty) {
@@ -610,6 +616,7 @@ class PosNotifier extends StateNotifier<PosTerminalState> {
       shippingCost: state.packingCharge,
       roundOffAmount: double.parse(state.roundOffAmount.toStringAsFixed(2)),
       priceTier: state.priceTier,
+      paymentMethod: paymentMethod,
       saleNote: saleNote,
       payments: payments,
       items: state.cart,
@@ -692,6 +699,11 @@ class PosNotifier extends StateNotifier<PosTerminalState> {
 }
 
 final posNotifierProvider = StateNotifierProvider<PosNotifier, PosTerminalState>((ref) {
+  ref.watch(authNotifierProvider.select((s) => (
+        userId: s.user?.id,
+        companyId: s.activeCompany?.id,
+        branchId: s.activeBranch?.id,
+      )));
   return PosNotifier(ref.watch(posRepositoryProvider), ref);
 });
 

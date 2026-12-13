@@ -25,22 +25,16 @@ class AuthServiceProvider extends ServiceProvider
     {
         $this->registerPolicies();
 
-        // Super-admin & role-based permission resolution for zoloERP Pro
+        // Super-admin, role & staff override permission resolution for zoloERP Pro
         Gate::before(function ($user, $ability) {
-            if ($user->role_id == 1) {
-                return true;
-            }
-
-            if ($user->role_id) {
-                try {
-                    $role = \Spatie\Permission\Models\Role::findById($user->role_id);
-                    if ($role && $role->hasPermissionTo($ability)) {
-                        return true;
-                    }
-                } catch (\Throwable $e) {
-                    return null;
+            try {
+                if (app(\App\Services\Platform\PermissionResolverService::class)->userHasPermission($user, (string) $ability)) {
+                    return true;
                 }
+            } catch (\Throwable $e) {
+                return null;
             }
+            return null;
         });
     }
 }

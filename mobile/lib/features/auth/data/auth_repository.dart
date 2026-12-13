@@ -90,6 +90,11 @@ class AuthNotifier extends StateNotifier<AuthState> {
       return false;
     }
 
+    // Always clear previous session context & local DB cache on fresh login so branch-locked
+    // users (e.g. Aran Cafe 2 vs Aran Cafe 1) never inherit stale active_branch_id or POS cache.
+    await _storage.clearSession();
+    await _localDb?.clearAll();
+
     final loginUserMap = data['user'] is Map
         ? Map<String, dynamic>.from(data['user'] as Map)
         : <String, dynamic>{};
@@ -237,6 +242,10 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   Future<void> syncCompaniesFromWorkspace(List<CompanyInfo> workspaceCompanies) async {
     if (workspaceCompanies.isEmpty) return;
+    if (!state.isAdmin && state.companies.isNotEmpty) {
+      // Never widen a branch-locked non-admin user's branches from workspace summary.
+      return;
+    }
     final merged = _mergeCompanyLists(state.companies, workspaceCompanies);
     final ctx = await _resolveAndPersistContext(merged);
     state = state.copyWith(
@@ -316,7 +325,13 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
     final capabilities = data['capabilities'] is Map
         ? Map<String, dynamic>.from(data['capabilities'] as Map)
-        : state.capabilities;
+        : Map<String, dynamic>.from(state.capabilities);
+    if (data.containsKey('can_mark_team_attendance')) {
+      capabilities['can_mark_team_attendance'] = data['can_mark_team_attendance'] == true;
+    }
+    if (data.containsKey('geofence_auto_enabled')) {
+      capabilities['geofence_auto_enabled'] = data['geofence_auto_enabled'] == true;
+    }
 
     final ctx = await _resolveAndPersistContext(companies);
 

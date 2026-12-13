@@ -74,6 +74,11 @@
                                 <li>
                                 	<a href="{{ route('user.edit', $user->id) }}" class="btn btn-link"><i class="dripicons-document-edit"></i> {{__('db.edit')}}</a>
                                 </li>
+                                @if((int)(Auth::user()?->role_id ?? 99) <= 2)
+                                <li>
+                                	<a href="{{ route('permissions.matrix', ['tab' => 'user', 'user_id' => $user->id]) }}" class="btn btn-link"><i class="dripicons-lock"></i> Permissions</a>
+                                </li>
+                                @endif
                                 @endif
                                 <li class="divider"></li>
                                 @if(in_array("users-delete", $all_permission))
