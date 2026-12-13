@@ -1,5 +1,36 @@
 # zoloERP Pro — Persistent Session Memory & State
 
+## Active Session — 2026-12-14: Six-Issue Audit & Fix (Super Admin, Branch Isolation, Dues Collection, 30D Charts, Graph Interactivity & RBAC Gating) (branch main)
+
+- **Six Reported Issues Addressed Across Laravel 10 Web/API & Flutter 3.x Mobile:**
+  1. **Super Admin / Owner Privileges & Web Company Selection:**
+     - Fixed `StaffIdentityResolver::isSuperAdmin()`, `resolveRoleSlug()`, `normalizeRoleSlug()`, and `resolveUserRoles()` (`Schema::hasTable('model_has_roles')` guard); fixed `UserController::grantCompanyAccess()`/`update()` and `CompanySetupService::branch()` so `role_id IN (1, 2)` auto-grants all active companies (`company_user`), active branches (`company_user_branches`), and `company_group_admins`.
+     - Fixed `PermissionResolverService::resolveContextCompanyId()` (`session('company_id')`), `NavigationAccess` (`PermissionResolverService` + `$this->isAdmin`), and `MeApiController` (`is_super_admin` + `enrichedBranchesForUser`).
+     - Mobile: Added `roleId` + `isSuperAdminFlag` in `auth_models.dart`/`auth_repository.dart`; rewrote `resolveRippleRole()` (`app_theme.dart`) so Admin/Owner/`roleId <= 2` always takes precedence over email/username substrings; removed substring downgrade in `executive_dashboard_screen.dart`.
+  2. **Branch Data Isolation (Mobile & Webapp):**
+     - Added `X-Branch-ID` & branch warehouse scoping in `WaterLogisticsApiController`, `ExpenseApiController`, `ReportApiController`, `CafeApiController`, `HrmApiController`, `DueManagementController`, `WaterLogisticsController`, `SaleController`, `PurchaseController`, `ExpenseController`, `ReportController`, and `HomeController`.
+     - Mobile: Added `branchId` + `fyId` to local cache keys and `ref.listen<AuthState>` reloads across 13 screens (`executive_dashboard_screen.dart`, `workspace_screen.dart`, `sales_invoices_screen.dart`, `purchase_bills_screen.dart`, `suppliers_screen.dart`, `stock_overview_screen.dart`, `can_delivery_driver_dashboard_screen.dart`, `tanker_driver_dashboard_screen.dart`, `cashier_dashboard_screen.dart`, `field_agent_dashboard_screen.dart`, `accounting_books_screen.dart`, `reports_screen.dart`, `customers_screen.dart`), plus `_loadSeq` guard and 15s timeout + error surface in `executive_dashboard_screen.dart`.
+  3. **Due Customer Collection Amount (Mobile & Webapp):**
+     - Backend/Web: Fixed FIFO allocation in `WaterLogisticsApiController::collectPayment()` and `outstanding_due` output; fixed `$currencySymbol` and `.due-amt` class in `DueManagementController` / `dues/index.blade.php`, `sale_id`+`customer_id` forwarding in `BillPaymentController`, numeric `$rawDue` + `ledger()` payment join in `CustomerController`, and real due computation in `WaterLogisticsController::creditAgingBoard()`.
+     - Mobile: Added `initialCustomerId` (`?customer_id=`), `_extractDue` (`due_amount ?? outstanding_due ?? balance`), sorted due-first searchable customer picker sheet, and amount auto-fill in `payment_collection_screen.dart`; fixed `app_router.dart`, `field_agent_dashboard_screen.dart`, `gps_map_interactive_sheets.dart`, and `tasks_screen.dart` (also cleaned mojibake).
+  4. **30D Dashboard Daily Sales & Collections:**
+     - Backend/Web: Updated `WaterLogisticsApiController::financials()` (`industry`, tanker `paid_amount`, `day_num`/`day_short`, `sales_trend`) and `HomeController` + `index.blade.php` (7D/14D/30D range switcher).
+     - Mobile: Added `ScrollController` auto-scrolling to `maxScrollExtent` (today) + `Scrollbar` + `_selectedChartDays` cache key in `daily_sales_chart.dart`, `group_insights_charts.dart`, and `workspace_screen.dart`.
+  5. **Interactive Graphs (Mobile & Web Chart.js):**
+     - Web: Added `hover.onHover` pointer cursors and `onClick` drill-downs in `public/js/charts-custom.js`, `resources/views/backend/index.blade.php`, and `resources/views/backend/workspace/home.blade.php`.
+     - Mobile: Added interactive tap breakdown sheets, scrubber tooltips, polar donut hit-test, and `LayoutBuilder` `leftPad = 42.0` drag math across `daily_sales_chart.dart`, `group_insights_charts.dart`, `sparkline_chart.dart`, `executive_dashboard_screen.dart` (`_InteractiveAreaLineChart`), `workspace_screen.dart`, and `cashier_dashboard_screen.dart`.
+  6. **Thorough Role, Branch & Company Gating:**
+     - Backend: Non-admins with 0 memberships receive `[]` instead of company #1 in `StaffIdentityResolver`; enforced permission checks on `UserController` and `HrmApiController` write endpoints.
+     - Mobile: Added `RippleRole.staff` as least-privilege fallback in `app_theme.dart`, `role_navigation.dart`, `role_dashboard_dispatcher.dart`, `app_router.dart`, plus consistent `isSuperAdmin` / `canWrite('settings')` gating in `module_launcher_screen.dart`, `quick_action_sheet.dart`, `profile_screen.dart`, `company_switcher_sheet.dart`, `delivery_schedules_screen.dart`, and `attendance_screen.dart`.
+- **Also Fixed During Multi-Connection PHPUnit Verification:**
+  - `MenuSwitches::ready()` (`app/Services/Platform/MenuSwitches.php`) scoped by connection and bypassed in `app()->runningUnitTests()` so SQLite tests running after MySQL tests do not hit stale `company_menu_switches` schema cache.
+- **Verified Checks on Final Code:**
+  - `php -l`: **29/29** modified/new PHP files passed (`No syntax errors detected`).
+  - `php vendor/bin/phpunit` across 7 suites (`SixIssueAuditAndFixTest`, `SixteenItemUpgradeVerificationTest`, `GeofenceAttendanceConfigAndEnforcementTest`, `CompanyGroupDirectoryTest`, `CompanyWriterTest`, `BranchIsolationTest`, `CompanyContextTest`): **OK — Tests: 112, Assertions: 703, Skipped: 1, Failures: 0, Errors: 0**.
+  - `cd mobile; flutter analyze`: **No issues found! (2.9s)**.
+  - `cd mobile; flutter test test/six_issue_fixes_test.dart test/auth_models_test.dart test/gps_map_and_daily_sales_test.dart test/sixteen_item_upgrade_test.dart test/stitch_ripple_and_pos_test.dart`: **27/27 tests passed**.
+  - `cd mobile; flutter build apk --release`: Built [`app-release.apk`](file:///f:/PROJECTS/WEBSITES/adobe%20opensource/mobile/build/app/outputs/flutter-apk/app-release.apk) (not pushed to git or deployed to `45.199.139.25` — awaiting user deploy instruction + live `animazon` branch sync).
+
 ## Active Session — 2026-12-13: 16-Item Web + Mobile ERP Feature & Stability Upgrade (branch main)
 
 - **User Requests Addressed (16 Items Across Laravel 10 Web/API & Flutter 3.x Mobile):**

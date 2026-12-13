@@ -13,24 +13,43 @@ use Illuminate\Support\Facades\DB;
 
 class ReportApiController extends BaseApiController
 {
-    private function resolveAuthorizedCompanyId(Request $request): int
+    private function resolveBranchContext(Request $request): array
     {
         $context = $request->attributes->get(\App\Services\Platform\CompanyContext::class);
         if ($context instanceof \App\Services\Platform\CompanyContext) {
-            return $context->companyId;
+            return [$context->companyId, $context->branchId];
         }
         $requested = $request->header('X-Company-ID') ?? $request->attributes->get('erp.company_id');
+        $requestedBranch = $request->header('X-Branch-ID') ?? $request->query('branch_id');
         $userId = \Illuminate\Support\Facades\Auth::id();
         $companyId = $requested ? (int) $requested : (int) (
             DB::table('company_user')->where('user_id', $userId)->where('is_default', 1)->value('company_id')
             ?? DB::table('company_user')->where('user_id', $userId)->value('company_id')
             ?? 1
         );
+        $branchId = ($requestedBranch !== null && $requestedBranch !== '' && (int) $requestedBranch > 0)
+            ? (int) $requestedBranch
+            : null;
         if ($userId) {
-            app(\App\Services\Platform\CompanyContextResolver::class)->authorizedCompany((int) $userId, $companyId);
+            $ctx = app(\App\Services\Platform\CompanyContextResolver::class)->resolve((int) $userId, $companyId, $branchId);
+            return [$ctx->companyId, $ctx->branchId];
         }
 
-        return $companyId;
+        return [$companyId, $branchId];
+    }
+
+    private function branchWarehouseIds(int $companyId, ?int $branchId): array
+    {
+        if (!$branchId || !\Illuminate\Support\Facades\Schema::hasTable('warehouses')) {
+            return [];
+        }
+        return DB::table('warehouses')
+            ->where('company_id', $companyId)
+            ->where('is_active', 1)
+            ->when(\Illuminate\Support\Facades\Schema::hasColumn('warehouses', 'branch_id'), fn ($q) => $q->where('branch_id', $branchId))
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
     }
 
     /**
@@ -38,13 +57,22 @@ class ReportApiController extends BaseApiController
      */
     public function sales(Request $request): JsonResponse
     {
-        $companyId = $this->resolveAuthorizedCompanyId($request);
+        [$companyId, $branchId] = $this->resolveBranchContext($request);
+        $whIds = $this->branchWarehouseIds($companyId, $branchId);
         $startDate = $request->input('start_date', date('Y-m-01'));
         $endDate = $request->input('end_date', date('Y-m-d'));
 
         $query = Sale::whereDate('created_at', '>=', $startDate)
             ->whereDate('created_at', '<=', $endDate)
-            ->where('company_id', $companyId);
+            ->where('company_id', $companyId)
+            ->when($branchId !== null && \Illuminate\Support\Facades\Schema::hasColumn('sales', 'branch_id'), function ($q) use ($branchId, $whIds) {
+                $q->where(function ($sub) use ($branchId, $whIds) {
+                    $sub->where('branch_id', $branchId);
+                    if ($whIds !== []) {
+                        $sub->orWhere(fn ($s) => $s->whereNull('branch_id')->whereIn('warehouse_id', $whIds));
+                    }
+                });
+            });
 
         $totalSales = (float) $query->sum('grand_total');
         $totalPaid = (float) $query->sum('paid_amount');
@@ -52,6 +80,8 @@ class ReportApiController extends BaseApiController
         $totalDue = $totalSales - $totalPaid;
 
         return $this->sendResponse([
+            'company_id' => $companyId,
+            'branch_id' => $branchId,
             'start_date' => $startDate,
             'end_date' => $endDate,
             'total_sales' => $totalSales,
@@ -67,13 +97,22 @@ class ReportApiController extends BaseApiController
      */
     public function purchases(Request $request): JsonResponse
     {
-        $companyId = $this->resolveAuthorizedCompanyId($request);
+        [$companyId, $branchId] = $this->resolveBranchContext($request);
+        $whIds = $this->branchWarehouseIds($companyId, $branchId);
         $startDate = $request->input('start_date', date('Y-m-01'));
         $endDate = $request->input('end_date', date('Y-m-d'));
 
         $query = Purchase::whereDate('created_at', '>=', $startDate)
             ->whereDate('created_at', '<=', $endDate)
-            ->where('company_id', $companyId);
+            ->where('company_id', $companyId)
+            ->when($branchId !== null && \Illuminate\Support\Facades\Schema::hasColumn('purchases', 'branch_id'), function ($q) use ($branchId, $whIds) {
+                $q->where(function ($sub) use ($branchId, $whIds) {
+                    $sub->where('branch_id', $branchId);
+                    if ($whIds !== []) {
+                        $sub->orWhere(fn ($s) => $s->whereNull('branch_id')->whereIn('warehouse_id', $whIds));
+                    }
+                });
+            });
 
         $totalPurchases = (float) $query->sum('grand_total');
         $totalPaid = (float) $query->sum('paid_amount');
@@ -81,6 +120,8 @@ class ReportApiController extends BaseApiController
         $totalDue = $totalPurchases - $totalPaid;
 
         return $this->sendResponse([
+            'company_id' => $companyId,
+            'branch_id' => $branchId,
             'start_date' => $startDate,
             'end_date' => $endDate,
             'total_purchases' => $totalPurchases,
@@ -95,7 +136,8 @@ class ReportApiController extends BaseApiController
      */
     public function stock(Request $request): JsonResponse
     {
-        $companyId = $this->resolveAuthorizedCompanyId($request);
+        [$companyId, $branchId] = $this->resolveBranchContext($request);
+        $whIds = $this->branchWarehouseIds($companyId, $branchId);
         $warehouseId = $request->input('warehouse_id');
 
         $query = DB::table('product_warehouse')
@@ -103,6 +145,7 @@ class ReportApiController extends BaseApiController
             ->join('warehouses', 'product_warehouse.warehouse_id', '=', 'warehouses.id')
             ->where('warehouses.company_id', $companyId)
             ->when($warehouseId, fn ($q) => $q->where('warehouses.id', $warehouseId))
+            ->when(!$warehouseId && $whIds !== [], fn ($q) => $q->whereIn('warehouses.id', $whIds))
             ->select(
                 'products.id as product_id',
                 'products.name as product_name',
@@ -132,7 +175,8 @@ class ReportApiController extends BaseApiController
      */
     public function customerLedger(Request $request, int $id): JsonResponse
     {
-        $companyId = $this->resolveAuthorizedCompanyId($request);
+        [$companyId, $branchId] = $this->resolveBranchContext($request);
+        $whIds = $this->branchWarehouseIds($companyId, $branchId);
         $customer = Customer::where('company_id', $companyId)->find($id);
         if (!$customer) {
             return $this->sendError('Customer not found in active company.', [], 404);

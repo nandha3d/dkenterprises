@@ -40,6 +40,14 @@ class _CashierDashboardScreenState
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    ref.listen<AuthState>(authNotifierProvider, (previous, next) {
+      if (previous?.activeCompany?.id != next.activeCompany?.id ||
+          previous?.activeBranch?.id != next.activeBranch?.id) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) ref.read(posNotifierProvider.notifier).loadBootstrap();
+        });
+      }
+    });
     final skin = RippleSkin.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final activeCompany =
@@ -758,14 +766,58 @@ class _CashierDashboardScreenState
     final digitalFlex = (clampedRatio * 100).round().clamp(1, 99);
     final cashFlex = (100 - digitalFlex).clamp(1, 99);
 
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: skin.surface,
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: skin.hairline),
-      ),
-      child: Column(
+        onTap: () {
+          showModalBottomSheet(
+            context: context,
+            backgroundColor: Colors.transparent,
+            builder: (ctx) => Container(
+              decoration: BoxDecoration(
+                color: skin.surface,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+                border: Border(top: BorderSide(color: skin.hairline)),
+              ),
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Settlement Breakdown',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: skin.ink),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('Digital / UPI ($digitalPct%)', style: TextStyle(color: skin.muted, fontWeight: FontWeight.w600)),
+                      Text(_currency.format(digitalTotal), style: const TextStyle(color: AppColors.chaiAction, fontWeight: FontWeight.w800)),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('Cash Drawer ($cashPct%)', style: TextStyle(color: skin.muted, fontWeight: FontWeight.w600)),
+                      Text(_currency.format(cashTotal), style: const TextStyle(color: AppColors.chaiPrimary, fontWeight: FontWeight.w800)),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: skin.surface,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: skin.hairline),
+          ),
+          child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
@@ -889,6 +941,8 @@ class _CashierDashboardScreenState
             ],
           ),
         ],
+      ),
+        ),
       ),
     );
   }

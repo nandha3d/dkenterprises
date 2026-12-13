@@ -7,6 +7,7 @@ import '../../../core/providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/location_parser.dart';
+import '../../auth/domain/auth_models.dart';
 import '../../operations/presentation/capture_location_dialog.dart';
 
 class FieldAgentDashboardScreen extends ConsumerStatefulWidget {
@@ -133,7 +134,7 @@ class _FieldAgentDashboardScreenState
   }
 
   double _dueAmount(Map<String, dynamic> c) {
-    final raw = c['due_amount'] ?? c['balance'] ?? c['outstanding'] ?? 0;
+    final raw = c['due_amount'] ?? c['outstanding_due'] ?? c['balance'] ?? c['outstanding'] ?? 0;
     if (raw is num) return raw.toDouble();
     return double.tryParse(raw.toString()) ?? 0.0;
   }
@@ -141,6 +142,20 @@ class _FieldAgentDashboardScreenState
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    ref.listen<AuthState>(authNotifierProvider, (previous, next) {
+      if (previous?.activeCompany?.id != next.activeCompany?.id ||
+          previous?.activeBranch?.id != next.activeBranch?.id) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            setState(() {
+              _dashboardData = null;
+              _customers = [];
+            });
+            _loadAgentData();
+          }
+        });
+      }
+    });
     ref.listen<int>(
       syncWorkerProvider.select((w) => w.state.pendingCount),
       (previous, next) {
@@ -1186,7 +1201,11 @@ class _FieldAgentDashboardScreenState
                 child: SizedBox(
                   height: 42,
                   child: FilledButton.icon(
-                    onPressed: () => context.push('/accounting/collect'),
+                    onPressed: () => context.push(
+                      customerId > 0
+                          ? '/accounting/collect?customer_id=$customerId'
+                          : '/accounting/collect',
+                    ),
                     style: FilledButton.styleFrom(
                       backgroundColor: AppColors.sageAction,
                       foregroundColor: AppColors.rippleLightInk,

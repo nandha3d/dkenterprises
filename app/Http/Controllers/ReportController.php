@@ -528,7 +528,19 @@ class ReportController extends Controller
                 $warehouse_id = $request->warehouse_id;
             else
                 $warehouse_id = 0;
-            if(!$warehouse_id) {
+
+            $companyContext = $request->attributes->get(\App\Services\Platform\CompanyContext::class);
+            $branchWarehouseIds = [];
+            if ($companyContext && !$warehouse_id && $request->input('branch_scope') !== 'all') {
+                $branchWarehouseIds = DB::table('warehouses')
+                    ->where('company_id', $companyContext->companyId)
+                    ->where('branch_id', $companyContext->branchId)
+                    ->pluck('id')
+                    ->map(fn ($id) => (int) $id)
+                    ->all();
+            }
+
+            if(!$warehouse_id && empty($branchWarehouseIds) && !$companyContext) {
                 $total_item = DB::table('product_warehouse')
                             ->join('products', 'product_warehouse.product_id', '=', 'products.id')
                             ->where([
@@ -545,31 +557,30 @@ class ReportController extends Controller
                 $total_cost = DB::table('products')->where('is_active', true)->sum(DB::raw('cost * qty'));
             }
             else {
-                $total_item = DB::table('product_warehouse')
+                $targetWarehouses = $warehouse_id ? [(int) $warehouse_id] : $branchWarehouseIds;
+                $total_item = empty($targetWarehouses) ? 0 : DB::table('product_warehouse')
                             ->join('products', 'product_warehouse.product_id', '=', 'products.id')
                             ->where([
                                 ['products.is_active', true],
                                 ['product_warehouse.qty', '>' , 0],
-                                ['product_warehouse.warehouse_id', $warehouse_id]
-                            ])->count();
-                $total_qty = DB::table('product_warehouse')
+                            ])
+                            ->whereIn('product_warehouse.warehouse_id', $targetWarehouses)
+                            ->count();
+                $total_qty = empty($targetWarehouses) ? 0 : DB::table('product_warehouse')
                                 ->join('products', 'product_warehouse.product_id', '=', 'products.id')
-                                ->where([
-                                    ['products.is_active', true],
-                                    ['product_warehouse.warehouse_id', $warehouse_id]
-                                ])->sum('product_warehouse.qty');
-                $total_price = DB::table('product_warehouse')
+                                ->where('products.is_active', true)
+                                ->whereIn('product_warehouse.warehouse_id', $targetWarehouses)
+                                ->sum('product_warehouse.qty');
+                $total_price = empty($targetWarehouses) ? 0 : DB::table('product_warehouse')
                                 ->join('products', 'product_warehouse.product_id', '=', 'products.id')
-                                ->where([
-                                    ['products.is_active', true],
-                                    ['product_warehouse.warehouse_id', $warehouse_id]
-                                ])->sum(DB::raw('products.price * product_warehouse.qty'));
-                $total_cost = DB::table('product_warehouse')
+                                ->where('products.is_active', true)
+                                ->whereIn('product_warehouse.warehouse_id', $targetWarehouses)
+                                ->sum(DB::raw('products.price * product_warehouse.qty'));
+                $total_cost = empty($targetWarehouses) ? 0 : DB::table('product_warehouse')
                                 ->join('products', 'product_warehouse.product_id', '=', 'products.id')
-                                ->where([
-                                    ['products.is_active', true],
-                                    ['product_warehouse.warehouse_id', $warehouse_id]
-                                ])->sum(DB::raw('products.cost * product_warehouse.qty'));
+                                ->where('products.is_active', true)
+                                ->whereIn('product_warehouse.warehouse_id', $targetWarehouses)
+                                ->sum(DB::raw('products.cost * product_warehouse.qty'));
             }
 
             $lims_warehouse_list = Warehouse::where('is_active', true)->get();
@@ -599,7 +610,29 @@ class ReportController extends Controller
                     'SUM(shipping_cost / exchange_rate) as shipping_cost',
                     'SUM(grand_total / exchange_rate) as grand_total'
                 );
-                $sale_data = Sale::whereDate('created_at', $date)->whereNull('deleted_at')->selectRaw(implode(',', $query1))->get();
+                $companyContext = request()->attributes->get(\App\Services\Platform\CompanyContext::class);
+                $branchWarehouseIds = null;
+                $isMainBranch = true;
+                if ($companyContext && request()->input('branch_scope') !== 'all') {
+                    $branchWarehouseIds = DB::table('warehouses')
+                        ->where('company_id', $companyContext->companyId)
+                        ->where('branch_id', $companyContext->branchId)
+                        ->pluck('id')
+                        ->map(fn ($id) => (int) $id)
+                        ->all();
+                    $isMainBranch = DB::table('company_branches')->where('id', $companyContext->branchId)->value('branch_type') === 'main';
+                }
+                $sale_data = Sale::whereDate('created_at', $date)
+                    ->whereNull('deleted_at')
+                    ->when($branchWarehouseIds !== null, function ($q) use ($branchWarehouseIds, $isMainBranch) {
+                        if (!empty($branchWarehouseIds)) {
+                            $q->where(fn ($sub) => $sub->whereIn('warehouse_id', $branchWarehouseIds)->when($isMainBranch, fn ($s) => $s->orWhereNull('warehouse_id')));
+                        } elseif (!$isMainBranch) {
+                            $q->whereRaw('1 = 0');
+                        }
+                    })
+                    ->selectRaw(implode(',', $query1))
+                    ->get();
 
                 $total_discount[$start] = number_format($sale_data[0]->total_discount, config('decimal'));
                 $order_discount[$start] = number_format($sale_data[0]->order_discount, config('decimal'));
@@ -5507,12 +5540,30 @@ class ReportController extends Controller
             2 => 'reference_no',
         ];
 
+        $companyContext = $request->attributes->get(\App\Services\Platform\CompanyContext::class);
         $baseQuery = DB::table('sales')
             ->join('customers', 'sales.customer_id', '=', 'customers.id')
             ->where('payment_status', '!=', 4)
             ->whereNull('sales.deleted_at')
             ->whereDate('sales.created_at', '>=', $request->input('start_date'))
             ->whereDate('sales.created_at', '<=', $request->input('end_date'));
+        if ($companyContext) {
+            $baseQuery->where('sales.company_id', $companyContext->companyId);
+            if ($request->input('branch_scope') !== 'all') {
+                $branchWarehouseIds = DB::table('warehouses')
+                    ->where('company_id', $companyContext->companyId)
+                    ->where('branch_id', $companyContext->branchId)
+                    ->pluck('id')
+                    ->map(fn ($id) => (int) $id)
+                    ->all();
+                $isMainBranch = DB::table('company_branches')->where('id', $companyContext->branchId)->value('branch_type') === 'main';
+                if (!empty($branchWarehouseIds)) {
+                    $baseQuery->where(fn ($sub) => $sub->whereIn('sales.warehouse_id', $branchWarehouseIds)->when($isMainBranch, fn ($s) => $s->orWhereNull('sales.warehouse_id')));
+                } elseif (!$isMainBranch) {
+                    $baseQuery->whereRaw('1 = 0');
+                }
+            }
+        }
 
         // Apply customer_id filter if present and not zero
         if ($request->filled('customer_id') && $request->customer_id != 0) {
@@ -5640,6 +5691,18 @@ class ReportController extends Controller
         $kpiDue = 0.0;
         $kpiOverdue = 0.0;
 
+        $branchWarehouseIds = null;
+        $isMainBranch = true;
+        if ($context && !$warehouseId && $request->input('branch_scope') !== 'all') {
+            $branchWarehouseIds = DB::table('warehouses')
+                ->where('company_id', $companyId)
+                ->where('branch_id', $context->branchId)
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+            $isMainBranch = DB::table('company_branches')->where('id', $context->branchId)->value('branch_type') === 'main';
+        }
+
         if ($type === 'receivables') {
             $query = DB::table('sales')
                 ->leftJoin('customers', 'sales.customer_id', '=', 'customers.id')
@@ -5675,6 +5738,12 @@ class ReportController extends Controller
             }
             if ($warehouseId) {
                 $query->where('sales.warehouse_id', $warehouseId);
+            } elseif ($branchWarehouseIds !== null) {
+                if (!empty($branchWarehouseIds)) {
+                    $query->where(fn ($sub) => $sub->whereIn('sales.warehouse_id', $branchWarehouseIds)->when($isMainBranch, fn ($s) => $s->orWhereNull('sales.warehouse_id')));
+                } elseif (!$isMainBranch) {
+                    $query->whereRaw('1 = 0');
+                }
             }
             if (!empty($searchTerm)) {
                 $query->where(function ($q) use ($searchTerm) {
@@ -5761,6 +5830,12 @@ class ReportController extends Controller
             }
             if ($warehouseId) {
                 $query->where('purchases.warehouse_id', $warehouseId);
+            } elseif ($branchWarehouseIds !== null) {
+                if (!empty($branchWarehouseIds)) {
+                    $query->where(fn ($sub) => $sub->whereIn('purchases.warehouse_id', $branchWarehouseIds)->when($isMainBranch, fn ($s) => $s->orWhereNull('purchases.warehouse_id')));
+                } elseif (!$isMainBranch) {
+                    $query->whereRaw('1 = 0');
+                }
             }
             if (!empty($searchTerm)) {
                 $query->where(function ($q) use ($searchTerm) {

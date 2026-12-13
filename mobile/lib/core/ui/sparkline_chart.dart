@@ -2,50 +2,122 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 /// Lightweight, 60fps/120fps native Flutter sparkline chart with smooth cubic bezier curve,
-/// gradient area fill, and glowing current-value pin.
-class SparklineChart extends StatelessWidget {
+/// gradient area fill, interactive scrubber pin, and floating tooltip callout.
+class SparklineChart extends StatefulWidget {
   final List<num> data;
+  final List<String>? labels;
   final Color lineColor;
   final double height;
   final double? width;
   final bool showEndDot;
   final bool fillGradient;
+  final ValueChanged<int>? onPointSelected;
 
   const SparklineChart({
     super.key,
     required this.data,
+    this.labels,
     required this.lineColor,
     this.height = 36,
     this.width,
     this.showEndDot = true,
     this.fillGradient = true,
+    this.onPointSelected,
   });
 
   @override
+  State<SparklineChart> createState() => _SparklineChartState();
+}
+
+class _SparklineChartState extends State<SparklineChart> {
+  int? _selectedIdx;
+
+  void _selectAt(double dx, double width) {
+    if (widget.data.isEmpty || width <= 0) return;
+    final idx = widget.data.length == 1
+        ? 0
+        : ((dx.clamp(0.0, width) / width) * (widget.data.length - 1))
+            .round()
+            .clamp(0, widget.data.length - 1);
+    if (_selectedIdx != idx) {
+      setState(() => _selectedIdx = idx);
+      widget.onPointSelected?.call(idx);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (data.isEmpty) {
+    if (widget.data.isEmpty) {
       return SizedBox(
-        height: height,
-        width: width,
+        height: widget.height,
+        width: widget.width,
         child: Center(
           child: Container(
             height: 2,
-            color: lineColor.withOpacity(0.2),
+            color: widget.lineColor.withValues(alpha: 0.2),
           ),
         ),
       );
     }
 
+    final selIdx = (_selectedIdx != null && _selectedIdx! < widget.data.length)
+        ? _selectedIdx
+        : null;
+    final selVal = selIdx != null ? widget.data[selIdx] : null;
+    final selLabel = (selIdx != null &&
+            widget.labels != null &&
+            selIdx < widget.labels!.length)
+        ? '${widget.labels![selIdx]}: '
+        : '';
+
     return SizedBox(
-      height: height,
-      width: width,
-      child: CustomPaint(
-        painter: _SparklinePainter(
-          points: data.map((e) => e.toDouble()).toList(),
-          lineColor: lineColor,
-          showEndDot: showEndDot,
-          fillGradient: fillGradient,
-        ),
+      height: widget.height,
+      width: widget.width,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final w = constraints.maxWidth.isFinite ? constraints.maxWidth : (widget.width ?? 120.0);
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapDown: (d) => _selectAt(d.localPosition.dx, w),
+            onHorizontalDragUpdate: (d) => _selectAt(d.localPosition.dx, w),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Positioned.fill(
+                  child: CustomPaint(
+                    painter: _SparklinePainter(
+                      points: widget.data.map((e) => e.toDouble()).toList(),
+                      lineColor: widget.lineColor,
+                      showEndDot: widget.showEndDot,
+                      fillGradient: widget.fillGradient,
+                      selectedIndex: selIdx,
+                    ),
+                  ),
+                ),
+                if (selVal != null)
+                  Positioned(
+                    top: 0,
+                    right: 0,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0F172A).withValues(alpha: 0.88),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        '$selLabel${selVal.toDouble().toStringAsFixed(selVal == selVal.roundToDouble() ? 0 : 1)}',
+                        style: const TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -56,12 +128,14 @@ class _SparklinePainter extends CustomPainter {
   final Color lineColor;
   final bool showEndDot;
   final bool fillGradient;
+  final int? selectedIndex;
 
   _SparklinePainter({
     required this.points,
     required this.lineColor,
     required this.showEndDot,
     required this.fillGradient,
+    this.selectedIndex,
   });
 
   @override
@@ -140,24 +214,33 @@ class _SparklinePainter extends CustomPainter {
 
     canvas.drawPath(path, strokePaint);
 
-    // 3. Highlight final data point with glowing pin
-    if (showEndDot && computedOffsets.isNotEmpty) {
-      final lastPoint = computedOffsets.last;
+    // 3. Highlight active scrubber or final data point with glowing pin
+    final activeIdx = (selectedIndex != null && selectedIndex! < computedOffsets.length)
+        ? selectedIndex
+        : (showEndDot && computedOffsets.isNotEmpty ? computedOffsets.length - 1 : null);
+    if (activeIdx != null) {
+      final pt = computedOffsets[activeIdx];
+      if (selectedIndex != null) {
+        final guidePaint = Paint()
+          ..color = lineColor.withValues(alpha: 0.45)
+          ..strokeWidth = 1.2;
+        canvas.drawLine(Offset(pt.dx, 0), Offset(pt.dx, size.height), guidePaint);
+      }
 
       final glowPaint = Paint()
-        ..color = lineColor.withOpacity(0.35)
+        ..color = lineColor.withValues(alpha: 0.35)
         ..style = PaintingStyle.fill;
-      canvas.drawCircle(lastPoint, 6, glowPaint);
+      canvas.drawCircle(pt, 6, glowPaint);
 
       final dotPaint = Paint()
         ..color = lineColor
         ..style = PaintingStyle.fill;
-      canvas.drawCircle(lastPoint, 3.5, dotPaint);
+      canvas.drawCircle(pt, 3.5, dotPaint);
 
       final innerPaint = Paint()
         ..color = Colors.white
         ..style = PaintingStyle.fill;
-      canvas.drawCircle(lastPoint, 1.5, innerPaint);
+      canvas.drawCircle(pt, 1.5, innerPaint);
     }
   }
 
@@ -165,7 +248,8 @@ class _SparklinePainter extends CustomPainter {
   bool shouldRepaint(covariant _SparklinePainter oldDelegate) {
     if (oldDelegate.points.length != points.length ||
         oldDelegate.lineColor != lineColor ||
-        oldDelegate.showEndDot != showEndDot) {
+        oldDelegate.showEndDot != showEndDot ||
+        oldDelegate.selectedIndex != selectedIndex) {
       return true;
     }
     for (int i = 0; i < points.length; i++) {

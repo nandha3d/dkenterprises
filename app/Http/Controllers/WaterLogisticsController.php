@@ -34,6 +34,29 @@ class WaterLogisticsController extends Controller
         return $companyId ? (int) $companyId : null;
     }
 
+    private function resolveActiveBranchId(Request $request, ?int $companyId): ?int
+    {
+        $companyContext = $request->attributes->get(\App\Services\Platform\CompanyContext::class);
+        $branchId = $companyContext?->branchId ?? (session('branch_id') ? (int) session('branch_id') : null);
+        if (!$branchId && $companyId) {
+            $branchId = DB::table('company_branches')
+                ->where('company_id', $companyId)
+                ->where('is_active', 1)
+                ->orderByRaw("CASE WHEN branch_type = 'main' THEN 0 ELSE 1 END")
+                ->orderBy('id')
+                ->value('id');
+        }
+        return $branchId ? (int) $branchId : null;
+    }
+
+    private function isMainBranch(?int $branchId): bool
+    {
+        if (!$branchId) {
+            return true;
+        }
+        return DB::table('company_branches')->where('id', $branchId)->value('branch_type') === 'main';
+    }
+
     private function resolveCompanyVertical(?int $companyId, ?\App\Models\Company $activeCompany): ?string
     {
         if ($companyId && Schema::hasTable('company_industry_settings')) {
@@ -63,6 +86,8 @@ class WaterLogisticsController extends Controller
     public function index(Request $request)
     {
         $companyId = $this->resolveActiveCompanyId($request);
+        $branchId = $this->resolveActiveBranchId($request, $companyId);
+        $isMainBranch = $this->isMainBranch($branchId);
         $activeCompany = $companyId ? \App\Models\Company::find($companyId) : null;
         $requestedVertical = strtolower(trim((string) $request->query('vertical', '')));
         $industry = in_array($requestedVertical, ['bulk_water', 'packaged_water'], true)
@@ -125,8 +150,15 @@ class WaterLogisticsController extends Controller
             $routes = WaterCanRoute::where('is_active', true)
                 ->when($companyId, fn ($q) => $q->where(fn ($sub) => $sub->where('company_id', $companyId)->orWhereNull('company_id')))
                 ->get();
+            $delHasBranchCol = Schema::hasColumn('water_can_deliveries', 'branch_id');
             $deliveries = WaterCanDelivery::with(['route', 'customer'])
                 ->when($companyId, fn ($q) => $q->where(fn ($sub) => $sub->where('company_id', $companyId)->orWhereNull('company_id')))
+                ->when($branchId && $delHasBranchCol, fn ($q) => $q->where(function ($sub) use ($branchId, $isMainBranch) {
+                    $sub->where('branch_id', $branchId);
+                    if ($isMainBranch) {
+                        $sub->orWhereNull('branch_id');
+                    }
+                }))
                 ->latest()->take(50)->get();
             $customers = Customer::where('is_active', true)
                 ->when($companyId, fn ($q) => $q->where('company_id', $companyId))
@@ -140,7 +172,13 @@ class WaterLogisticsController extends Controller
                 ->get();
 
             $nonCompletedStatuses = ['ordered', 'pending', 'dispatched', 'assigned', 'in_transit', 'cancelled'];
-            $delBase = WaterCanDelivery::when($companyId, fn ($q) => $q->where('company_id', $companyId));
+            $delBase = WaterCanDelivery::when($companyId, fn ($q) => $q->where('company_id', $companyId))
+                ->when($branchId && $delHasBranchCol, fn ($q) => $q->where(function ($sub) use ($branchId, $isMainBranch) {
+                    $sub->where('branch_id', $branchId);
+                    if ($isMainBranch) {
+                        $sub->orWhereNull('branch_id');
+                    }
+                }));
             $totalCanDeliveries = (int) (clone $delBase)->whereNotIn(DB::raw("LOWER(COALESCE(status, 'completed'))"), $nonCompletedStatuses)->sum('cans_delivered');
             $totalCanRevenue = (float) (clone $delBase)->whereNotIn(DB::raw("LOWER(COALESCE(status, 'completed'))"), $nonCompletedStatuses)->sum('total_amount');
             $invBase = DB::table('water_can_inventories')->when($companyId && Schema::hasColumn('water_can_inventories', 'company_id'), fn ($q) => $q->where('company_id', $companyId));
@@ -164,15 +202,28 @@ class WaterLogisticsController extends Controller
                 ->orderBy('vehicle_number')
                 ->get();
             $fleetVehicles = $tankers;
+            $tripHasBranchCol = Schema::hasColumn('water_tanker_trips', 'branch_id');
             $trips = WaterTankerTrip::with(['tanker', 'customer'])
                 ->when($companyId, fn ($q) => $q->where(fn ($sub) => $sub->where('company_id', $companyId)->orWhereNull('company_id')))
+                ->when($branchId && $tripHasBranchCol, fn ($q) => $q->where(function ($sub) use ($branchId, $isMainBranch) {
+                    $sub->where('branch_id', $branchId);
+                    if ($isMainBranch) {
+                        $sub->orWhereNull('branch_id');
+                    }
+                }))
                 ->latest()->take(50)->get();
             $customers = Customer::where('is_active', true)
                 ->when($companyId, fn ($q) => $q->where('company_id', $companyId))
                 ->select('id', 'name', 'phone_number')
                 ->get();
 
-            $tripBase = WaterTankerTrip::when($companyId, fn ($q) => $q->where(fn ($sub) => $sub->where('company_id', $companyId)->orWhereNull('company_id')));
+            $tripBase = WaterTankerTrip::when($companyId, fn ($q) => $q->where(fn ($sub) => $sub->where('company_id', $companyId)->orWhereNull('company_id')))
+                ->when($branchId && $tripHasBranchCol, fn ($q) => $q->where(function ($sub) use ($branchId, $isMainBranch) {
+                    $sub->where('branch_id', $branchId);
+                    if ($isMainBranch) {
+                        $sub->orWhereNull('branch_id');
+                    }
+                }));
             $totalTankerTrips = (clone $tripBase)->count();
             $totalWaterDispatchedKl = (float) (clone $tripBase)->sum('water_quantity_kl');
             $totalTankerRevenue = (float) (clone $tripBase)->sum('trip_rate');
@@ -245,16 +296,21 @@ class WaterLogisticsController extends Controller
             if (Schema::hasColumn('water_tanker_trips', 'paid_amount')) {
                 $tripCreateData['paid_amount'] = $paidAmount;
             }
+            $resolvedCompId = (int) ($companyId ?? $tanker?->company_id ?? 1);
+            $resolvedBranchId = $this->resolveActiveBranchId($request, $resolvedCompId);
+            if ($resolvedBranchId && Schema::hasColumn('water_tanker_trips', 'branch_id')) {
+                $tripCreateData['branch_id'] = $resolvedBranchId;
+            }
             $trip = WaterTankerTrip::create($tripCreateData);
 
             // Sync completed Tanker Trip to ERP `sales` table so Customer Portal reflects credit dues immediately
-            $resolvedCompId = (int) ($companyId ?? $tanker?->company_id ?? 1);
             if ((int) $request->customer_id > 0 && (float) $request->trip_rate > 0) {
                 try {
                     $klQty = max(0.5, (float) $request->water_quantity_kl);
                     $unitPrice = round(((float) $request->trip_rate) / $klQty, 4);
                     $saleId = app(\App\Services\ERP\VerticalSaleSyncService::class)->syncCompletedSale([
                         'company_id' => $resolvedCompId,
+                        'branch_id' => $resolvedBranchId,
                         'customer_id' => (int) $request->customer_id,
                         'user_id' => Auth::id() ?? 1,
                         'reference_no' => $tripNumber,
@@ -333,14 +389,15 @@ class WaterLogisticsController extends Controller
             ? ($isCredit && (float) $request->paid_amount >= $totalAmount ? 0.0 : max(0.0, (float) $request->paid_amount))
             : ($isCredit ? 0.0 : $totalAmount);
         $companyId = $this->resolveActiveCompanyId($request);
+        $branchId = $this->resolveActiveBranchId($request, $companyId);
 
-        DB::transaction(function () use ($request, $delNumber, $totalAmount, $paidAmount, $paymentMode, $companyId) {
+        DB::transaction(function () use ($request, $delNumber, $totalAmount, $paidAmount, $paymentMode, $companyId, $branchId) {
             // Calculate customer live can balance
             $prevHeld = DB::table('water_can_inventories')->where('customer_id', $request->customer_id)->value('total_cans_held') ?? 0;
             $newHeld = $prevHeld + (int)$request->cans_delivered - (int)($request->empty_cans_returned ?? 0);
 
             $routeDefaultLoad = (int) (DB::table('water_can_routes')->where('id', $request->route_id)->value('daily_avg_cans') ?? 0);
-            $delivery = WaterCanDelivery::create([
+            $deliveryData = [
                 'delivery_no' => $delNumber,
                 'delivery_date' => $request->delivery_date ?? now()->toDateString(),
                 'route_id' => $request->route_id,
@@ -355,13 +412,18 @@ class WaterLogisticsController extends Controller
                 'balance_cans_held' => $newHeld,
                 'status' => 'delivered',
                 'created_by' => Auth::id() ?? 1,
-            ]);
+            ];
+            if ($branchId && Schema::hasColumn('water_can_deliveries', 'branch_id')) {
+                $deliveryData['branch_id'] = $branchId;
+            }
+            $delivery = WaterCanDelivery::create($deliveryData);
 
             if ((int) $request->customer_id > 0 && $totalAmount > 0) {
                 try {
                     $resolvedCompId = (int) ($companyId ?? DB::table('customers')->where('id', $request->customer_id)->value('company_id') ?? 1);
                     $saleId = app(\App\Services\ERP\VerticalSaleSyncService::class)->syncCompletedSale([
                         'company_id' => $resolvedCompId,
+                        'branch_id' => $branchId ?: $this->resolveActiveBranchId($request, $resolvedCompId),
                         'customer_id' => (int) $request->customer_id,
                         'user_id' => Auth::id() ?? 1,
                         'reference_no' => $delNumber,
@@ -657,18 +719,60 @@ class WaterLogisticsController extends Controller
         return redirect()->back()->with('message', $payload['message'] ?? 'Order closed & delivered.');
     }
 
-    public function creditAgingBoard()
+    public function creditAgingBoard(?Request $request = null)
     {
+        $request = $request ?? request();
+        $companyId = $this->resolveActiveCompanyId($request);
         // Corporate B2B Invoicing & Credit Aging Board (0-30, 31-60, 60+ days)
-        $customers = Customer::where('is_active', true)->get();
+        $customers = Customer::where('is_active', true)
+            ->when($companyId, fn ($q) => $q->where('company_id', $companyId))
+            ->get();
         $agingData = [];
 
+        $hasSalesReversed = Schema::hasColumn('sales', 'reversed_at');
+        $hasDelSaleId = Schema::hasColumn('water_can_deliveries', 'sale_id');
+        $hasTripSaleId = Schema::hasColumn('water_tanker_trips', 'sale_id');
+        $hasTripPaid = Schema::hasColumn('water_tanker_trips', 'paid_amount');
+
         foreach ($customers as $c) {
-            $totalDue = $c->total_due ?? 0;
-            if ($totalDue > 0) {
+            $saleDue = (float) DB::table('sales')
+                ->where('customer_id', $c->id)
+                ->when($companyId, fn ($q) => $q->where('company_id', $companyId))
+                ->whereNull('deleted_at')
+                ->when($hasSalesReversed, fn ($q) => $q->whereNull('reversed_at'))
+                ->selectRaw('COALESCE(SUM(GREATEST(grand_total - COALESCE(paid_amount, 0), 0)), 0) as due')
+                ->value('due');
+
+            $unsyncedCanDue = 0.0;
+            if (Schema::hasTable('water_can_deliveries')) {
+                $unsyncedCanDue = (float) DB::table('water_can_deliveries')
+                    ->where('customer_id', $c->id)
+                    ->when($companyId && Schema::hasColumn('water_can_deliveries', 'company_id'), fn ($q) => $q->where('company_id', $companyId))
+                    ->when($hasDelSaleId, fn ($q) => $q->whereNull('sale_id'))
+                    ->selectRaw('COALESCE(SUM(GREATEST(total_amount - COALESCE(paid_amount, 0), 0)), 0) as due')
+                    ->value('due');
+            }
+
+            $unsyncedTripDue = 0.0;
+            if (Schema::hasTable('water_tanker_trips')) {
+                $tripExpr = $hasTripPaid
+                    ? 'COALESCE(SUM(GREATEST(trip_rate - COALESCE(paid_amount, 0), 0)), 0) as due'
+                    : 'COALESCE(SUM(trip_rate), 0) as due';
+                $unsyncedTripDue = (float) DB::table('water_tanker_trips')
+                    ->where('customer_id', $c->id)
+                    ->when($companyId && Schema::hasColumn('water_tanker_trips', 'company_id'), fn ($q) => $q->where('company_id', $companyId))
+                    ->when($hasTripSaleId, fn ($q) => $q->whereNull('sale_id'))
+                    ->selectRaw($tripExpr)
+                    ->value('due');
+            }
+
+            $totalDue = round((float) ($c->opening_balance ?? 0) + $saleDue + $unsyncedCanDue + $unsyncedTripDue, 2);
+            if ($totalDue > 0.009) {
                 $oldestUnpaidDate = DB::table('sales')
                     ->where('customer_id', $c->id)
+                    ->when($companyId, fn ($q) => $q->where('company_id', $companyId))
                     ->whereNull('deleted_at')
+                    ->when($hasSalesReversed, fn ($q) => $q->whereNull('reversed_at'))
                     ->whereColumn('paid_amount', '<', 'grand_total')
                     ->min('created_at');
                 $days = $oldestUnpaidDate

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../auth/domain/auth_models.dart';
 import '../../../core/network/api_endpoints.dart';
 import '../../../core/providers.dart';
 import '../../../core/theme/app_colors.dart';
@@ -48,13 +49,17 @@ class _SalesInvoicesScreenState extends ConsumerState<SalesInvoicesScreen> {
     final db = ref.read(localDatabaseProvider);
     final authState = ref.read(authNotifierProvider);
     final companyId = authState.activeCompany?.id ?? 0;
-    final cacheKey = 'invoices_company_$companyId';
+    final branchId = authState.activeBranch?.id ?? 0;
+    final fyId = authState.activeFinancialYear?.id ?? 0;
+    final cacheKey = 'invoices_c${companyId}_b${branchId}_fy$fyId';
 
     final cached = await db.getCache(cacheKey);
     if (cached != null && cached is List) {
       setState(() {
         _invoices = cached.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
       });
+    } else {
+      setState(() => _invoices = []);
     }
 
     final result = await client.get(
@@ -198,6 +203,15 @@ class _SalesInvoicesScreenState extends ConsumerState<SalesInvoicesScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<AuthState>(authNotifierProvider, (previous, next) {
+      if (previous?.activeCompany?.id != next.activeCompany?.id ||
+          previous?.activeBranch?.id != next.activeBranch?.id ||
+          previous?.activeFinancialYear?.id != next.activeFinancialYear?.id) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _fetchInvoices();
+        });
+      }
+    });
     final skin = RippleSkin.of(context);
     final totalBilled = _invoices.fold<num>(
       0,

@@ -48,12 +48,40 @@ class GroupDailyTrendChartCard extends StatefulWidget {
 
 class _GroupDailyTrendChartCardState extends State<GroupDailyTrendChartCard> {
   int? _selectedIdx;
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollToLatest();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _scrollToLatest() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      final maxExtent = _scrollController.position.maxScrollExtent;
+      if (maxExtent > 0) {
+        _scrollController.jumpTo(maxExtent);
+      }
+    });
+  }
 
   @override
   void didUpdateWidget(covariant GroupDailyTrendChartCard oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (_selectedIdx != null && _selectedIdx! >= widget.series.length) {
       _selectedIdx = widget.series.isEmpty ? null : widget.series.length - 1;
+    }
+    if (oldWidget.selectedDays != widget.selectedDays ||
+        oldWidget.series.length != widget.series.length) {
+      _selectedIdx = widget.series.isEmpty ? null : widget.series.length - 1;
+      _scrollToLatest();
     }
   }
 
@@ -193,31 +221,36 @@ class _GroupDailyTrendChartCardState extends State<GroupDailyTrendChartCard> {
             )
           else ...[
             SizedBox(
-              height: 158,
+              height: 166,
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final slotW = series.length > 14 ? 32.0 : 40.0;
                   final contentW = (series.length * slotW).clamp(constraints.maxWidth, 2400.0);
-                  return SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: SizedBox(
-                      width: contentW,
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          for (var i = 0; i < series.length; i++)
-                            Expanded(
-                              child: _StackedBarColumn(
-                                row: series[i],
-                                maxTotal: maxVal,
-                                isSelected: i == activeIdx,
-                                isDark: widget.isDark,
-                                textCol: widget.textCol,
-                                mutedCol: widget.mutedCol,
-                                onTap: () => setState(() => _selectedIdx = i),
+                  return Scrollbar(
+                    controller: _scrollController,
+                    thumbVisibility: series.length > 7,
+                    child: SingleChildScrollView(
+                      controller: _scrollController,
+                      scrollDirection: Axis.horizontal,
+                      child: SizedBox(
+                        width: contentW,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            for (var i = 0; i < series.length; i++)
+                              Expanded(
+                                child: _StackedBarColumn(
+                                  row: series[i],
+                                  maxTotal: maxVal,
+                                  isSelected: i == activeIdx,
+                                  isDark: widget.isDark,
+                                  textCol: widget.textCol,
+                                  mutedCol: widget.mutedCol,
+                                  onTap: () => setState(() => _selectedIdx = i),
+                                ),
                               ),
-                            ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   );
@@ -459,53 +492,79 @@ class _GroupRevenueDonutChartCardState extends State<GroupRevenueDonutChartCard>
             LayoutBuilder(
               builder: (context, constraints) {
                 final isWide = constraints.maxWidth >= 560;
-                final donutWidget = SizedBox(
-                  width: 156,
-                  height: 156,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      CustomPaint(
-                        size: const Size(156, 156),
-                        painter: _DonutChartPainter(
-                          values: items.map((e) => _toDouble(e['turnover'])).toList(),
-                          colors: [
-                            for (var i = 0; i < items.length; i++) _parseHex(items[i]['color']?.toString(), i),
-                          ],
-                          selectedIndex: _selectedIdx,
-                          emptyColor: widget.isDark ? Colors.white12 : const Color(0xFFE2E8F0),
-                          gapColor: widget.cardBg,
+                final donutWidget = GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapDown: (details) {
+                    const size = 156.0;
+                    const center = Offset(size / 2, size / 2);
+                    final delta = details.localPosition - center;
+                    final dist = delta.distance;
+                    if (dist < 36 || dist > 78) {
+                      setState(() => _selectedIdx = null);
+                      return;
+                    }
+                    final total = items.fold<double>(0.0, (a, b) => a + math.max(0.0, _toDouble(b['turnover'])));
+                    if (total <= 0) return;
+                    var angle = math.atan2(delta.dy, delta.dx) + (math.pi / 2);
+                    if (angle < 0) angle += 2 * math.pi;
+                    var cursor = 0.0;
+                    for (var i = 0; i < items.length; i++) {
+                      final sweep = (math.max(0.0, _toDouble(items[i]['turnover'])) / total) * (2 * math.pi);
+                      if (sweep > 0 && angle >= cursor && angle <= cursor + sweep) {
+                        setState(() => _selectedIdx = _selectedIdx == i ? null : i);
+                        break;
+                      }
+                      cursor += sweep;
+                    }
+                  },
+                  child: SizedBox(
+                    width: 156,
+                    height: 156,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        CustomPaint(
+                          size: const Size(156, 156),
+                          painter: _DonutChartPainter(
+                            values: items.map((e) => _toDouble(e['turnover'])).toList(),
+                            colors: [
+                              for (var i = 0; i < items.length; i++) _parseHex(items[i]['color']?.toString(), i),
+                            ],
+                            selectedIndex: _selectedIdx,
+                            emptyColor: widget.isDark ? Colors.white12 : const Color(0xFFE2E8F0),
+                            gapColor: widget.cardBg,
+                          ),
                         ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 22),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              selectedItem != null
-                                  ? '${_toDouble(selectedItem['share_pct']).toStringAsFixed(1)}%'
-                                  : '${items.length} Entities',
-                              style: GoogleFonts.inter(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w900,
-                                color: widget.textCol,
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 22),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                selectedItem != null
+                                    ? '${_toDouble(selectedItem['share_pct']).toStringAsFixed(1)}%'
+                                    : '${items.length} Entities',
+                                style: GoogleFonts.inter(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w900,
+                                  color: widget.textCol,
+                                ),
+                                textAlign: TextAlign.center,
                               ),
-                              textAlign: TextAlign.center,
-                            ),
-                            Text(
-                              selectedItem != null
-                                  ? (selectedItem['name'] ?? '').toString()
-                                  : _grpInrCompact.format(widget.totalTurnover),
-                              style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w700, color: widget.mutedCol),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                            ),
-                          ],
+                              Text(
+                                selectedItem != null
+                                    ? (selectedItem['name'] ?? '').toString()
+                                    : _grpInrCompact.format(widget.totalTurnover),
+                                style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w700, color: widget.mutedCol),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 );
 
@@ -755,28 +814,38 @@ class _GroupMonthlyPerformanceChartCardState extends State<GroupMonthlyPerforman
           if (rows.isEmpty)
             Text('Monthly financial history unavailable.', style: GoogleFonts.inter(fontSize: 12, color: widget.mutedCol))
           else ...[
-            GestureDetector(
-              onTapDown: (details) {
-                final box = context.findRenderObject() as RenderBox?;
-                if (box == null || rows.isEmpty) return;
-                final usableW = box.size.width - 32;
-                final idx = ((details.localPosition.dx / usableW) * rows.length)
-                    .floor()
-                    .clamp(0, rows.length - 1);
-                setState(() => _selectedIdx = idx);
-              },
-              child: SizedBox(
-                height: 170,
-                width: double.infinity,
-                child: CustomPaint(
-                  painter: _MonthlyPerformancePainter(
-                    rows: rows,
-                    selectedIdx: activeIdx,
-                    gridColor: widget.borderCol,
-                    labelColor: widget.mutedCol,
+            LayoutBuilder(
+              builder: (context, constraints) {
+                const leftPad = 42.0;
+                const rightPad = 8.0;
+                final chartW = math.max(1.0, constraints.maxWidth - leftPad - rightPad);
+                void selectAt(double dx) {
+                  if (rows.isEmpty) return;
+                  final rel = (dx - leftPad).clamp(0.0, chartW);
+                  final idx = ((rel / chartW) * rows.length).floor().clamp(0, rows.length - 1);
+                  if (_selectedIdx != idx) {
+                    setState(() => _selectedIdx = idx);
+                  }
+                }
+
+                return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapDown: (d) => selectAt(d.localPosition.dx),
+                  onHorizontalDragUpdate: (d) => selectAt(d.localPosition.dx),
+                  child: SizedBox(
+                    height: 170,
+                    width: double.infinity,
+                    child: CustomPaint(
+                      painter: _MonthlyPerformancePainter(
+                        rows: rows,
+                        selectedIdx: activeIdx,
+                        gridColor: widget.borderCol,
+                        labelColor: widget.mutedCol,
+                      ),
+                    ),
                   ),
-                ),
-              ),
+                );
+              },
             ),
             const SizedBox(height: 6),
             Row(
@@ -1075,7 +1144,7 @@ class GroupEntityComparisonChartCard extends StatelessWidget {
   double widgetAlpha(bool dark) => dark ? 0.22 : 0.04;
 }
 
-class _EntityBarGroup extends StatelessWidget {
+class _EntityBarGroup extends StatefulWidget {
   final Map<String, dynamic> item;
   final double maxVal;
   final bool isDark;
@@ -1090,13 +1159,20 @@ class _EntityBarGroup extends StatelessWidget {
     required this.mutedCol,
   });
 
+  @override
+  State<_EntityBarGroup> createState() => _EntityBarGroupState();
+}
+
+class _EntityBarGroupState extends State<_EntityBarGroup> {
+  bool _expanded = false;
+
   Widget _barRow(String label, double val, Color color) {
-    final pct = maxVal > 0 ? (val / maxVal).clamp(0.0, 1.0) : 0.0;
+    final pct = widget.maxVal > 0 ? (val / widget.maxVal).clamp(0.0, 1.0) : 0.0;
     return Row(
       children: [
         SizedBox(
           width: 72,
-          child: Text(label, style: GoogleFonts.inter(fontSize: 10, color: mutedCol, fontWeight: FontWeight.w600)),
+          child: Text(label, style: GoogleFonts.inter(fontSize: 10, color: widget.mutedCol, fontWeight: FontWeight.w600)),
         ),
         Expanded(
           child: ClipRRect(
@@ -1104,7 +1180,7 @@ class _EntityBarGroup extends StatelessWidget {
             child: LinearProgressIndicator(
               value: val > 0 ? math.max(0.03, pct) : 0.0,
               minHeight: 7,
-              backgroundColor: isDark ? Colors.white10 : const Color(0xFFE2E8F0),
+              backgroundColor: widget.isDark ? Colors.white10 : const Color(0xFFE2E8F0),
               valueColor: AlwaysStoppedAnimation<Color>(color),
             ),
           ),
@@ -1115,7 +1191,7 @@ class _EntityBarGroup extends StatelessWidget {
           child: Text(
             _grpInrCompact.format(val),
             textAlign: TextAlign.right,
-            style: GoogleFonts.inter(fontSize: 10.5, fontWeight: FontWeight.w800, color: textCol),
+            style: GoogleFonts.inter(fontSize: 10.5, fontWeight: FontWeight.w800, color: widget.textCol),
           ),
         ),
       ],
@@ -1124,37 +1200,64 @@ class _EntityBarGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: isDark ? Colors.white.withValues(alpha: 0.03) : const Color(0xFFF8FAFC),
+    final turnover = _toDouble(widget.item['turnover']);
+    final cashBank = _toDouble(widget.item['cash_and_bank']);
+    final receivables = _toDouble(widget.item['receivables']);
+    final profit = _toDouble(widget.item['profit']);
+    final marginPct = turnover > 0 ? (profit / turnover) * 100.0 : 0.0;
+
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
         borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+        onTap: () => setState(() => _expanded = !_expanded),
+        child: Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: widget.isDark ? Colors.white.withValues(alpha: 0.03) : const Color(0xFFF8FAFC),
+            borderRadius: BorderRadius.circular(12),
+            border: _expanded
+                ? Border.all(color: const Color(0xFF4F46E5).withValues(alpha: 0.45))
+                : null,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: Text(
-                  (item['name'] ?? 'Company').toString(),
-                  style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w800, color: textCol),
-                  overflow: TextOverflow.ellipsis,
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      (widget.item['name'] ?? 'Company').toString(),
+                      style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w800, color: widget.textCol),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  Text(
+                    (widget.item['industry'] ?? 'general').toString().replaceAll('_', ' ').toUpperCase(),
+                    style: GoogleFonts.inter(fontSize: 9.5, fontWeight: FontWeight.w700, color: widget.mutedCol),
+                  ),
+                ],
+              ),
+              if (_expanded) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Turnover ${_grpInrExact.format(turnover)} · Cash/Bank ${_grpInrExact.format(cashBank)} · Receivables ${_grpInrExact.format(receivables)} · Margin ${marginPct.toStringAsFixed(1)}%',
+                  style: GoogleFonts.inter(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF4F46E5),
+                  ),
                 ),
-              ),
-              Text(
-                (item['industry'] ?? 'general').toString().replaceAll('_', ' ').toUpperCase(),
-                style: GoogleFonts.inter(fontSize: 9.5, fontWeight: FontWeight.w700, color: mutedCol),
-              ),
+              ],
+              const SizedBox(height: 6),
+              _barRow('Turnover', turnover, const Color(0xFF4F46E5)),
+              const SizedBox(height: 4),
+              _barRow('Cash/Bank', cashBank, AppColors.brandEmerald),
+              const SizedBox(height: 4),
+              _barRow('Due/AR', receivables, const Color(0xFFF59E0B)),
             ],
           ),
-          const SizedBox(height: 6),
-          _barRow('Turnover', _toDouble(item['turnover']), const Color(0xFF4F46E5)),
-          const SizedBox(height: 4),
-          _barRow('Cash/Bank', _toDouble(item['cash_and_bank']), AppColors.brandEmerald),
-          const SizedBox(height: 4),
-          _barRow('Due/AR', _toDouble(item['receivables']), const Color(0xFFF59E0B)),
-        ],
+        ),
       ),
     );
   }

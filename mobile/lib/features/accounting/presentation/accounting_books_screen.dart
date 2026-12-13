@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../auth/domain/auth_models.dart';
 import '../../../core/network/api_endpoints.dart';
 import '../../../core/providers.dart';
 import '../../../core/theme/app_colors.dart';
@@ -70,6 +71,15 @@ class _AccountingBooksScreenState extends ConsumerState<AccountingBooksScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<AuthState>(authNotifierProvider, (previous, next) {
+      if (previous?.activeCompany?.id != next.activeCompany?.id ||
+          previous?.activeBranch?.id != next.activeBranch?.id ||
+          previous?.activeFinancialYear?.id != next.activeFinancialYear?.id) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _fetchFinancials();
+        });
+      }
+    });
     final skin = RippleSkin.of(context);
     final cashBalance = _financials?['cash_balance'] as num? ??
         _financials?['cash_in_hand_1010'] as num? ?? 0;

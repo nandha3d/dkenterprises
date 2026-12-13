@@ -285,11 +285,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       final authState = ref.read(authNotifierProvider);
       final rippleRole = resolveRippleRole(
         role: authState.user?.role,
+        roleId: authState.user?.roleId,
+        isSuperAdmin: authState.isSuperAdmin,
         username: authState.user?.username,
         email: authState.user?.email,
         roles: authState.roles,
       );
-      if (rippleRole == RippleRole.admin) {
+      if (rippleRole == RippleRole.admin || authState.isSuperAdmin) {
         if (authState.companies.isEmpty && authState.activeCompany == null) {
           context.go('/workspace');
         } else if (authState.companies.length == 1) {

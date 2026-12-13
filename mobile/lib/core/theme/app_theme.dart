@@ -9,6 +9,7 @@ enum RippleRole {
   driver,
   cafe,
   fieldAgent,
+  staff,
 }
 
 /// Distinguishes Can Delivery vs Tanker drivers within the Aqua Day driver skin.
@@ -21,29 +22,71 @@ enum RippleDriverFlavor {
 /// Resolves the canonical [RippleRole] from authenticated user metadata.
 RippleRole resolveRippleRole({
   String? role,
+  int? roleId,
+  bool isSuperAdmin = false,
   String? username,
   String? email,
   List<String> roles = const [],
 }) {
-  final tokens = <String>[
-    (role ?? '').toLowerCase(),
-    (username ?? '').toLowerCase(),
-    (email ?? '').toLowerCase(),
-    ...roles.map((r) => r.toLowerCase()),
-  ];
-  bool hasAny(bool Function(String s) test) => tokens.any(test);
+  if (isSuperAdmin || (roleId != null && roleId <= 2)) {
+    return RippleRole.admin;
+  }
 
-  if (hasAny((s) => s.contains('tanker')) ||
-      hasAny((s) => s.contains('delivery') || s.contains('driver'))) {
+  final roleTokens = <String>[
+    if ((role ?? '').trim().isNotEmpty) role!.trim(),
+    ...roles,
+  ];
+  bool roleMatches(bool Function(String norm) test) => roleTokens.any((raw) {
+        final norm = raw.toLowerCase().replaceAll(RegExp(r'[\s_\-]+'), '');
+        return test(norm);
+      });
+
+  // 1. Explicit Admin / Owner roles take precedence over any email/username keywords.
+  if (roleMatches((norm) =>
+      norm == 'admin' ||
+      norm == 'superadmin' ||
+      norm == 'owner' ||
+      norm == 'administrator')) {
+    return RippleRole.admin;
+  }
+
+  // 2. Explicit worker roles from authoritative role strings.
+  if (roleMatches((norm) =>
+      norm.contains('tanker') ||
+      norm.contains('delivery') ||
+      norm.contains('driver'))) {
     return RippleRole.driver;
   }
-  if (hasAny((s) => s.contains('cashier') || s.contains('cafe') || s.contains('barista'))) {
+  if (roleMatches((norm) =>
+      norm.contains('cashier') ||
+      norm.contains('cafe') ||
+      norm.contains('barista'))) {
     return RippleRole.cafe;
   }
-  if (hasAny((s) => s.contains('agent') || s.contains('field'))) {
+  if (roleMatches((norm) => norm.contains('agent') || norm.contains('field'))) {
     return RippleRole.fieldAgent;
   }
-  return RippleRole.admin;
+
+  // 3. Fallback ONLY when role string is empty/generic ('user', 'staff').
+  final normPrimary = (role ?? '').toLowerCase().replaceAll(RegExp(r'[\s_\-]+'), '');
+  if (normPrimary.isEmpty || normPrimary == 'user' || normPrimary == 'staff') {
+    final identityTokens = <String>[
+      (username ?? '').toLowerCase(),
+      (email ?? '').toLowerCase(),
+    ];
+    if (identityTokens.any((s) => s.contains('tanker') || s.contains('delivery') || s.contains('driver'))) {
+      return RippleRole.driver;
+    }
+    if (identityTokens.any((s) => s.contains('cashier') || s.contains('cafe') || s.contains('barista'))) {
+      return RippleRole.cafe;
+    }
+    if (identityTokens.any((s) => s.contains('agent') || s.contains('field'))) {
+      return RippleRole.fieldAgent;
+    }
+  }
+
+  // Least-privilege default: unknown/staff roles NEVER escalate to RippleRole.admin.
+  return RippleRole.staff;
 }
 
 /// Resolves whether a driver user runs packaged-can delivery or bulk tanker logistics.
@@ -192,6 +235,23 @@ class RippleSkin extends ThemeExtension<RippleSkin> {
             navActiveIcon: AppColors.rippleDarkCanvas,
             navInactiveIcon: AppColors.rippleDarkMuted,
           ),
+        RippleRole.staff => const RippleSkin(
+            role: RippleRole.staff,
+            skinName: 'Staff Indigo',
+            primary: AppColors.sageDarkPrimary,
+            action: AppColors.sageAction,
+            actionInk: AppColors.rippleLightInk,
+            canvas: AppColors.rippleDarkCanvas,
+            surface: AppColors.rippleDarkSurface,
+            surface2: AppColors.rippleDarkSurface2,
+            hairline: AppColors.rippleDarkHairline,
+            ink: AppColors.rippleDarkInk,
+            muted: AppColors.rippleDarkMuted,
+            navBackground: AppColors.rippleDarkSurface,
+            navActiveCircle: AppColors.sageDarkPrimary,
+            navActiveIcon: AppColors.rippleDarkCanvas,
+            navInactiveIcon: AppColors.rippleDarkMuted,
+          ),
       };
     }
 
@@ -250,6 +310,23 @@ class RippleSkin extends ThemeExtension<RippleSkin> {
       RippleRole.fieldAgent => const RippleSkin(
           role: RippleRole.fieldAgent,
           skinName: 'Field Sage',
+          primary: AppColors.sagePrimary,
+          action: AppColors.sageAction,
+          actionInk: AppColors.rippleLightInk,
+          canvas: AppColors.rippleLightCanvas,
+          surface: AppColors.rippleLightSurface,
+          surface2: AppColors.rippleLightSurface2,
+          hairline: AppColors.rippleLightHairline,
+          ink: AppColors.rippleLightInk,
+          muted: AppColors.rippleLightMuted,
+          navBackground: AppColors.sagePrimary,
+          navActiveCircle: Colors.white,
+          navActiveIcon: AppColors.sagePrimary,
+          navInactiveIcon: Color(0xFFDFF2E6),
+        ),
+      RippleRole.staff => const RippleSkin(
+          role: RippleRole.staff,
+          skinName: 'Staff Slate',
           primary: AppColors.sagePrimary,
           action: AppColors.sageAction,
           actionInk: AppColors.rippleLightInk,

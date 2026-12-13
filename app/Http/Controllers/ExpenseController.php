@@ -63,13 +63,34 @@ class ExpenseController extends Controller
             2 => 'reference_no',
         );
 
-        $warehouse_id = auth()->user()->warehouse_id ??$request->input('warehouse_id');
+        $warehouse_id = (Auth::user()?->role_id > 2 && Auth::user()?->warehouse_id)
+            ? Auth::user()->warehouse_id
+            : $request->input('warehouse_id');
+        $companyContext = $request->attributes->get(\App\Services\Platform\CompanyContext::class);
+        $branchWarehouseIds = null;
+        $isMainBranch = true;
+        if ($companyContext && !$warehouse_id && $request->input('branch_scope') !== 'all') {
+            $branchWarehouseIds = DB::table('warehouses')
+                ->where('company_id', $companyContext->companyId)
+                ->where('branch_id', $companyContext->branchId)
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+            $isMainBranch = DB::table('company_branches')->where('id', $companyContext->branchId)->value('branch_type') === 'main';
+        }
         $q = Expense::whereDate('created_at', '>=' ,$request->input('starting_date'))
                      ->whereDate('created_at', '<=' ,$request->input('ending_date'));
         //check staff access
         $this->staffAccessCheck($q);
         if($warehouse_id)
             $q = $q->where('warehouse_id', $warehouse_id);
+        elseif ($branchWarehouseIds !== null) {
+            if (!empty($branchWarehouseIds)) {
+                $q = $q->where(fn ($sub) => $sub->whereIn('warehouse_id', $branchWarehouseIds)->when($isMainBranch, fn ($s) => $s->orWhereNull('warehouse_id')));
+            } elseif (!$isMainBranch) {
+                $q = $q->whereRaw('1 = 0');
+            }
+        }
 
         $totalData = $q->count();
         $totalFiltered = $totalData;
@@ -92,6 +113,13 @@ class ExpenseController extends Controller
             $this->staffAccessCheck($q);
             if($warehouse_id)
                 $q = $q->where('warehouse_id', $warehouse_id);
+            elseif ($branchWarehouseIds !== null) {
+                if (!empty($branchWarehouseIds)) {
+                    $q = $q->where(fn ($sub) => $sub->whereIn('warehouse_id', $branchWarehouseIds)->when($isMainBranch, fn ($s) => $s->orWhereNull('warehouse_id')));
+                } elseif (!$isMainBranch) {
+                    $q = $q->whereRaw('1 = 0');
+                }
+            }
             $expenses = $q->get();
         }
         else
@@ -245,7 +273,8 @@ class ExpenseController extends Controller
         $data['employee_id'] = $request->employee_id ?? null;
         $data['type'] = $request->type ?? $request->expense_type ?? null;
         $data['company_id'] = $data['company_id']
-            ?? session('active_company_id')
+            ?? $request->attributes->get(\App\Services\Platform\CompanyContext::class)?->companyId
+            ?? (request()->hasSession() ? session('company_id') : null)
             ?? (Auth::check() ? DB::table('company_user')->where('user_id', Auth::id())->where('is_default', 1)->value('company_id') : null)
             ?? 1;
 
@@ -404,10 +433,16 @@ class ExpenseController extends Controller
     {
         DB::transaction(function () use ($expense, $reason) {
             $locked = Expense::whereKey($expense->id)->lockForUpdate()->firstOrFail();
-            $companyId = (int) ($locked->company_id ?: (session('active_company_id') ?? 1));
+            $companyId = (int) ($locked->company_id
+                ?: (request()->attributes->get(\App\Services\Platform\CompanyContext::class)?->companyId
+                    ?? (request()->hasSession() ? session('company_id') : null)
+                    ?? 1));
+            $branchId = $locked->branch_id
+                ?: (request()->attributes->get(\App\Services\Platform\CompanyContext::class)?->branchId
+                    ?? (request()->hasSession() ? session('branch_id') : null));
 
             try {
-                $context = app(\App\Services\Platform\CompanyContextResolver::class)->resolve(Auth::id(), $companyId);
+                $context = app(\App\Services\Platform\CompanyContextResolver::class)->resolve(Auth::id(), $companyId, $branchId ? (int) $branchId : null);
                 $journals = \App\Models\Accounting\JournalEntry::withOwnedItems($context)
                     ->where('reference_type', 'expense')
                     ->where('reference_id', $locked->id)

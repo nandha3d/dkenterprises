@@ -374,9 +374,29 @@ class SaleController extends Controller
             $qBase = $qBase->where('sales.warehouse_id', Auth::user()->warehouse_id);
         }
 
+        $companyContext = $request->attributes->get(\App\Services\Platform\CompanyContext::class);
+        $branchWarehouseIds = null;
+        $isMainBranch = true;
+        if ($companyContext && !$warehouse_id && $request->input('branch_scope') !== 'all') {
+            $branchWarehouseIds = DB::table('warehouses')
+                ->where('company_id', $companyContext->companyId)
+                ->where('branch_id', $companyContext->branchId)
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+            $isMainBranch = DB::table('company_branches')->where('id', $companyContext->branchId)->value('branch_type') === 'main';
+        }
+
         // Apply Filters to the base query
         if ($warehouse_id)
             $qBase = $qBase->where('sales.warehouse_id', $warehouse_id);
+        elseif ($branchWarehouseIds !== null) {
+            if (!empty($branchWarehouseIds)) {
+                $qBase = $qBase->where(fn ($sub) => $sub->whereIn('sales.warehouse_id', $branchWarehouseIds)->when($isMainBranch, fn ($s) => $s->orWhereNull('sales.warehouse_id')));
+            } elseif (!$isMainBranch) {
+                $qBase = $qBase->whereRaw('1 = 0');
+            }
+        }
         if ($sale_status)
             $qBase = $qBase->where('sales.sale_status', $sale_status);
         if ($payment_status)
@@ -424,6 +444,13 @@ class SaleController extends Controller
             // Reapply all filters
             if($warehouse_id)
                 $query = $query->where('sales.warehouse_id', $warehouse_id);
+            elseif ($branchWarehouseIds !== null) {
+                if (!empty($branchWarehouseIds)) {
+                    $query = $query->where(fn ($sub) => $sub->whereIn('sales.warehouse_id', $branchWarehouseIds)->when($isMainBranch, fn ($s) => $s->orWhereNull('sales.warehouse_id')));
+                } elseif (!$isMainBranch) {
+                    $query = $query->whereRaw('1 = 0');
+                }
+            }
             if($sale_status)
                 $query = $query->where('sales.sale_status', $sale_status);
             if($payment_status)
@@ -474,6 +501,12 @@ class SaleController extends Controller
             // ✅ APPLY FILTERS FIRST (DO NOT MOVE THIS)
             if ($warehouse_id) {
                 $q->where('sales.warehouse_id', $warehouse_id);
+            } elseif ($branchWarehouseIds !== null) {
+                if (!empty($branchWarehouseIds)) {
+                    $q->where(fn ($sub) => $sub->whereIn('sales.warehouse_id', $branchWarehouseIds)->when($isMainBranch, fn ($s) => $s->orWhereNull('sales.warehouse_id')));
+                } elseif (!$isMainBranch) {
+                    $q->whereRaw('1 = 0');
+                }
             }
 
             if ($sale_status) {

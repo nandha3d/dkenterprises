@@ -178,6 +178,8 @@ class UserProfile {
   final String? phone;
   final String role;
   final String roleLabel;
+  final int? roleId;
+  final bool isSuperAdminFlag;
 
   const UserProfile({
     required this.id,
@@ -187,6 +189,8 @@ class UserProfile {
     this.phone,
     required this.role,
     this.roleLabel = '',
+    this.roleId,
+    this.isSuperAdminFlag = false,
   });
 
   static const Map<String, String> _canonicalNames = {
@@ -263,6 +267,11 @@ class UserProfile {
     final rawName = (json['display_name'] ?? json['name'])?.toString() ?? '';
     final resolvedRole = (json['role_slug'] ?? json['role'])?.toString() ?? 'user';
     final cleanName = humanizeName(rawName, resolvedRole);
+    final rawRoleId = json['role_id'];
+    final parsedRoleId = rawRoleId is int ? rawRoleId : int.tryParse(rawRoleId?.toString() ?? '');
+    final superFlag = json['is_super_admin'] == true ||
+        json['is_super_admin'] == 1 ||
+        (parsedRoleId != null && parsedRoleId <= 2);
     return UserProfile(
       id: json['id'] is int ? json['id'] as int : int.parse(json['id'].toString()),
       name: cleanName,
@@ -271,6 +280,8 @@ class UserProfile {
       phone: json['phone']?.toString(),
       role: resolvedRole,
       roleLabel: json['role_label']?.toString() ?? roleDisplayLabel(resolvedRole),
+      roleId: parsedRoleId,
+      isSuperAdminFlag: superFlag,
     );
   }
 }
@@ -287,6 +298,7 @@ class AuthState {
   final FinancialYearInfo? activeFinancialYear;
   final List<String> activeModules;
   final Map<String, dynamic> capabilities;
+  final bool isSuperAdminFlag;
   final bool isLoading;
   final String? errorMessage;
 
@@ -302,6 +314,7 @@ class AuthState {
     this.activeFinancialYear,
     this.activeModules = const [],
     this.capabilities = const {},
+    this.isSuperAdminFlag = false,
     this.isLoading = false,
     this.errorMessage,
   });
@@ -336,12 +349,23 @@ class AuthState {
     'users_roles': ['users-add', 'users-edit', 'users-delete', 'role-permission'],
   };
 
-  bool get isSuperAdmin =>
-      permissions.contains('*') ||
-      roles.any((r) {
-        final low = r.toLowerCase();
-        return low == 'admin' || low == 'super_admin' || low == 'super admin' || low == 'owner';
-      });
+  bool get isSuperAdmin {
+    if (isSuperAdminFlag || (user?.isSuperAdminFlag ?? false)) return true;
+    final rid = user?.roleId;
+    if (rid != null && rid <= 2) return true;
+    if (permissions.contains('*')) return true;
+    final allRoles = <String>[
+      if (user?.role != null && user!.role.isNotEmpty) user!.role,
+      ...roles,
+    ];
+    return allRoles.any((r) {
+      final norm = r.toLowerCase().replaceAll(RegExp(r'[\s_\-]+'), '');
+      return norm == 'admin' ||
+          norm == 'superadmin' ||
+          norm == 'owner' ||
+          norm == 'administrator';
+    });
+  }
 
   bool get isAdmin => isSuperAdmin;
 
@@ -378,6 +402,7 @@ class AuthState {
     FinancialYearInfo? activeFinancialYear,
     List<String>? activeModules,
     Map<String, dynamic>? capabilities,
+    bool? isSuperAdminFlag,
     bool? isLoading,
     String? errorMessage,
   }) {
@@ -393,6 +418,7 @@ class AuthState {
       activeFinancialYear: activeFinancialYear ?? this.activeFinancialYear,
       activeModules: activeModules ?? this.activeModules,
       capabilities: capabilities ?? this.capabilities,
+      isSuperAdminFlag: isSuperAdminFlag ?? this.isSuperAdminFlag,
       isLoading: isLoading ?? this.isLoading,
       errorMessage: errorMessage,
     );

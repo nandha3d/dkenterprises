@@ -38,7 +38,7 @@ class GeofenceAttendanceService
             StaffIdentityResolver::resolveUserRoles($user)
         );
         foreach ($roles as $r) {
-            if (in_array($r, ['admin', 'superadmin', 'super_admin', 'owner', 'manager'], true)) {
+            if (in_array($r, ['admin', 'superadmin', 'super_admin', 'super admin', 'owner', 'manager', 'administrator'], true)) {
                 return true;
             }
         }
@@ -49,7 +49,7 @@ class GeofenceAttendanceService
                 ->where('user_id', $user->id)
                 ->value('role_id_override');
 
-            if ($pivotRole !== null && (int) $pivotRole === 1) {
+            if ($pivotRole !== null && in_array((int) $pivotRole, [1, 2], true)) {
                 return true;
             }
         }

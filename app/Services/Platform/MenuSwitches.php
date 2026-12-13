@@ -30,7 +30,15 @@ class MenuSwitches
 
     private static function ready(string $what): bool
     {
-        return self::$schema[$what] ??= $what === 'column' ? Schema::hasColumn('users', 'is_developer') : Schema::hasTable('company_menu_switches');
+        if (app()->runningUnitTests()) {
+            return $what === 'column'
+                ? Schema::hasColumn('users', 'is_developer')
+                : Schema::hasTable('company_menu_switches');
+        }
+        $conn = DB::getDefaultConnection();
+        return self::$schema["{$conn}:{$what}"] ??= $what === 'column'
+            ? Schema::hasColumn('users', 'is_developer')
+            : Schema::hasTable('company_menu_switches');
     }
 
     public static function isDeveloper($user = null): bool

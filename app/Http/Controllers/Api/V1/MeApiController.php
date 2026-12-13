@@ -76,31 +76,18 @@ class MeApiController extends BaseApiController
             $industry = $industrySetting ? $industrySetting->profile_key : 'general';
             $subtype = $industrySetting ? $industrySetting->subtype : null;
 
-            // Branches accessible by user in this company (respecting company_user_branches + warehouse branch fallback)
-            $userBranchIds = DB::table('company_user_branches')
-                ->where('company_id', $membership->id)
-                ->where('user_id', $user->id)
-                ->pluck('branch_id');
-
-            $warehouseBranchId = $user->warehouse_id
-                ? DB::table('warehouses')
-                    ->where('id', $user->warehouse_id)
-                    ->where('company_id', $membership->id)
-                    ->value('branch_id')
-                : null;
-
-            if ($userBranchIds->isEmpty() && $warehouseBranchId && !$isSuperAdmin) {
-                $userBranchIds = collect([(int) $warehouseBranchId]);
-            }
-
-            $branches = DB::table('company_branches')
-                ->where('company_id', $membership->id)
-                ->where('is_active', true)
-                ->when($userBranchIds->isNotEmpty(), fn ($q) => $q->whereIn('id', $userBranchIds))
-                ->when($warehouseBranchId, fn ($q) => $q->orderByRaw('CASE WHEN id = ? THEN 0 ELSE 1 END', [(int) $warehouseBranchId]))
-                ->orderByRaw("CASE WHEN branch_type = 'main' THEN 0 ELSE 1 END")
-                ->orderBy('id')
-                ->get(['id', 'code', 'name', 'branch_type', 'address', 'phone', 'email', 'is_active']);
+            // Branches accessible by user in this company (Super Admin sees all active branches; staff see only assigned branches)
+            $branches = collect($this->enrichedBranchesForUser((int) $membership->id, $user, $isSuperAdmin))
+                ->map(fn ($b) => (object) [
+                    'id' => $b['id'],
+                    'code' => $b['code'],
+                    'name' => $b['name'],
+                    'branch_type' => $b['branch_type'],
+                    'address' => $b['address'],
+                    'phone' => $b['phone'],
+                    'email' => $b['email'],
+                    'is_active' => $b['is_active'],
+                ]);
 
             // Financial years
             $fiscalYears = DB::table('fiscal_years')
@@ -178,10 +165,12 @@ class MeApiController extends BaseApiController
                 'role_slug' => $roleSlug,
                 'role_label' => $roleLabel,
                 'role_id' => $user->role_id,
+                'is_super_admin' => $isSuperAdmin,
                 'warehouse_id' => $user->warehouse_id,
                 'biller_id' => $user->biller_id,
             ],
             'roles' => $roles,
+            'is_super_admin' => $isSuperAdmin,
             'permissions' => $permissions,
             'can_mark_team_attendance' => $activeCompanyId
                 ? $geoService->canUserTakeTeamAttendance($user, $activeCompanyId, $activeBranchId)
@@ -228,24 +217,7 @@ class MeApiController extends BaseApiController
                     ? DB::table('company_industry_settings')->where('company_id', $c->id)->first()
                     : null;
 
-                $branches = $this->enrichedCompanyBranches((int) $c->id);
-                if (!$isSuperAdmin) {
-                    $userBranchIds = DB::table('company_user_branches')
-                        ->where('company_id', $c->id)
-                        ->where('user_id', $user->id)
-                        ->pluck('branch_id')
-                        ->map(fn ($id) => (int) $id)
-                        ->all();
-                    if ($userBranchIds === [] && $user->warehouse_id) {
-                        $whBranch = DB::table('warehouses')->where('id', $user->warehouse_id)->where('company_id', $c->id)->value('branch_id');
-                        if ($whBranch) {
-                            $userBranchIds = [(int) $whBranch];
-                        }
-                    }
-                    if ($userBranchIds !== []) {
-                        $branches = collect($branches)->filter(fn ($b) => in_array((int) ($b->id ?? $b['id'] ?? 0), $userBranchIds, true))->values()->all();
-                    }
-                }
+                $branches = $this->enrichedBranchesForUser((int) $c->id, $user, $isSuperAdmin);
 
                 return [
                     'id' => (int) $c->id,
@@ -313,7 +285,7 @@ class MeApiController extends BaseApiController
             'address' => $companyRow->address ?? null,
             'phone' => $companyRow->phone ?? null,
             'email' => $companyRow->email ?? null,
-            'branches' => $this->enrichedCompanyBranches($company),
+            'branches' => $this->enrichedBranchesForUser($company, $user, $isSuperAdmin),
             'fiscal_years' => DB::table('fiscal_years')
                 ->where('company_id', $company)
                 ->orderByDesc('start_date')
@@ -445,7 +417,7 @@ class MeApiController extends BaseApiController
             return $this->sendError('Unauthorized for this company.', [], 403);
         }
 
-        $branches = $this->enrichedCompanyBranches($companyId);
+        $branches = $this->enrichedBranchesForUser($companyId, $user, $isSuperAdmin);
 
         return $this->sendResponse($branches, 'Branches retrieved successfully');
     }
@@ -474,7 +446,7 @@ class MeApiController extends BaseApiController
             return $this->sendError('Unauthorized for this company.', [], 403);
         }
 
-        $branches = $this->enrichedCompanyBranches($company);
+        $branches = $this->enrichedBranchesForUser($company, $user, $isSuperAdmin);
         $mainBranch = collect($branches)->firstWhere('is_main', true) ?? ($branches[0] ?? null);
         $fiscalYears = DB::table('fiscal_years')
             ->where('company_id', $company)
@@ -649,6 +621,40 @@ class MeApiController extends BaseApiController
         } catch (\Throwable $e) {
             return $this->sendError('Failed to update warehouse: ' . $e->getMessage(), [], 500);
         }
+    }
+
+    private function enrichedBranchesForUser(int $companyId, User $user, bool $isSuperAdmin): array
+    {
+        $branches = $this->enrichedCompanyBranches($companyId);
+        if ($isSuperAdmin) {
+            return $branches;
+        }
+
+        $userBranchIds = DB::table('company_user_branches')
+            ->where('company_id', $companyId)
+            ->where('user_id', $user->id)
+            ->pluck('branch_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        if ($userBranchIds === [] && $user->warehouse_id) {
+            $whBranch = DB::table('warehouses')
+                ->where('id', $user->warehouse_id)
+                ->where('company_id', $companyId)
+                ->value('branch_id');
+            if ($whBranch) {
+                $userBranchIds = [(int) $whBranch];
+            }
+        }
+
+        if ($userBranchIds === []) {
+            return [];
+        }
+
+        return collect($branches)
+            ->filter(fn ($b) => in_array((int) ($b['id'] ?? 0), $userBranchIds, true))
+            ->values()
+            ->all();
     }
 
     private function enrichedCompanyBranches(int $companyId): array

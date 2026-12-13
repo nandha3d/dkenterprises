@@ -44,14 +44,101 @@ class _DailySalesChartState extends State<DailySalesChart> {
   );
 
   int? _selectedIndex;
+  final ScrollController _scrollController = ScrollController();
 
   double _num(dynamic raw) => double.tryParse(raw?.toString() ?? '0') ?? 0.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollToLatest();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _scrollToLatest() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      final maxExtent = _scrollController.position.maxScrollExtent;
+      if (maxExtent > 0) {
+        _scrollController.jumpTo(maxExtent);
+      }
+    });
+  }
+
+  void _showDayBreakdownSheet(Map<String, dynamic> row) {
+    final skin = widget.skin;
+    final total = _num(row['total']);
+    final collected = _num(row['collected']);
+    final due = _num(row['due']);
+    final gst = _num(row['gst']);
+    final count = int.tryParse(row['orders_count']?.toString() ?? '0') ?? 0;
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        decoration: BoxDecoration(
+          color: skin.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+          border: Border(top: BorderSide(color: skin.hairline)),
+        ),
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: skin.hairline,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              'Daily Breakdown · ${row['label'] ?? row['date'] ?? ''}',
+              style: AppTypography.section.copyWith(color: skin.ink),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(child: _StatBadge(label: 'Billed', value: _inrExact.format(total), color: skin.primary)),
+                const SizedBox(width: 8),
+                Expanded(child: _StatBadge(label: 'Collected', value: _inrExact.format(collected), color: AppColors.success)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(child: _StatBadge(label: 'Credit Due', value: _inrExact.format(due), color: AppColors.warning)),
+                const SizedBox(width: 8),
+                Expanded(child: _StatBadge(label: 'GST ($count bills)', value: _inrExact.format(gst), color: skin.muted)),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   void didUpdateWidget(covariant DailySalesChart oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (_selectedIndex != null && _selectedIndex! >= widget.series.length) {
       _selectedIndex = widget.series.isEmpty ? null : widget.series.length - 1;
+    }
+    if (oldWidget.selectedDays != widget.selectedDays ||
+        oldWidget.series.length != widget.series.length) {
+      _selectedIndex = widget.series.isEmpty ? null : widget.series.length - 1;
+      _scrollToLatest();
     }
   }
 
@@ -165,7 +252,7 @@ class _DailySalesChartState extends State<DailySalesChart> {
             )
           else
             SizedBox(
-              height: 156,
+              height: 164,
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final count = series.length;
@@ -173,25 +260,32 @@ class _DailySalesChartState extends State<DailySalesChart> {
                   final contentWidth =
                       (count * minSlotWidth).clamp(constraints.maxWidth, 2400.0);
 
-                  return SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: SizedBox(
-                      width: contentWidth,
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          for (int i = 0; i < count; i++)
-                            Expanded(
-                              child: _DayBarColumn(
-                                row: series[i],
-                                maxTotal: maxVal,
-                                isSelected: i == activeIdx,
-                                compactFormatter: _inrCompact,
-                                skin: skin,
-                                onTap: () => setState(() => _selectedIndex = i),
+                  return Scrollbar(
+                    controller: _scrollController,
+                    thumbVisibility: count > 7,
+                    child: SingleChildScrollView(
+                      controller: _scrollController,
+                      scrollDirection: Axis.horizontal,
+                      child: SizedBox(
+                        width: contentWidth,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            for (int i = 0; i < count; i++)
+                              Expanded(
+                                child: _DayBarColumn(
+                                  row: series[i],
+                                  maxTotal: maxVal,
+                                  isSelected: i == activeIdx,
+                                  compactFormatter: _inrCompact,
+                                  skin: skin,
+                                  onTap: () {
+                                    setState(() => _selectedIndex = i);
+                                  },
+                                ),
                               ),
-                            ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   );
@@ -200,10 +294,17 @@ class _DailySalesChartState extends State<DailySalesChart> {
             ),
           if (activeIdx != null && series.isNotEmpty) ...[
             const SizedBox(height: 12),
-            _SelectedDaySummary(
-              row: series[activeIdx],
-              exactFormatter: _inrExact,
-              skin: skin,
+            Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => _showDayBreakdownSheet(series[activeIdx]),
+                child: _SelectedDaySummary(
+                  row: series[activeIdx],
+                  exactFormatter: _inrExact,
+                  skin: skin,
+                ),
+              ),
             ),
           ],
         ],
@@ -334,68 +435,71 @@ class _DayBarColumn extends StatelessWidget {
     final ratio = (total / maxTotal).clamp(0.04, 1.0);
     final collectedRatio =
         total > 0 ? (collected / total).clamp(0.0, 1.0) : 1.0;
-    final label = (row['short_label'] ?? row['label'] ?? '').toString();
+    final label = (row['day_num'] ?? row['short_label'] ?? row['label'] ?? '').toString();
 
     return Semantics(
       button: true,
       selected: isSelected,
       label: '${row['label'] ?? label}: ${compactFormatter.format(total)}',
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 4),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              if (isSelected && total > 0)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  child: Text(
-                    compactFormatter.format(total),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTypography.caption.copyWith(
-                      color: skin.primary,
-                      fontWeight: FontWeight.w800,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 4),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                if (isSelected && total > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      compactFormatter.format(total),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.caption.copyWith(
+                        color: skin.primary,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                Container(
+                  width: isSelected ? 18 : 13,
+                  height: 100 * ratio,
+                  decoration: BoxDecoration(
+                    color: AppColors.warning.withValues(alpha: 0.78),
+                    borderRadius: BorderRadius.circular(8),
+                    border: isSelected
+                        ? Border.all(color: skin.ink, width: 1.5)
+                        : null,
+                  ),
+                  alignment: Alignment.bottomCenter,
+                  child: FractionallySizedBox(
+                    heightFactor: collectedRatio,
+                    widthFactor: 1,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: isSelected
+                            ? skin.primary
+                            : skin.primary.withValues(alpha: 0.85),
+                        borderRadius: BorderRadius.circular(7),
+                      ),
                     ),
                   ),
                 ),
-              Container(
-                width: isSelected ? 18 : 13,
-                height: 100 * ratio,
-                decoration: BoxDecoration(
-                  color: AppColors.warning.withValues(alpha: 0.78),
-                  borderRadius: BorderRadius.circular(8),
-                  border: isSelected
-                      ? Border.all(color: skin.ink, width: 1.5)
-                      : null,
-                ),
-                alignment: Alignment.bottomCenter,
-                child: FractionallySizedBox(
-                  heightFactor: collectedRatio,
-                  widthFactor: 1,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: isSelected
-                          ? skin.primary
-                          : skin.primary.withValues(alpha: 0.85),
-                      borderRadius: BorderRadius.circular(7),
-                    ),
+                const SizedBox(height: 6),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.caption.copyWith(
+                    color: isSelected ? skin.primary : skin.muted,
+                    fontWeight: isSelected ? FontWeight.w800 : FontWeight.w500,
                   ),
                 ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppTypography.caption.copyWith(
-                  color: isSelected ? skin.primary : skin.muted,
-                  fontWeight: isSelected ? FontWeight.w800 : FontWeight.w500,
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

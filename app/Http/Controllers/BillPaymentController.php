@@ -20,7 +20,10 @@ class BillPaymentController extends Controller
             $context = app(CompanyContextResolver::class)->forActor();
             $model = $kind === 'sale' ? Sale::class : Purchase::class;
             $search = $request->input('search');
-            $billId = $request->filled('bill') ? $request->integer('bill') : null;
+            $billId = $request->filled('bill')
+                ? $request->integer('bill')
+                : ($request->filled('sale_id') ? $request->integer('sale_id') : null);
+            $partyId = $request->filled('customer_id') ? $request->integer('customer_id') : null;
             if ($billId) {
                 $targetBill = $context ? $model::visibleIn($context)->find($billId) : $model::find($billId);
                 $search = $targetBill?->reference_no ?: (string) $billId;
@@ -29,6 +32,7 @@ class BillPaymentController extends Controller
                 'tab' => $kind === 'sale' ? 'sales' : 'purchases',
                 'search' => $search,
                 'bill_id' => $billId,
+                'party_id' => $partyId,
             ]));
         }
 

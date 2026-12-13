@@ -11,6 +11,7 @@ import '../core/theme/app_theme.dart';
 import '../core/theme/app_typography.dart';
 import '../core/ui/gps_map_interactive_sheets.dart';
 import '../core/utils/location_parser.dart';
+import '../features/auth/domain/auth_models.dart';
 import '../features/operations/presentation/capture_location_dialog.dart';
 
 class CustomersScreen extends ConsumerStatefulWidget {
@@ -123,6 +124,14 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<AuthState>(authNotifierProvider, (previous, next) {
+      if (previous?.activeCompany?.id != next.activeCompany?.id ||
+          previous?.activeBranch?.id != next.activeBranch?.id) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _loadCustomers();
+        });
+      }
+    });
     final t = widget.isTamil ?? (ref.watch(localeProvider).languageCode == 'ta');
     final skin = RippleSkin.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;

@@ -56,6 +56,8 @@ final activeRippleRoleProvider = Provider<RippleRole>((ref) {
   final user = authState.user;
   return resolveRippleRole(
     role: user?.role,
+    roleId: user?.roleId,
+    isSuperAdmin: authState.isSuperAdmin,
     username: user?.username,
     email: user?.email,
     roles: authState.roles,

@@ -54,11 +54,32 @@ class DueManagementController extends Controller
         $uniqueParties = collect();
 
         if ($tab === 'sales') {
+            $branchWarehouseIds = DB::table('warehouses')
+                ->where('company_id', $companyId)
+                ->where('branch_id', $context->branchId)
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+            $isMainBranch = DB::table('company_branches')->where('id', $context->branchId)->value('branch_type') === 'main';
+
             $query = Sale::visibleIn($context)
                 ->with(['customer', 'warehouse'])
-                ->whereNotNull('posted_at')
+                ->where(fn ($q) => $q->whereNotNull('posted_at')->orWhere('sale_status', 1))
                 ->whereNull('reversed_at')
                 ->whereRaw('grand_total > paid_amount + 0.009');
+
+            if (!$warehouseId && !$billId && $request->input('branch_scope') !== 'all') {
+                if (!empty($branchWarehouseIds)) {
+                    $query->where(function ($sub) use ($branchWarehouseIds, $isMainBranch) {
+                        $sub->whereIn('warehouse_id', $branchWarehouseIds);
+                        if ($isMainBranch) {
+                            $sub->orWhereNull('warehouse_id');
+                        }
+                    });
+                } elseif (!$isMainBranch) {
+                    $query->whereRaw('1 = 0');
+                }
+            }
 
             if ($billId) {
                 $query->where('id', $billId);
@@ -141,11 +162,32 @@ class DueManagementController extends Controller
                 $rows->push($sale);
             }
         } elseif ($tab === 'purchases') {
+            $branchWarehouseIds = DB::table('warehouses')
+                ->where('company_id', $companyId)
+                ->where('branch_id', $context->branchId)
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+            $isMainBranch = DB::table('company_branches')->where('id', $context->branchId)->value('branch_type') === 'main';
+
             $query = Purchase::visibleIn($context)
                 ->with(['supplier', 'warehouse'])
-                ->whereNotNull('posted_at')
+                ->where(fn ($q) => $q->whereNotNull('posted_at')->orWhere('status', 1))
                 ->whereNull('reversed_at')
                 ->whereRaw('grand_total > paid_amount + 0.009');
+
+            if (!$warehouseId && !$billId && $request->input('branch_scope') !== 'all') {
+                if (!empty($branchWarehouseIds)) {
+                    $query->where(function ($sub) use ($branchWarehouseIds, $isMainBranch) {
+                        $sub->whereIn('warehouse_id', $branchWarehouseIds);
+                        if ($isMainBranch) {
+                            $sub->orWhereNull('warehouse_id');
+                        }
+                    });
+                } elseif (!$isMainBranch) {
+                    $query->whereRaw('1 = 0');
+                }
+            }
 
             if ($billId) {
                 $query->where('id', $billId);
@@ -335,6 +377,8 @@ class DueManagementController extends Controller
 
         $company = Company::find($companyId);
         $generalSetting = cache()->get('general_setting') ?? DB::table('general_settings')->first();
+        $currencyModel = \App\Models\Currency::find($company?->base_currency_id ?: ($generalSetting->currency ?? 1));
+        $currencySymbol = $currencyModel?->symbol ?: ($currencyModel?->code === 'INR' ? '₹' : ($currencyModel?->code ?: '₹'));
 
         // Historical settlement payments & receipts register for current company & tab
         $historicalQuery = Payment::visibleIn($context)
@@ -372,6 +416,7 @@ class DueManagementController extends Controller
             'warehouses',
             'company',
             'generalSetting',
+            'currencySymbol',
             'historicalPayments'
         ));
     }

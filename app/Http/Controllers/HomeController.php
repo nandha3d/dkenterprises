@@ -458,7 +458,8 @@ class HomeController extends Controller
         $low_stock_count = DB::query()->fromSub(clone $lowStock, 'low_stock')->count();
         $low_stock_products = $lowStock->orderBy('qty')->orderBy('products.id')->limit(5)->get();
 
-        $dailyAnchor = $today->copy()->subDays(13);
+        $dailyDays = in_array((int) $request->query('days', 14), [7, 14, 30], true) ? (int) $request->query('days', 14) : 14;
+        $dailyAnchor = $today->copy()->subDays($dailyDays - 1);
         $dailyRows = $this->dashboardSales($warehouseId)
             ->whereDate('sales.created_at', '>=', $dailyAnchor->toDateString())
             ->whereDate('sales.created_at', '<=', $today->toDateString())
@@ -469,7 +470,7 @@ class HomeController extends Controller
         $daily_labels = [];
         $daily_sales_values = [];
         $daily_collected_values = [];
-        for ($d = 0; $d < 14; $d++) {
+        for ($d = 0; $d < $dailyDays; $d++) {
             $dayObj = $dailyAnchor->copy()->addDays($d);
             $key = $dayObj->toDateString();
             $daily_labels[] = $dayObj->format('d M');
@@ -481,14 +482,14 @@ class HomeController extends Controller
         $currency_symbol = $currency_model ? ($currency_model->symbol ?: ($currency_model->code == 'INR' ? '₹' : ($currency_model->code ?: '$'))) : '$';
         $versionUpgradeData = (!config('database.connections.zoloerp_landlord') && Auth::user()->role_id <= 2) ? ($this->versionUpgradeInfo ?? []) : [];
         $driver_settlements = app(\App\Http\Controllers\Api\V1\WaterLogisticsApiController::class)
-            ->buildDriverSettlementsPayload($context->companyId, 'today', $today->toDateString(), $today->toDateString());
+            ->buildDriverSettlementsPayload($context->companyId, 'today', $today->toDateString(), $today->toDateString(), $context->branchId);
         $attendance_today = app(\App\Services\Hrm\DailyAttendanceSummaryService::class)
-            ->summaryForDate($context->companyId, null, $today->toDateString());
+            ->summaryForDate($context->companyId, $context->branchId, $today->toDateString());
 
         return view('backend.index', $metrics + compact(
             'period', 'warehouseId', 'warehouses', 'start', 'end', 'year', 'reportDate', 'ledger',
             'payment_recieved', 'payment_sent', 'month', 'yearly_sale_amount', 'yearly_purchase_amount',
-            'daily_labels', 'daily_sales_values', 'daily_collected_values',
+            'daily_labels', 'daily_sales_values', 'daily_collected_values', 'dailyDays',
             'versionUpgradeData', 'liquid_balance', 'stock_valuation', 'total_customers',
             'total_suppliers', 'low_stock_count', 'low_stock_products', 'currency_symbol',
             'driver_settlements', 'attendance_today'
@@ -506,7 +507,7 @@ class HomeController extends Controller
         $date = $request->filled('date')
             ? date('Y-m-d', strtotime((string) $request->query('date')))
             : now()->toDateString();
-        $branchId = $request->filled('branch_id') ? (int) $request->query('branch_id') : null;
+        $branchId = $request->filled('branch_id') ? (int) $request->query('branch_id') : $context->branchId;
         $summary = app(\App\Services\Hrm\DailyAttendanceSummaryService::class)
             ->summaryForDate($context->companyId, $branchId, $date);
 

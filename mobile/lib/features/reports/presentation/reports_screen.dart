@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../auth/domain/auth_models.dart';
 import '../../../core/network/api_endpoints.dart';
 import '../../../core/providers.dart';
 import '../../../core/theme/app_colors.dart';
@@ -73,6 +74,15 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<AuthState>(authNotifierProvider, (previous, next) {
+      if (previous?.activeCompany?.id != next.activeCompany?.id ||
+          previous?.activeBranch?.id != next.activeBranch?.id ||
+          previous?.activeFinancialYear?.id != next.activeFinancialYear?.id) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _fetchReports();
+        });
+      }
+    });
     final skin = RippleSkin.of(context);
     final totalSales = _salesSummary?['total_sales'] as num? ?? 0;
     final totalInvoices =

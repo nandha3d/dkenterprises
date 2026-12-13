@@ -79,6 +79,7 @@ class _ExecutiveDashboardScreenState
 
   bool _isLoading = true;
   String? _errorMessage;
+  int _loadSeq = 0;
   Map<String, dynamic>? _financials;
   DateTime? _lastRefreshedAt;
   bool _isFromCache = false;
@@ -247,6 +248,7 @@ class _ExecutiveDashboardScreenState
   }
 
   Future<void> _loadDashboardData() async {
+    final seq = ++_loadSeq;
     setState(() {
       _isLoading = true;
       _errorMessage = null;
@@ -257,13 +259,15 @@ class _ExecutiveDashboardScreenState
     final db = ref.read(localDatabaseProvider);
     final authState = ref.read(authNotifierProvider);
     final companyId = authState.activeCompany?.id ?? 0;
+    final branchId = authState.activeBranch?.id ?? 0;
+    final fyId = authState.activeFinancialYear?.id ?? 0;
     final cacheKey =
-        'financials_comp_${companyId}_s_${_salesPeriod}_l_${_ledgerPeriod}_d_$_dailyChartDays';
+        'financials_c${companyId}_b${branchId}_fy${fyId}_s_${_salesPeriod}_l_${_ledgerPeriod}_d_$_dailyChartDays';
 
     try {
       final cached = await db.getCache(cacheKey).timeout(const Duration(milliseconds: 500));
       final cacheTime = await db.getCacheTimestamp(cacheKey).timeout(const Duration(milliseconds: 500));
-      if (cached != null && cached is Map<String, dynamic> && mounted) {
+      if (cached != null && cached is Map<String, dynamic> && mounted && seq == _loadSeq) {
         setState(() {
           _financials = cached;
           _lastRefreshedAt = cacheTime;
@@ -336,9 +340,9 @@ class _ExecutiveDashboardScreenState
             queryParameters: queryParams,
             fromJson: (data) => data as Map<String, dynamic>,
           )
-          .timeout(const Duration(seconds: 8));
+          .timeout(const Duration(seconds: 15));
 
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
 
       if (result.isSuccess) {
         final rawData = result.dataOrNull ?? <String, dynamic>{};
@@ -348,10 +352,12 @@ class _ExecutiveDashboardScreenState
                 ? Map<String, dynamic>.from(rawData['data'] as Map)
                 : rawData);
         await db.saveCache(cacheKey, liveData);
-        if (mounted) {
+        if (mounted && seq == _loadSeq) {
           setState(() {
             _financials = liveData;
             _isFromCache = false;
+            _errorMessage = null;
+            _isLoading = false;
             _lastRefreshedAt = DateTime.now();
             if (liveData['driver_settlements'] is Map) {
               _settlementsPayload = Map<String, dynamic>.from(liveData['driver_settlements'] as Map);
@@ -361,17 +367,30 @@ class _ExecutiveDashboardScreenState
             }
           });
         }
-      } else if (_financials == null && mounted) {
+      } else if (mounted && seq == _loadSeq) {
+        final msg = result.failureOrNull?.message ?? 'Failed to load live ledger balances';
         setState(() {
-          _errorMessage =
-              result.failureOrNull?.message ?? 'Failed to load live ledger balances';
+          _isLoading = false;
+          _errorMessage = msg;
         });
+        if (_financials != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Showing cached data · $msg')),
+          );
+        }
       }
     } catch (_) {
-      if (_financials == null && mounted) {
+      if (mounted && seq == _loadSeq) {
+        const msg = 'Connection timeout. Pull down to refresh.';
         setState(() {
-          _errorMessage = 'Connection timeout. Pull down to refresh.';
+          _isLoading = false;
+          _errorMessage = msg;
         });
+        if (_financials != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Showing cached data · $msg')),
+          );
+        }
       }
     }
 
@@ -452,10 +471,15 @@ class _ExecutiveDashboardScreenState
   Widget build(BuildContext context) {
     super.build(context);
     ref.listen<AuthState>(authNotifierProvider, (previous, next) {
-      if (previous?.activeCompany?.id != next.activeCompany?.id) {
+      if (previous?.activeCompany?.id != next.activeCompany?.id ||
+          previous?.activeBranch?.id != next.activeBranch?.id ||
+          previous?.activeFinancialYear?.id != next.activeFinancialYear?.id) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           setState(() {
+            _financials = null;
+            _settlementsPayload = null;
+            _attendanceSummaryPayload = null;
             _fleetLiveSnapshot = null;
             _ownerMapFilter = 'all';
             _ownerSelectedCustomerId = null;
@@ -486,27 +510,19 @@ class _ExecutiveDashboardScreenState
     });
 
     final authState = ref.watch(authNotifierProvider);
-    final userRole = (authState.user?.role ?? '').toLowerCase();
-    final userName =
-        (authState.user?.username ?? authState.user?.name ?? '').toLowerCase();
-    final userEmail = (authState.user?.email ?? '').toLowerCase();
-    final allRoles = authState.roles.map((r) => r.toLowerCase()).toList();
+    final rippleRole = ref.watch(activeRippleRoleProvider);
+    final driverFlavor = ref.watch(activeDriverFlavorProvider);
 
-    bool hasKeyword(String kw) {
-      return userRole.contains(kw) ||
-          userName.contains(kw) ||
-          userEmail.contains(kw) ||
-          allRoles.any((r) => r.contains(kw));
-    }
-
-    if (hasKeyword('tanker')) {
-      return const TankerDriverDashboardScreen();
-    } else if (hasKeyword('delivery') || hasKeyword('driver')) {
-      return const CanDeliveryDriverDashboardScreen();
-    } else if (hasKeyword('cashier')) {
-      return const CashierDashboardScreen();
-    } else if (hasKeyword('agent') || hasKeyword('field')) {
-      return const FieldAgentDashboardScreen();
+    if (!authState.isSuperAdmin && rippleRole != RippleRole.admin) {
+      if (rippleRole == RippleRole.driver) {
+        return driverFlavor == RippleDriverFlavor.tanker
+            ? const TankerDriverDashboardScreen()
+            : const CanDeliveryDriverDashboardScreen();
+      } else if (rippleRole == RippleRole.cafe) {
+        return const CashierDashboardScreen();
+      } else if (rippleRole == RippleRole.fieldAgent || rippleRole == RippleRole.staff) {
+        return const FieldAgentDashboardScreen();
+      }
     }
 
     final skin = RippleSkin.of(context);
@@ -1796,16 +1812,10 @@ class _ExecutiveDashboardScreenState
                   ),
                 ),
               ),
-            SizedBox(
-              height: 120,
-              width: double.infinity,
-              child: CustomPaint(
-                painter: _StitchAreaLinePainter(
-                  values: salesTrend.map((e) => e.amount).toList(),
-                  lineColor: skin.primary,
-                  gridColor: skin.hairline,
-                ),
-              ),
+            _InteractiveAreaLineChart(
+              points: salesTrend,
+              skin: skin,
+              inrWhole: _inrWhole,
             ),
             const SizedBox(height: 6),
             Row(
@@ -3648,15 +3658,104 @@ class _BentoMetricData {
   });
 }
 
+class _InteractiveAreaLineChart extends StatefulWidget {
+  final List<({String label, double amount})> points;
+  final RippleSkin skin;
+  final NumberFormat inrWhole;
+
+  const _InteractiveAreaLineChart({
+    required this.points,
+    required this.skin,
+    required this.inrWhole,
+  });
+
+  @override
+  State<_InteractiveAreaLineChart> createState() =>
+      _InteractiveAreaLineChartState();
+}
+
+class _InteractiveAreaLineChartState extends State<_InteractiveAreaLineChart> {
+  int? _selectedIdx;
+
+  void _selectAt(double dx, double width) {
+    if (widget.points.isEmpty || width <= 0) return;
+    final idx = widget.points.length == 1
+        ? 0
+        : ((dx.clamp(0.0, width) / width) * (widget.points.length - 1))
+            .round()
+            .clamp(0, widget.points.length - 1);
+    if (_selectedIdx != idx) {
+      setState(() => _selectedIdx = idx);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final activeIdx = (_selectedIdx != null && _selectedIdx! < widget.points.length)
+        ? _selectedIdx
+        : null;
+    final activePt = activeIdx != null ? widget.points[activeIdx] : null;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (activePt != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: widget.skin.ink,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                '${activePt.label.isNotEmpty ? '${activePt.label}: ' : ''}${widget.inrWhole.format(activePt.amount)}',
+                style: const TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+          ),
+        SizedBox(
+          height: 120,
+          width: double.infinity,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final w = constraints.maxWidth;
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapDown: (d) => _selectAt(d.localPosition.dx, w),
+                onHorizontalDragUpdate: (d) => _selectAt(d.localPosition.dx, w),
+                child: CustomPaint(
+                  painter: _StitchAreaLinePainter(
+                    values: widget.points.map((e) => e.amount).toList(),
+                    lineColor: widget.skin.primary,
+                    gridColor: widget.skin.hairline,
+                    selectedIndex: activeIdx,
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _StitchAreaLinePainter extends CustomPainter {
   final List<double> values;
   final Color lineColor;
   final Color gridColor;
+  final int? selectedIndex;
 
   _StitchAreaLinePainter({
     required this.values,
     required this.lineColor,
     required this.gridColor,
+    this.selectedIndex,
   });
 
   @override
@@ -3727,18 +3826,36 @@ class _StitchAreaLinePainter extends CustomPainter {
       ..strokeJoin = StrokeJoin.round;
     canvas.drawPath(linePath, strokePaint);
 
-    final peak = points.reduce((a, b) => a.dy <= b.dy ? a : b);
-    canvas.drawCircle(peak, 5, Paint()..color = lineColor);
-    canvas.drawCircle(
-        peak,
-        2.5,
-        Paint()..color = Colors.white);
+    final activeIdx = (selectedIndex != null && selectedIndex! < points.length)
+        ? selectedIndex!
+        : -1;
+    if (activeIdx >= 0) {
+      final selPt = points[activeIdx];
+      canvas.drawLine(
+        Offset(selPt.dx, 0),
+        Offset(selPt.dx, size.height),
+        Paint()
+          ..color = lineColor.withValues(alpha: 0.45)
+          ..strokeWidth = 1.4,
+      );
+      canvas.drawCircle(selPt, 6.5, Paint()..color = lineColor.withValues(alpha: 0.25));
+      canvas.drawCircle(selPt, 4.5, Paint()..color = lineColor);
+      canvas.drawCircle(selPt, 2.0, Paint()..color = Colors.white);
+    } else {
+      final peak = points.reduce((a, b) => a.dy <= b.dy ? a : b);
+      canvas.drawCircle(peak, 5, Paint()..color = lineColor);
+      canvas.drawCircle(
+          peak,
+          2.5,
+          Paint()..color = Colors.white);
+    }
   }
 
   @override
   bool shouldRepaint(covariant _StitchAreaLinePainter oldDelegate) {
     return oldDelegate.values != values ||
         oldDelegate.lineColor != lineColor ||
-        oldDelegate.gridColor != gridColor;
+        oldDelegate.gridColor != gridColor ||
+        oldDelegate.selectedIndex != selectedIndex;
   }
 }

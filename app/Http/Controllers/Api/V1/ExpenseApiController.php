@@ -55,18 +55,15 @@ class ExpenseApiController extends BaseApiController
      */
     public function index(Request $request): JsonResponse
     {
-        $context = $request->attributes->get(\App\Services\Platform\CompanyContext::class);
-        $companyId = $context?->companyId ?? ($request->header('X-Company-ID') ? (int) $request->header('X-Company-ID') : null);
-        if ($companyId && Auth::check() && !$context) {
-            $context = app(\App\Services\Platform\CompanyContextResolver::class)->resolve((int) Auth::id(), (int) $companyId);
-            $companyId = $context->companyId;
-        } elseif (!$companyId && Auth::check()) {
-            $companyId = (int) (DB::table('company_user')->where('user_id', Auth::id())->where('is_default', 1)->value('company_id')
-                ?? DB::table('company_user')->where('user_id', Auth::id())->value('company_id')
-                ?? 1);
-        }
-        $companyId = (int) ($companyId ?: 1);
+        [$context, $companyId, $branchId] = $this->resolveExpenseContext($request);
         $limit = min((int) ($request->input('limit', 50)), 100);
+        $branchWarehouseIds = DB::table('warehouses')
+            ->where('company_id', $companyId)
+            ->where('branch_id', $branchId)
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+        $hasBranchCol = Schema::hasColumn('expenses', 'branch_id');
 
         $query = Expense::with(['expenseCategory:id,name,code', 'warehouse:id,name'])
             ->where('company_id', $companyId)
@@ -74,6 +71,25 @@ class ExpenseApiController extends BaseApiController
             ->when($request->filled('ending_date'), fn ($q) => $q->whereDate('created_at', '<=', $request->ending_date))
             ->when($request->filled('expense_category_id'), fn ($q) => $q->where('expense_category_id', $request->expense_category_id))
             ->when($request->filled('warehouse_id'), fn ($q) => $q->where('warehouse_id', $request->warehouse_id))
+            ->when(
+                !$request->filled('warehouse_id') && $request->input('branch_scope') !== 'all' && $branchId > 0,
+                function ($q) use ($branchId, $branchWarehouseIds, $hasBranchCol) {
+                    $q->where(function ($sub) use ($branchId, $branchWarehouseIds, $hasBranchCol) {
+                        if ($hasBranchCol) {
+                            $sub->where('branch_id', $branchId);
+                        }
+                        if (!empty($branchWarehouseIds)) {
+                            if ($hasBranchCol) {
+                                $sub->orWhereIn('warehouse_id', $branchWarehouseIds);
+                            } else {
+                                $sub->whereIn('warehouse_id', $branchWarehouseIds);
+                            }
+                        } elseif (!$hasBranchCol) {
+                            $sub->whereRaw('1 = 0');
+                        }
+                    });
+                }
+            )
             ->orderBy('id', 'desc');
 
         $expenses = $query->paginate($limit);
@@ -201,7 +217,14 @@ class ExpenseApiController extends BaseApiController
      */
     public function accountsSummary(Request $request): JsonResponse
     {
-        [, $companyId] = $this->resolveExpenseContext($request);
+        [, $companyId, $branchId] = $this->resolveExpenseContext($request);
+        $branchWarehouseIds = DB::table('warehouses')
+            ->where('company_id', $companyId)
+            ->where('branch_id', $branchId)
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+        $hasBranchCol = Schema::hasColumn('expenses', 'branch_id');
 
         $hasEntryType = Schema::hasColumn('expenses', 'entry_type');
         $hasPaymentAccount = Schema::hasColumn('expenses', 'payment_account');
@@ -263,6 +286,26 @@ class ExpenseApiController extends BaseApiController
             ->where('company_id', $companyId)
             ->when($request->filled('starting_date'), fn ($q) => $q->whereDate('created_at', '>=', $request->input('starting_date')))
             ->when($request->filled('ending_date'), fn ($q) => $q->whereDate('created_at', '<=', $request->input('ending_date')))
+            ->when($request->filled('warehouse_id'), fn ($q) => $q->where('warehouse_id', (int) $request->input('warehouse_id')))
+            ->when(
+                !$request->filled('warehouse_id') && $request->input('branch_scope') !== 'all' && $branchId > 0,
+                function ($q) use ($branchId, $branchWarehouseIds, $hasBranchCol) {
+                    $q->where(function ($sub) use ($branchId, $branchWarehouseIds, $hasBranchCol) {
+                        if ($hasBranchCol) {
+                            $sub->where('branch_id', $branchId);
+                        }
+                        if (!empty($branchWarehouseIds)) {
+                            if ($hasBranchCol) {
+                                $sub->orWhereIn('warehouse_id', $branchWarehouseIds);
+                            } else {
+                                $sub->whereIn('warehouse_id', $branchWarehouseIds);
+                            }
+                        } elseif (!$hasBranchCol) {
+                            $sub->whereRaw('1 = 0');
+                        }
+                    });
+                }
+            )
             ->get($selectCols);
 
         $totalIn = 0.0;
@@ -365,14 +408,24 @@ class ExpenseApiController extends BaseApiController
     private function resolveExpenseContext(Request $request): array
     {
         $context = $request->attributes->get(CompanyContext::class);
-        $companyId = $context?->companyId ?? ($request->header('X-Company-ID') ? (int) $request->header('X-Company-ID') : null);
-        if (!$companyId && Auth::check()) {
-            $companyId = DB::table('company_user')->where('user_id', Auth::id())->where('is_default', 1)->value('company_id')
-                ?? DB::table('company_user')->where('user_id', Auth::id())->value('company_id')
-                ?? 1;
+        $requestedCompanyId = $request->header('X-Company-ID')
+            ? (int) $request->header('X-Company-ID')
+            : ($request->filled('company_id') ? (int) $request->input('company_id') : null);
+        $companyId = $context?->companyId ?? $requestedCompanyId;
+        if (Auth::check()) {
+            $user = Auth::user();
+            if (!\App\Support\StaffIdentityResolver::isSuperAdmin($user)) {
+                $companyId = \App\Support\StaffIdentityResolver::resolveLockedCompanyId($user, $companyId) ?? $companyId;
+            } elseif (!$companyId) {
+                $companyId = DB::table('company_user')->where('user_id', Auth::id())->where('is_default', 1)->value('company_id')
+                    ?? DB::table('company_user')->where('user_id', Auth::id())->value('company_id')
+                    ?? 1;
+            }
         }
         $companyId = (int) ($companyId ?: 1);
-        $branchId = $context?->branchId ?? ($request->header('X-Branch-ID') ? (int) $request->header('X-Branch-ID') : null);
+        $branchId = $request->header('X-Branch-ID')
+            ? (int) $request->header('X-Branch-ID')
+            : ($request->filled('branch_id') ? (int) $request->input('branch_id') : $context?->branchId);
         if ($branchId === null && Auth::check()) {
             $branchId = DB::table('company_user_branches as cub')
                 ->join('company_branches as cb', 'cb.id', '=', 'cub.branch_id')
@@ -389,9 +442,9 @@ class ExpenseApiController extends BaseApiController
             ?? DB::table('company_branches')->where('company_id', $companyId)->where('is_active', 1)->orderBy('id')->value('id')
             ?? 1);
 
-        if (!$context && Auth::check()) {
+        if ((!$context || $context->companyId !== $companyId || $context->branchId !== $branchId) && Auth::check()) {
             try {
-                $context = app(\App\Services\Platform\CompanyContextResolver::class)->resolve(Auth::id(), $companyId, $branchId);
+                $context = app(\App\Services\Platform\CompanyContextResolver::class)->resolve((int) Auth::id(), $companyId, $branchId);
             } catch (\Illuminate\Auth\Access\AuthorizationException $e) {
                 throw $e;
             } catch (\Throwable $e) {

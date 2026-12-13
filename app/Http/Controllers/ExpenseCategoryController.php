@@ -47,7 +47,7 @@ class ExpenseCategoryController extends Controller
         $data['is_active'] = true;
         if (empty($data['company_id'])) {
             $companyId = $request->attributes->get(\App\Services\Platform\CompanyContext::class)?->companyId
-                ?? session('active_company_id')
+                ?? (request()->hasSession() ? session('company_id') : null)
                 ?? (\Illuminate\Support\Facades\Auth::check()
                     ? DB::table('company_user')->where('user_id', \Illuminate\Support\Facades\Auth::id())->where('is_default', 1)->value('company_id')
                     : null)

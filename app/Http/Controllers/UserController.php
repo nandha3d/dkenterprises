@@ -24,13 +24,28 @@ class UserController extends Controller
 {
     use \App\Traits\MailInfo;
 
+    private function canManageUsers(string $permission): bool
+    {
+        $actor = Auth::user();
+        if (!$actor) {
+            return false;
+        }
+        if ((int) ($actor->role_id ?? 99) <= 2) {
+            return true;
+        }
+        if (class_exists(\App\Services\Platform\PermissionResolverService::class)) {
+            return app(\App\Services\Platform\PermissionResolverService::class)->userHasPermission($actor, $permission);
+        }
+        $role = Role::find($actor->role_id);
+        return $role ? $role->hasPermissionTo($permission) : false;
+    }
+
     public function index()
     {
-        $role = Role::find(Auth::user()->role_id);
-        if($role->hasPermissionTo('users-index')){
-            $permissions = Role::findByName($role->name)->permissions;
-            foreach ($permissions as $permission)
-                $all_permission[] = $permission->name;
+        if ($this->canManageUsers('users-index')) {
+            $actor = Auth::user();
+            $all_permission = app(\App\Services\Platform\PermissionResolverService::class)
+                ->effectivePermissionsForUser($actor);
             // Only the active company's users; other companies' staff stay private.
             $context = request()->attributes->get(\App\Services\Platform\CompanyContext::class);
             $lims_user_list = User::where('is_deleted', false)
@@ -46,8 +61,7 @@ class UserController extends Controller
 
     public function create()
     {
-        $role = Role::find(Auth::user()->role_id);
-        if($role->hasPermissionTo('users-add')){
+        if ($this->canManageUsers('users-add')) {
             $lims_role_list = Roles::where('is_active', true)->get();
             $lims_biller_list = Biller::where('is_active', true)->get();
             $lims_warehouse_list = Warehouse::where('is_active', true)->get();
@@ -67,6 +81,9 @@ class UserController extends Controller
 
     public function store(Request $request)
     {
+        if (!$this->canManageUsers('users-add')) {
+            return redirect()->back()->with('not_permitted', __('db.Sorry! You are not allowed to access this module'));
+        }
         $this->validate($request, [
             'name' => [
                 'max:255',
@@ -132,11 +149,66 @@ class UserController extends Controller
         return redirect('user')->with('message1', $message);
     }
 
-    /** A user created inside a company context joins that company with explicit or warehouse-derived branch grants. */
+    /** Grant newly created or promoted Admin/Owner access to active companies, branches, and groups, or regular staff access to the active company/branches. */
     private function grantCompanyAccess(User $user, ?Request $request = null): void
     {
         $request ??= request();
         $context = $request->attributes->get(\App\Services\Platform\CompanyContext::class);
+        $isSuperRole = in_array((int) ($user->role_id ?? 0), [1, 2], true);
+
+        if ($isSuperRole) {
+            \Illuminate\Support\Facades\DB::transaction(function () use ($user, $context) {
+                $actorId = Auth::id();
+                $creatorCompanyIds = ($actorId && \Illuminate\Support\Facades\Schema::hasTable('company_user'))
+                    ? \Illuminate\Support\Facades\DB::table('company_user')->where('user_id', $actorId)->pluck('company_id')->map(fn ($id) => (int) $id)->all()
+                    : [];
+                $activeCompanyIds = \Illuminate\Support\Facades\DB::table('companies')
+                    ->where('status', 'active')
+                    ->when(!empty($creatorCompanyIds), fn ($q) => $q->whereIn('id', $creatorCompanyIds))
+                    ->orderBy('id')
+                    ->pluck('id')
+                    ->map(fn ($id) => (int) $id)
+                    ->all();
+                if ($context && !in_array($context->companyId, $activeCompanyIds, true)) {
+                    $activeCompanyIds[] = $context->companyId;
+                }
+                $defaultCompanyId = $context?->companyId ?? ($activeCompanyIds[0] ?? null);
+
+                foreach ($activeCompanyIds as $companyId) {
+                    \Illuminate\Support\Facades\DB::table('company_user')->updateOrInsert(
+                        ['company_id' => $companyId, 'user_id' => $user->id],
+                        ['is_default' => ($companyId === $defaultCompanyId), 'updated_at' => now(), 'created_at' => now()]
+                    );
+                    $branchIds = \Illuminate\Support\Facades\DB::table('company_branches')
+                        ->where('company_id', $companyId)
+                        ->where('is_active', true)
+                        ->pluck('id');
+                    foreach ($branchIds as $branchId) {
+                        \Illuminate\Support\Facades\DB::table('company_user_branches')->updateOrInsert(
+                            ['company_id' => $companyId, 'user_id' => $user->id, 'branch_id' => $branchId],
+                            ['updated_at' => now(), 'created_at' => now()]
+                        );
+                    }
+                }
+
+                if (\Illuminate\Support\Facades\Schema::hasTable('company_group_admins')) {
+                    $groupIds = ($actorId)
+                        ? \Illuminate\Support\Facades\DB::table('company_group_admins')->where('user_id', $actorId)->pluck('company_group_id')
+                        : collect();
+                    if ($groupIds->isEmpty() && \Illuminate\Support\Facades\Schema::hasTable('company_groups')) {
+                        $groupIds = \Illuminate\Support\Facades\DB::table('company_groups')->where('status', 'active')->pluck('id');
+                    }
+                    foreach ($groupIds as $groupId) {
+                        \Illuminate\Support\Facades\DB::table('company_group_admins')->updateOrInsert(
+                            ['company_group_id' => $groupId, 'user_id' => $user->id],
+                            ['updated_at' => now(), 'created_at' => now()]
+                        );
+                    }
+                }
+            });
+            return;
+        }
+
         if (!$context) {
             return;
         }
@@ -183,8 +255,7 @@ class UserController extends Controller
 
     public function edit($id)
     {
-        $role = Role::find(Auth::user()->role_id);
-        if($role->hasPermissionTo('users-edit')){
+        if ($this->canManageUsers('users-edit')) {
             $lims_user_data = $this->companyUser($id);
             $lims_role_list = Roles::where('is_active', true)->get();
             $lims_biller_list = Biller::where('is_active', true)->get();
@@ -198,6 +269,9 @@ class UserController extends Controller
 
     public function update(Request $request, $id)
     {
+        if (!$this->canManageUsers('users-edit')) {
+            return redirect()->back()->with('not_permitted', __('db.Sorry! You are not allowed to access this module'));
+        }
         if(!config('app.user_verified'))
             return redirect()->back()->with('not_permitted', __('db.This feature is disable for demo!'));
 
@@ -225,7 +299,9 @@ class UserController extends Controller
             $input['password'] = bcrypt($request['password']);
         \Illuminate\Support\Facades\DB::transaction(function () use ($request, $lims_user_data, $input) {
             $lims_user_data->update($input);
-            if ($request->boolean('branch_access')) {
+            if (in_array((int) ($lims_user_data->role_id ?? 0), [1, 2], true)) {
+                $this->grantCompanyAccess($lims_user_data, $request);
+            } elseif ($request->boolean('branch_access')) {
                 $this->syncBranchAccess($lims_user_data->id, (array) $request->input('branch_ids', []));
             }
             if ($lims_user_data->role_id) {
@@ -246,6 +322,9 @@ class UserController extends Controller
 
     public function toggleStatus(Request $request)
     {
+        if (!$this->canManageUsers('users-edit')) {
+            return redirect()->back()->with('not_permitted', __('db.Sorry! You are not allowed to access this module'));
+        }
         if(!config('app.user_verified'))
             return redirect()->back()->with('not_permitted', __('db.This feature is disable for demo!'));
         
@@ -352,6 +431,9 @@ class UserController extends Controller
 
     public function deleteBySelection(Request $request)
     {
+        if (!$this->canManageUsers('users-delete')) {
+            return response()->json(['message' => __('db.Sorry! You are not allowed to access this module')], 403);
+        }
         $user_id = $request['userIdArray'];
         
         foreach ($user_id as $id) {
@@ -366,6 +448,9 @@ class UserController extends Controller
 
     public function destroy($id)
     {
+        if (!$this->canManageUsers('users-delete')) {
+            return redirect()->back()->with('not_permitted', __('db.Sorry! You are not allowed to access this module'));
+        }
         if(!config('app.user_verified'))
             return redirect()->back()->with('not_permitted', __('db.This feature is disable for demo!'));
 

@@ -646,6 +646,26 @@
                         responsive: true,
                         maintainAspectRatio: false,
                         legend: { display: false },
+                        hover: {
+                            onHover: function (evt, els) {
+                                if (evt && evt.target) evt.target.style.cursor = els && els.length ? 'pointer' : 'default';
+                            }
+                        },
+                        onClick: function (evt, els) {
+                            if (!els || !els.length) return;
+                            var item = trend[els[0]._index];
+                            if (!item) return;
+                            var banner = canvas.parentElement.querySelector('[data-zw-chart-callout]') || (function () {
+                                var d = document.createElement('div');
+                                d.setAttribute('data-zw-chart-callout', '1');
+                                d.className = 'small text-muted mt-2';
+                                canvas.parentElement.appendChild(d);
+                                return d;
+                            })();
+                            banner.textContent = (item.month || '') + ' — Sales: ' + formatInr(item.sales || item.amount || 0) +
+                                ' | Purchases: ' + formatInr(item.purchases || 0) +
+                                ' | Net: ' + formatInr(item.profit || 0);
+                        },
                         tooltips: {
                             callbacks: {
                                 label: function (item, data) {
@@ -703,6 +723,25 @@
                         maintainAspectRatio: false,
                         cutoutPercentage: 68,
                         legend: { display: false },
+                        hover: {
+                            onHover: function (evt, els) {
+                                if (evt && evt.target) evt.target.style.cursor = els && els.length ? 'pointer' : 'default';
+                            }
+                        },
+                        onClick: function (evt, els) {
+                            if (!els || !els.length) return;
+                            var slice = shares[els[0]._index];
+                            if (!slice) return;
+                            var switchUrl = slice.switch_url || slice.url || null;
+                            if (switchUrl) {
+                                window.location.href = switchUrl;
+                                return;
+                            }
+                            if (slice.id) {
+                                var card = document.querySelector('[data-company-card="' + slice.id + '"]');
+                                if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                            }
+                        },
                         tooltips: {
                             callbacks: {
                                 label: function (item, data) {
@@ -742,6 +781,25 @@
                         maintainAspectRatio: false,
                         cutoutPercentage: 68,
                         legend: { display: false },
+                        hover: {
+                            onHover: function (evt, els) {
+                                if (evt && evt.target) evt.target.style.cursor = els && els.length ? 'pointer' : 'default';
+                            }
+                        },
+                        onClick: function (evt, els) {
+                            if (!els || !els.length) return;
+                            var idx = els[0]._index;
+                            var names = ['Net Profit', 'Purchases / Cost', 'Operating Expenses'];
+                            var vals = [cost.profit || 0, cost.purchases || 0, cost.expenses || 0];
+                            var banner = canvas.parentElement.querySelector('[data-zw-chart-callout]') || (function () {
+                                var d = document.createElement('div');
+                                d.setAttribute('data-zw-chart-callout', '1');
+                                d.className = 'small text-muted mt-2 text-center';
+                                canvas.parentElement.appendChild(d);
+                                return d;
+                            })();
+                            banner.textContent = names[idx] + ': ' + formatInr(vals[idx]);
+                        },
                         tooltips: {
                             callbacks: {
                                 label: function (item, data) {
@@ -794,6 +852,24 @@
                         responsive: true,
                         maintainAspectRatio: false,
                         legend: { display: false },
+                        hover: {
+                            onHover: function (evt, els) {
+                                if (evt && evt.target) evt.target.style.cursor = els && els.length ? 'pointer' : 'default';
+                            }
+                        },
+                        onClick: function (evt, els) {
+                            if (!els || !els.length) return;
+                            var item = trend[els[0]._index];
+                            if (!item) return;
+                            var banner = canvas.parentElement.querySelector('[data-zw-chart-callout]') || (function () {
+                                var d = document.createElement('div');
+                                d.setAttribute('data-zw-chart-callout', '1');
+                                d.className = 'small text-muted mt-1';
+                                canvas.parentElement.appendChild(d);
+                                return d;
+                            })();
+                            banner.textContent = (item.month || '') + ' · Sales: ' + formatInr(item.sales || item.amount || 0) + ' · Purchases: ' + formatInr(item.purchases || 0);
+                        },
                         tooltips: {
                             callbacks: {
                                 label: function (item, data) {
@@ -847,6 +923,25 @@
                         maintainAspectRatio: false,
                         cutoutPercentage: 72,
                         legend: { display: false },
+                        hover: {
+                            onHover: function (evt, els) {
+                                if (evt && evt.target) evt.target.style.cursor = els && els.length ? 'pointer' : 'default';
+                            }
+                        },
+                        onClick: function (evt, els) {
+                            if (!els || !els.length) return;
+                            var idx = els[0]._index;
+                            var names = ['Profit', 'Cost / Purchases', 'Expenses'];
+                            var vals = [d.profit || 0, d.purchases || 0, d.expenses || 0];
+                            var banner = canvas.parentElement.querySelector('[data-zw-chart-callout]') || (function () {
+                                var t = document.createElement('div');
+                                t.setAttribute('data-zw-chart-callout', '1');
+                                t.className = 'small text-muted mt-1 text-center';
+                                canvas.parentElement.appendChild(t);
+                                return t;
+                            })();
+                            banner.textContent = names[idx] + ': ' + formatInr(vals[idx]);
+                        },
                         tooltips: {
                             callbacks: {
                                 label: function (item, data) {

@@ -682,11 +682,31 @@ class PurchaseController extends Controller
         $purchase_status = $request->input('purchase_status');
         $payment_status = $request->input('payment_status');
 
+        $companyContext = $request->attributes->get(\App\Services\Platform\CompanyContext::class);
+        $branchWarehouseIds = null;
+        $isMainBranch = true;
+        if ($companyContext && !$warehouse_id && $request->input('branch_scope') !== 'all') {
+            $branchWarehouseIds = DB::table('warehouses')
+                ->where('company_id', $companyContext->companyId)
+                ->where('branch_id', $companyContext->branchId)
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+            $isMainBranch = DB::table('company_branches')->where('id', $companyContext->branchId)->value('branch_type') === 'main';
+        }
+
         $q = Purchase::whereDate('created_at', '>=' ,$request->input('starting_date'))->whereDate('created_at', '<=' ,$request->input('ending_date'));
         //check staff access
         $this->staffAccessCheck($q);
         if($warehouse_id)
             $q = $q->where('warehouse_id', $warehouse_id);
+        elseif ($branchWarehouseIds !== null) {
+            if (!empty($branchWarehouseIds)) {
+                $q = $q->where(fn ($sub) => $sub->whereIn('warehouse_id', $branchWarehouseIds)->when($isMainBranch, fn ($s) => $s->orWhereNull('warehouse_id')));
+            } elseif (!$isMainBranch) {
+                $q = $q->whereRaw('1 = 0');
+            }
+        }
         if($purchase_status)
             $q = $q->where('status', $purchase_status);
         if($payment_status)
@@ -722,6 +742,13 @@ class PurchaseController extends Controller
             $this->staffAccessCheck($q);
             if($warehouse_id)
                 $q = $q->where('warehouse_id', $warehouse_id);
+            elseif ($branchWarehouseIds !== null) {
+                if (!empty($branchWarehouseIds)) {
+                    $q = $q->where(fn ($sub) => $sub->whereIn('warehouse_id', $branchWarehouseIds)->when($isMainBranch, fn ($s) => $s->orWhereNull('warehouse_id')));
+                } elseif (!$isMainBranch) {
+                    $q = $q->whereRaw('1 = 0');
+                }
+            }
             if($purchase_status)
                 $q = $q->where('status', $purchase_status);
             if($payment_status)
@@ -746,6 +773,12 @@ class PurchaseController extends Controller
             // ✅ APPLY FILTERS FIRST (DO NOT MOVE THESE)
             if ($warehouse_id) {
                 $q->where('purchases.warehouse_id', $warehouse_id);
+            } elseif ($branchWarehouseIds !== null) {
+                if (!empty($branchWarehouseIds)) {
+                    $q->where(fn ($sub) => $sub->whereIn('purchases.warehouse_id', $branchWarehouseIds)->when($isMainBranch, fn ($s) => $s->orWhereNull('purchases.warehouse_id')));
+                } elseif (!$isMainBranch) {
+                    $q->whereRaw('1 = 0');
+                }
             }
 
             if ($purchase_status) {

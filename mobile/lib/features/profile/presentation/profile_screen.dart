@@ -26,21 +26,11 @@ class ProfileScreen extends ConsumerWidget {
     final skin = RippleSkin.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    final user = authState.user;
-    final role = (user?.role ?? '').toLowerCase();
-    final username = (user?.username ?? user?.name ?? '').toLowerCase();
-    final isStaffOrDriver = role == 'tankerdriver' ||
-        role == 'deliverydriver' ||
-        role == 'driver' ||
-        role == 'cashier' ||
-        role == 'fieldagent' ||
-        role == 'agent' ||
-        username == 'tanker_driver' ||
-        username == 'driver' ||
-        username == 'cashier' ||
-        username == 'agent';
+    final rippleRole = ref.watch(activeRippleRoleProvider);
+    final isStaffOrDriver = !authState.isSuperAdmin && rippleRole != RippleRole.admin;
 
-    final canSwitchCompany = !isStaffOrDriver;
+    final canSwitchCompany = authState.isSuperAdmin ||
+        (!isStaffOrDriver && authState.companies.length > 1);
 
     final identityCard = _ProfileSurface(
       child: Row(

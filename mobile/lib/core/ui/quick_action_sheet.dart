@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../providers.dart';
 import '../theme/app_colors.dart';
+import '../theme/app_theme.dart';
 import '../theme/app_typography.dart';
 import 'ripple_components.dart';
 
@@ -28,14 +29,18 @@ class QuickActionSheet extends ConsumerWidget {
 
     final industry = authState.activeCompany?.industry ?? '';
 
-    final user = authState.user;
-    final role = (user?.role ?? '').toLowerCase();
-    final username = (user?.username ?? user?.name ?? '').toLowerCase();
+    final rippleRole = ref.watch(activeRippleRoleProvider);
+    final driverFlavor = ref.watch(activeDriverFlavorProvider);
 
-    final isTankerDriver = role == 'tankerdriver' || username == 'tanker_driver' || username == 'tanker';
-    final isDeliveryDriver = role == 'deliverydriver' || role == 'driver' || username == 'driver';
-    final isCashier = role == 'cashier' || username == 'cashier';
-    final isFieldAgent = role == 'fieldagent' || role == 'agent' || username == 'agent';
+    final isTankerDriver = !authState.isSuperAdmin &&
+        rippleRole == RippleRole.driver &&
+        driverFlavor == RippleDriverFlavor.tanker;
+    final isDeliveryDriver = !authState.isSuperAdmin &&
+        rippleRole == RippleRole.driver &&
+        driverFlavor != RippleDriverFlavor.tanker;
+    final isCashier = !authState.isSuperAdmin && rippleRole == RippleRole.cafe;
+    final isFieldAgent = !authState.isSuperAdmin &&
+        (rippleRole == RippleRole.fieldAgent || rippleRole == RippleRole.staff);
 
     final actions = <_ActionItem>[];
 

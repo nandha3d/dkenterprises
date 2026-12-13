@@ -99,16 +99,13 @@ class _AttendanceScreenState extends ConsumerState<AttendanceScreen> {
   }
 
   bool _hasAdminPrivileges(AuthState authState) {
+    if (authState.isSuperAdmin) return true;
     final user = authState.user;
     if (user == null) return false;
     final role = user.role.trim().toLowerCase();
-    return role == 'admin' ||
-        role == 'owner' ||
-        role == 'superadmin' ||
-        role == 'super_admin' ||
-        role == 'superuser' ||
-        role == 'manager' ||
-        authState.hasPermission('attendance.geofence');
+    return role == 'manager' ||
+        authState.hasPermission('attendance.geofence') ||
+        authState.hasPermission('attendance-team-mark');
   }
 
   void _evaluateLocalPosition(double lat, double lng) {

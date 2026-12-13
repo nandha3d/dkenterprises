@@ -205,7 +205,8 @@
                         <div class="dash-chart">
                             <canvas id="cashFlow" role="img" aria-label="Monthly cash flow" aria-describedby="dash-cash-description"
                                 data-recieved="{{ json_encode($payment_recieved) }}" data-sent="{{ json_encode($payment_sent) }}"
-                                data-month="{{ json_encode($month) }}" data-label1="Payments received" data-label2="Payments sent"></canvas>
+                                data-month="{{ json_encode($month) }}" data-label1="Payments received" data-label2="Payments sent"
+                                data-sales-url="{{ url('sales') }}" data-dues-url="{{ url('dues') }}"></canvas>
                         </div>
                         <p class="sr-only" id="dash-cash-description">
                             @foreach ($month as $index => $label)
@@ -231,7 +232,8 @@
                         @if ($hasBreakdown)
                             <div class="dash-donut" aria-hidden="true">
                                 <canvas id="transactionChart" data-revenue="{{ $revenue }}" data-purchase="{{ $purchase }}"
-                                    data-expense="{{ $expense }}" data-label1="Purchases" data-label2="Revenue" data-label3="Expenses"></canvas>
+                                    data-expense="{{ $expense }}" data-label1="Purchases" data-label2="Revenue" data-label3="Expenses"
+                                    data-purchases-url="{{ url('purchases') }}" data-sales-url="{{ url('sales') }}" data-expenses-url="{{ url('expenses') }}"></canvas>
                             </div>
                         @endif
                         <dl class="dash-breakdown-values">
@@ -590,24 +592,36 @@
     </script>
 
     @if (!empty($daily_labels))
+        @php $activeDailyDays = (int) ($dailyDays ?? 14); @endphp
         <section class="dash-card" aria-labelledby="dash-daily-sales-title">
-            <div class="dash-panel-head">
+            <div class="dash-panel-head d-flex flex-wrap justify-content-between align-items-center" style="gap: 8px;">
                 <div class="dash-heading">
                     <span class="dash-icon dash-tone-success"><i class="dripicons-graph-line" aria-hidden="true"></i></span>
                     <div>
                         <h2 id="dash-daily-sales-title">Daily sales &amp; collections</h2>
-                        <p>Last 14 days billed vs collected trend</p>
+                        <p>Last {{ $activeDailyDays }} days billed vs collected trend · Click any bar for details</p>
                     </div>
+                </div>
+                <div class="btn-group btn-group-sm" role="group" aria-label="Daily chart range">
+                    @foreach ([7, 14, 30] as $dOpt)
+                        <a href="{{ request()->fullUrlWithQuery(['days' => $dOpt]) }}"
+                           class="btn {{ $activeDailyDays === $dOpt ? 'btn-primary' : 'btn-outline-secondary' }}">
+                            {{ $dOpt }}D
+                        </a>
+                    @endforeach
                 </div>
             </div>
             <div class="dash-chart-body">
                 <div class="dash-chart">
-                    <canvas id="dailySalesChart" role="img" aria-label="Daily sales and collections over the last 14 days"
+                    <canvas id="dailySalesChart" role="img" aria-label="Daily sales and collections over the last {{ $activeDailyDays }} days"
                         data-labels="{{ json_encode($daily_labels) }}"
                         data-sales="{{ json_encode($daily_sales_values ?? []) }}"
                         data-collected="{{ json_encode($daily_collected_values ?? []) }}"
-                        data-label1="Billed Sales" data-label2="Collected"></canvas>
+                        data-label1="Billed Sales" data-label2="Collected"
+                        data-sales-url="{{ url('sales') }}"
+                        data-dues-url="{{ url('dues') }}"></canvas>
                 </div>
+                <div id="daily-sales-selected-banner" class="small text-muted mt-2 d-none"></div>
             </div>
         </section>
     @endif
@@ -619,7 +633,7 @@
                     <span class="dash-icon"><i class="dripicons-graph-bar" aria-hidden="true"></i></span>
                     <div>
                         <h2 id="dash-yearly-title">Sales and purchases</h2>
-                        <p>Monthly totals for {{ $year->name }}</p>
+                        <p>Monthly totals for {{ $year->name }} · Click bar to open register</p>
                     </div>
                 </div>
             </div>
@@ -627,7 +641,8 @@
                 <div class="dash-chart">
                     <canvas id="saleChart" role="img" aria-label="Monthly sales and purchase totals for {{ $year->name }}" aria-describedby="dash-yearly-description"
                         data-sale_chart_value="{{ json_encode($yearly_sale_amount) }}" data-purchase_chart_value="{{ json_encode($yearly_purchase_amount) }}"
-                        data-label1="Purchases" data-label2="Sales" data-month="{{ json_encode($month) }}"></canvas>
+                        data-label1="Purchases" data-label2="Sales" data-month="{{ json_encode($month) }}"
+                        data-purchases-url="{{ url('purchases') }}" data-sales-url="{{ url('sales') }}"></canvas>
                 </div>
                 <p class="sr-only" id="dash-yearly-description">
                     @foreach ($yearly_sale_amount as $index => $amount)

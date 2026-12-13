@@ -135,19 +135,20 @@ class CompanySwitcherSheet extends ConsumerWidget {
                               ],
                             ),
                           ),
-                        const DropdownMenuItem<int>(
-                          value: -1,
-                          child: Row(
-                            children: [
-                              Icon(Icons.add_circle_outline_rounded, size: 17, color: AppColors.primary),
-                              SizedBox(width: 8),
-                              Text(
-                                '+ Create New Company Branch...',
-                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: AppColors.primary),
-                              ),
-                            ],
+                        if (authState.isSuperAdmin || authState.canWrite('settings'))
+                          const DropdownMenuItem<int>(
+                            value: -1,
+                            child: Row(
+                              children: [
+                                Icon(Icons.add_circle_outline_rounded, size: 17, color: AppColors.primary),
+                                SizedBox(width: 8),
+                                Text(
+                                  '+ Create New Company Branch...',
+                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: AppColors.primary),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
                       ],
                       onChanged: (val) async {
                         if (val == null) return;
@@ -169,7 +170,7 @@ class CompanySwitcherSheet extends ConsumerWidget {
                       },
                     ),
                   ),
-                  if (branches.isNotEmpty) ...[
+                  if (branches.isNotEmpty && (authState.isSuperAdmin || authState.canWrite('settings'))) ...[
                     const SizedBox(width: 8),
                     IconButton.filledTonal(
                       key: const Key('company_sheet_edit_active_branch_btn'),

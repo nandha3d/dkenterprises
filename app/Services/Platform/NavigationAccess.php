@@ -26,17 +26,17 @@ final class NavigationAccess
             ? (DB::table('company_user')->where('company_id', $this->context->companyId)->where('user_id', Auth::id())->value('role_id_override') ?? Auth::user()->role_id)
             : Auth::user()->role_id;
         $this->isAdmin = Auth::check() && in_array((int) $roleId, [1, 2], true);
-        $this->permissions = $this->context
-            ? ($permissionsList ?? DB::table('permissions')
-                ->join('role_has_permissions', 'permissions.id', '=', 'role_has_permissions.permission_id')
-                ->where('role_has_permissions.role_id', $roleId)->select('permissions.name')->get())
-                ->pluck('name')->flip()
+        $this->permissions = Auth::check()
+            ? collect(app(PermissionResolverService::class)->effectivePermissionsForUser(Auth::user(), $this->context?->companyId))->flip()
             : collect();
     }
 
     public function can(string $permission): bool
     {
-        return $this->context ? $this->permissions->has($permission) : Auth::user()->can($permission);
+        if ($this->isAdmin) {
+            return true;
+        }
+        return $this->permissions->has($permission) || Auth::user()?->can($permission);
     }
 
     /** Admin, or any one of the permissions. */

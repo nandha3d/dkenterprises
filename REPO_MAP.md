@@ -65,7 +65,7 @@ tests/                    # PHPUnit Feature & Unit tests
 
 ## 5. Verification & Deploy Commands
 - **Local Cafe Demo Seed**: `php artisan dk:seed-local-cafe` (guarded by `APP_ENV=local`; creates Artisan Bakehouse & Cafe + 50 products locally only)
-- **PHP Unit Tests**: `php vendor/bin/phpunit tests/Feature/SixteenItemUpgradeVerificationTest.php`
-- **Flutter Static + Tests**: `flutter analyze` and `flutter test` (inside `mobile/`)
+- **PHP Unit Tests**: `php vendor/bin/phpunit tests/Feature/SixIssueAuditAndFixTest.php tests/Feature/SixteenItemUpgradeVerificationTest.php`
+- **Flutter Static + Tests**: `flutter analyze` and `flutter test` (inside `mobile/`, clear `HTTP_PROXY`/`HTTPS_PROXY` in Windows PowerShell)
 - **Release APK**: `flutter build apk --release` -> `mobile/build/app/outputs/flutter-apk/app-release.apk`
 - **Live Deploy**: `git push origin main` -> SSH `/var/www/.../dkenterprises.animazon.in` -> `git pull origin main && php artisan optimize:clear`

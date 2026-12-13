@@ -274,7 +274,7 @@ class CompanySetupService
                 $adminUserIds = DB::table('company_user')
                     ->join('users', 'company_user.user_id', '=', 'users.id')
                     ->where('company_user.company_id', $company->id)
-                    ->where(fn ($q) => $q->where('company_user.role_id_override', 1)->orWhere('users.role_id', 1))
+                    ->where(fn ($q) => $q->whereIn('company_user.role_id_override', [1, 2])->orWhereIn('users.role_id', [1, 2]))
                     ->pluck('users.id');
                 foreach ($adminUserIds as $adminId) {
                     DB::table('company_user_branches')->updateOrInsert([

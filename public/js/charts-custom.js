@@ -58,12 +58,23 @@ $(document).ready(function () {
                     }
                 }
             };
+            var hoverPointer = {
+                onHover: function (evt, elements) {
+                    if (evt && evt.target) {
+                        evt.target.style.cursor = elements && elements.length ? 'pointer' : 'default';
+                    }
+                }
+            };
             function draw(id, type, labels, datasets, options) {
-                charts.push(new Chart(document.getElementById(id), {
+                var el = document.getElementById(id);
+                if (!el) return null;
+                var instance = new Chart(el, {
                     type: type,
                     data: {labels: labels, datasets: datasets},
-                    options: Object.assign({}, layout, {tooltips: tooltips}, options)
-                }));
+                    options: Object.assign({}, layout, {hover: hoverPointer, tooltips: tooltips}, options)
+                });
+                charts.push(instance);
+                return instance;
             }
             function line(label, data, color, fill) {
                 return {
@@ -77,26 +88,73 @@ $(document).ready(function () {
                 draw('cashFlow', 'line', cash.month, [
                     line(cash.label1, cash.recieved, plum, token('--z-primary-soft-strong')),
                     line(cash.label2, cash.sent, amber, token('--z-warning-soft'))
-                ], {legend: legend, scales: axes});
+                ], {
+                    legend: legend,
+                    scales: axes,
+                    onClick: function (evt, elements) {
+                        if (!elements || !elements.length) return;
+                        var dsIdx = elements[0]._datasetIndex;
+                        var url = dsIdx === 0 ? (cash.duesUrl || cash.salesUrl) : cash.salesUrl;
+                        if (url) window.location.href = url;
+                    }
+                });
             }
             if (daily) {
                 draw('dailySalesChart', 'bar', daily.labels, [
                     {label: daily.label1 || 'Billed Sales', data: daily.sales, backgroundColor: plum},
                     {label: daily.label2 || 'Collected', data: daily.collected, backgroundColor: green}
-                ], {legend: legend, scales: axes});
+                ], {
+                    legend: legend,
+                    scales: axes,
+                    onClick: function (evt, elements) {
+                        if (!elements || !elements.length) return;
+                        var idx = elements[0]._index;
+                        var label = (daily.labels && daily.labels[idx]) || '';
+                        var billed = Number((daily.sales && daily.sales[idx]) || 0);
+                        var collected = Number((daily.collected && daily.collected[idx]) || 0);
+                        var banner = document.getElementById('daily-sales-selected-banner');
+                        if (banner) {
+                            banner.classList.remove('d-none');
+                            banner.innerHTML = '<strong>' + label + ':</strong> Billed ' + currency + exact.format(billed) +
+                                ' · Collected ' + currency + exact.format(collected) +
+                                (daily.salesUrl ? ' · <a href="' + daily.salesUrl + '">Open Sales Register &rarr;</a>' : '') +
+                                (daily.duesUrl ? ' · <a href="' + daily.duesUrl + '">Collect Dues &rarr;</a>' : '');
+                        } else if (daily.salesUrl) {
+                            window.location.href = daily.salesUrl;
+                        }
+                    }
+                });
             }
             if (yearly) {
                 draw('saleChart', 'bar', yearly.month, [
                     {label: yearly.label1, data: yearly.purchase_chart_value, backgroundColor: amber},
                     {label: yearly.label2, data: yearly.sale_chart_value, backgroundColor: plum}
-                ], {legend: legend, scales: axes});
+                ], {
+                    legend: legend,
+                    scales: axes,
+                    onClick: function (evt, elements) {
+                        if (!elements || !elements.length) return;
+                        var dsIdx = elements[0]._datasetIndex;
+                        var target = dsIdx === 0 ? yearly.purchasesUrl : yearly.salesUrl;
+                        if (target) window.location.href = target;
+                    }
+                });
             }
             if (monthly) {
                 draw('transactionChart', 'doughnut', [monthly.label1, monthly.label2, monthly.label3], [{
                     data: [monthly.purchase, monthly.revenue, monthly.expense],
                     backgroundColor: [plum, green, amber],
                     borderWidth: 0
-                }], {cutoutPercentage: 76, legend: {display: false}});
+                }], {
+                    cutoutPercentage: 76,
+                    legend: {display: false},
+                    onClick: function (evt, elements) {
+                        if (!elements || !elements.length) return;
+                        var idx = elements[0]._index;
+                        var target = idx === 0 ? monthly.purchasesUrl : (idx === 1 ? monthly.salesUrl : monthly.expensesUrl);
+                        if (target) window.location.href = target;
+                    }
+                });
             }
         }
 

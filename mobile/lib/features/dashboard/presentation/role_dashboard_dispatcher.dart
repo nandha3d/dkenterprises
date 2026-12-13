@@ -22,6 +22,7 @@ class RoleDashboardDispatcher extends ConsumerWidget {
           : const CanDeliveryDriverDashboardScreen(),
       RippleRole.cafe => const CashierDashboardScreen(),
       RippleRole.fieldAgent => const FieldAgentDashboardScreen(),
+      RippleRole.staff => const FieldAgentDashboardScreen(),
       RippleRole.admin => const ExecutiveDashboardScreen(),
     };
   }

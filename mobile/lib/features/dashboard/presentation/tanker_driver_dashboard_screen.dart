@@ -47,7 +47,10 @@ class _TankerDriverDashboardScreenState
     });
 
     final db = ref.read(localDatabaseProvider);
-    const cacheKey = 'driver_manifest_tanker';
+    final authState = ref.read(authNotifierProvider);
+    final companyId = authState.activeCompany?.id ?? 0;
+    final branchId = authState.activeBranch?.id ?? 0;
+    final cacheKey = 'driver_manifest_tanker_c${companyId}_b$branchId';
 
     try {
       final cached =
@@ -114,6 +117,17 @@ class _TankerDriverDashboardScreenState
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    ref.listen<AuthState>(authNotifierProvider, (previous, next) {
+      if (previous?.activeCompany?.id != next.activeCompany?.id ||
+          previous?.activeBranch?.id != next.activeBranch?.id) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            setState(() => _manifest = null);
+            _loadManifest();
+          }
+        });
+      }
+    });
     ref.listen<int>(
       syncWorkerProvider.select((w) => w.state.pendingCount),
       (previous, next) {

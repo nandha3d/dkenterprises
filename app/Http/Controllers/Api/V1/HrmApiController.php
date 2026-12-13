@@ -57,13 +57,42 @@ class HrmApiController extends BaseApiController
         return (int) round(app(GeofenceAttendanceService::class)->haversineDistanceMeters($lat1, $lng1, $lat2, $lng2));
     }
 
+    private function resolveBranchIdFromRequest(Request $request): ?int
+    {
+        if ($request->filled('branch_id')) {
+            $bid = (int) $request->input('branch_id', $request->query('branch_id'));
+            return $bid > 0 ? $bid : null;
+        }
+        $hdr = $request->header('X-Branch-ID');
+        if ($hdr !== null && $hdr !== '' && (int) $hdr > 0) {
+            return (int) $hdr;
+        }
+        return null;
+    }
+
+    private function denyUnlessHrmPermission(int $companyId, string $permission): ?JsonResponse
+    {
+        $user = Auth::user();
+        if (!$user) {
+            return $this->sendError('Unauthenticated', [], 401);
+        }
+        if (StaffIdentityResolver::isSuperAdmin($user)) {
+            return null;
+        }
+        if (class_exists(\App\Services\Platform\PermissionResolverService::class)
+            && app(\App\Services\Platform\PermissionResolverService::class)->userHasPermission($user, $permission, $companyId)) {
+            return null;
+        }
+        return $this->sendError('Forbidden: insufficient HRM permission.', [], 403);
+    }
+
     /**
      * Retrieve current company/branch geofence configuration and all zones.
      */
     public function getGeofenceConfig(Request $request): JsonResponse
     {
         $companyId = $this->resolveActiveCompanyId($request);
-        $branchId = $request->filled('branch_id') ? (int) $request->query('branch_id') : null;
+        $branchId = $this->resolveBranchIdFromRequest($request);
         $service = app(GeofenceAttendanceService::class);
         $config = $service->getConfig($companyId, $branchId);
         $config['can_manage'] = $service->canUserManageGeofence(Auth::user(), $companyId);
@@ -207,7 +236,7 @@ class HrmApiController extends BaseApiController
         $employeeId = $employee?->id ?? 1;
         $today = date('Y-m-d');
 
-        $branchId = $request->filled('branch_id') ? (int) $request->query('branch_id') : null;
+        $branchId = $this->resolveBranchIdFromRequest($request);
         $isMockGps = filter_var($request->query('is_mock_gps', false), FILTER_VALIDATE_BOOLEAN);
         $service = app(GeofenceAttendanceService::class);
         $geofence = $service->getConfig($companyId, $branchId);
@@ -360,7 +389,7 @@ class HrmApiController extends BaseApiController
         $today = date('Y-m-d');
         $nowTime = date('H:i:s');
 
-        $branchId = $request->filled('branch_id') ? (int) $request->input('branch_id') : null;
+        $branchId = $this->resolveBranchIdFromRequest($request);
         $isMockGps = filter_var($request->input('is_mock_gps', false), FILTER_VALIDATE_BOOLEAN);
         $service = app(GeofenceAttendanceService::class);
         $geofence = $service->getConfig($companyId, $branchId);
@@ -728,7 +757,10 @@ class HrmApiController extends BaseApiController
         $userId = Auth::id();
         $companyId = $this->resolveActiveCompanyId($request);
         $user = Auth::user();
-        $isAdminOrManager = $user && ((int) $user->role_id === 1 || in_array(strtolower($user->name ?? ''), ['admin', 'manager', 'superuser'], true));
+        $isAdminOrManager = $user && (
+            StaffIdentityResolver::isSuperAdmin($user)
+            || app(\App\Services\Platform\PermissionResolverService::class)->userHasPermission($user, 'leave-approve', $companyId)
+        );
         $employee = Employee::where('user_id', $userId)->first();
 
         $query = Leave::with(['employee:id,name', 'leaveType:id,name'])
@@ -842,6 +874,9 @@ class HrmApiController extends BaseApiController
     private function decideLeave(Request $request, int $id, int $status, string $message): JsonResponse
     {
         $companyId = $this->resolveActiveCompanyId($request);
+        if ($denied = $this->denyUnlessHrmPermission($companyId, 'leave-approve')) {
+            return $denied;
+        }
         $leave = Leave::with(['employee:id,name', 'leaveType:id,name'])
             ->where(function ($q) use ($companyId) {
                 $q->where('company_id', $companyId)->orWhereNull('company_id');
@@ -904,6 +939,9 @@ class HrmApiController extends BaseApiController
     public function storeDriver(Request $request): JsonResponse
     {
         $companyId = $this->resolveActiveCompanyId($request);
+        if ($denied = $this->denyUnlessHrmPermission($companyId, 'employees-add')) {
+            return $denied;
+        }
         $validator = Validator::make($request->all(), [
             'name' => 'required|string|max:150',
             'phone' => 'required|string|max:50',
@@ -951,6 +989,9 @@ class HrmApiController extends BaseApiController
     public function updateDriver(Request $request, int $id): JsonResponse
     {
         $companyId = $this->resolveActiveCompanyId($request);
+        if ($denied = $this->denyUnlessHrmPermission($companyId, 'employees-add')) {
+            return $denied;
+        }
         $employee = Employee::withoutGlobalScopes()->where('company_id', $companyId)->findOrFail($id);
 
         $validator = Validator::make($request->all(), [
@@ -1040,6 +1081,9 @@ class HrmApiController extends BaseApiController
     public function storeEmployee(Request $request): JsonResponse
     {
         $companyId = $this->resolveActiveCompanyId($request);
+        if ($denied = $this->denyUnlessHrmPermission($companyId, 'employees-add')) {
+            return $denied;
+        }
         $validator = Validator::make($request->all(), [
             'name' => 'required|string|max:150',
             'phone' => 'required|string|max:50',
@@ -1083,6 +1127,9 @@ class HrmApiController extends BaseApiController
     public function updateEmployee(Request $request, int $id): JsonResponse
     {
         $companyId = $this->resolveActiveCompanyId($request);
+        if ($denied = $this->denyUnlessHrmPermission($companyId, 'employees-add')) {
+            return $denied;
+        }
         $employee = Employee::withoutGlobalScopes()
             ->where('company_id', $companyId)
             ->findOrFail($id);
@@ -1372,6 +1419,9 @@ class HrmApiController extends BaseApiController
     public function storePayroll(Request $request): JsonResponse
     {
         $companyId = $this->resolveActiveCompanyId($request);
+        if ($denied = $this->denyUnlessHrmPermission($companyId, 'payroll')) {
+            return $denied;
+        }
         $previewResp = $this->calculatePayrollPreview($request);
         $previewData = json_decode($previewResp->getContent(), true);
 
@@ -1490,6 +1540,9 @@ class HrmApiController extends BaseApiController
     public function storeEmployeeTransaction(Request $request): JsonResponse
     {
         $companyId = $this->resolveActiveCompanyId($request);
+        if ($denied = $this->denyUnlessHrmPermission($companyId, 'payroll')) {
+            return $denied;
+        }
         $validator = Validator::make($request->all(), [
             'employee_id' => 'required|integer',
             'amount' => 'required|numeric|min:0.01',
@@ -1570,7 +1623,7 @@ class HrmApiController extends BaseApiController
     public function attendanceDelegates(Request $request): JsonResponse
     {
         $companyId = $this->resolveActiveCompanyId($request);
-        $branchId = $request->filled('branch_id') ? (int) $request->query('branch_id') : null;
+        $branchId = $this->resolveBranchIdFromRequest($request);
         $service = app(GeofenceAttendanceService::class);
 
         $delegates = $service->getDelegates($companyId, $branchId);
@@ -1653,7 +1706,7 @@ class HrmApiController extends BaseApiController
     public function attendanceRoster(Request $request): JsonResponse
     {
         $companyId = $this->resolveActiveCompanyId($request);
-        $branchId = $request->filled('branch_id') ? (int) $request->query('branch_id') : null;
+        $branchId = $this->resolveBranchIdFromRequest($request);
         $service = app(GeofenceAttendanceService::class);
         if (! $service->canUserTakeTeamAttendance(Auth::user(), $companyId, $branchId)) {
             return $this->sendError('You are not authorized to take team attendance.', [], 403);
@@ -1682,7 +1735,7 @@ class HrmApiController extends BaseApiController
     public function bulkMarkAttendance(Request $request): JsonResponse
     {
         $companyId = $this->resolveActiveCompanyId($request);
-        $branchId = $request->filled('branch_id') ? (int) $request->input('branch_id') : null;
+        $branchId = $this->resolveBranchIdFromRequest($request);
         $service = app(GeofenceAttendanceService::class);
         if (! $service->canUserTakeTeamAttendance(Auth::user(), $companyId, $branchId)) {
             return $this->sendError('You are not authorized to mark team attendance.', [], 403);
@@ -1791,7 +1844,7 @@ class HrmApiController extends BaseApiController
         }
 
         $companyId = $this->resolveActiveCompanyId($request);
-        $branchId = $request->filled('branch_id') ? (int) $request->input('branch_id') : null;
+        $branchId = $this->resolveBranchIdFromRequest($request);
         $res = app(GeofenceAttendanceService::class)->processGeofenceHeartbeat(
             $user,
             $companyId,
@@ -1810,7 +1863,7 @@ class HrmApiController extends BaseApiController
     public function dailySummary(Request $request): JsonResponse
     {
         $companyId = $this->resolveActiveCompanyId($request);
-        $branchId = $request->filled('branch_id') ? (int) $request->query('branch_id') : null;
+        $branchId = $this->resolveBranchIdFromRequest($request);
         $date = $request->filled('date')
             ? date('Y-m-d', strtotime((string) $request->query('date')))
             : now()->toDateString();

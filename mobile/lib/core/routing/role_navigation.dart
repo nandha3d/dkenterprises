@@ -176,6 +176,44 @@ List<RoleNavTab> navTabsForRole(RippleRole role) {
           tooltip: 'Profile & Attendance',
         ),
       ],
+    RippleRole.staff => const [
+        RoleNavTab(
+          route: '/home',
+          icon: Icons.home_outlined,
+          activeIcon: Icons.home_rounded,
+          label: 'Home',
+          tooltip: 'Operations Home',
+        ),
+        RoleNavTab(
+          route: '/tasks',
+          icon: Icons.assignment_outlined,
+          activeIcon: Icons.assignment_rounded,
+          label: 'Tasks',
+          tooltip: 'Assigned Tasks',
+        ),
+        RoleNavTab(
+          route: '',
+          icon: Icons.add_rounded,
+          activeIcon: Icons.add_rounded,
+          label: 'Add',
+          tooltip: 'Quick Actions (+)',
+          isCenterAction: true,
+        ),
+        RoleNavTab(
+          route: '/customers',
+          icon: Icons.people_outline_rounded,
+          activeIcon: Icons.people_rounded,
+          label: 'Customers',
+          tooltip: 'Customer Directory',
+        ),
+        RoleNavTab(
+          route: '/profile',
+          icon: Icons.person_outline_rounded,
+          activeIcon: Icons.person_rounded,
+          label: 'Me',
+          tooltip: 'Profile & Attendance',
+        ),
+      ],
   };
 }
 

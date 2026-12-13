@@ -75,11 +75,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
 
       final rippleRole = resolveRippleRole(
         role: authState.user?.role,
+        roleId: authState.user?.roleId,
+        isSuperAdmin: authState.isSuperAdmin,
         username: authState.user?.username,
         email: authState.user?.email,
         roles: authState.roles,
       );
-      final isStaffOrDriver = rippleRole != RippleRole.admin;
+      final isStaffOrDriver = rippleRole != RippleRole.admin && !authState.isSuperAdmin;
 
       if (isLoggingIn) {
         if (isStaffOrDriver) return '/home';
@@ -95,15 +97,19 @@ final appRouterProvider = Provider<GoRouter>((ref) {
 
       final path = state.uri.path;
       if (isStaffOrDriver) {
-        if (path.startsWith('/accounting/books') && rippleRole != RippleRole.cafe) {
+        if (path.startsWith('/accounting/books') &&
+            rippleRole != RippleRole.cafe &&
+            !authState.canRead('accounting')) {
           return '/home';
         }
-        if (path.startsWith('/reports') ||
-            path.startsWith('/purchases') ||
-            path.startsWith('/products') ||
+        if ((path.startsWith('/reports') && !authState.canRead('reports')) ||
+            (path.startsWith('/purchases') && !authState.canRead('inventory')) ||
+            (path.startsWith('/products') && !authState.canRead('inventory')) ||
             path.startsWith('/trade') ||
             path.startsWith('/money') ||
-            path.startsWith('/modules')) {
+            path.startsWith('/modules') ||
+            (path.startsWith('/settings') && !authState.canWrite('settings')) ||
+            (path.startsWith('/hrm/roles') && !authState.canWrite('users_roles'))) {
           return '/home';
         }
 
@@ -331,7 +337,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/accounting/collect',
-        builder: (context, state) => const PaymentCollectionScreen(),
+        builder: (context, state) => PaymentCollectionScreen(
+          initialCustomerId: int.tryParse(state.uri.queryParameters['customer_id'] ?? ''),
+        ),
       ),
       GoRoute(
         path: '/expenses/new',

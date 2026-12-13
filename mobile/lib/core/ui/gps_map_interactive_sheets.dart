@@ -2388,8 +2388,15 @@ class _CustomerFullDetailsSheetState
                           ),
                         if (dueAmt > 0.01)
                           FilledButton.icon(
-                            onPressed: () =>
-                                _safePush(ctx, '/accounting/collect'),
+                            onPressed: () {
+                              final cid = int.tryParse(_customer['id']?.toString() ?? '');
+                              _safePush(
+                                ctx,
+                                cid != null && cid > 0
+                                    ? '/accounting/collect?customer_id=$cid'
+                                    : '/accounting/collect',
+                              );
+                            },
                             style: FilledButton.styleFrom(
                               backgroundColor: statusColor,
                               foregroundColor: Colors.white,

@@ -77,13 +77,16 @@ class StaffIdentityResolver
 
     public static function resolveUserRoles(object $user): array
     {
-        if (method_exists($user, 'roles')) {
-            $roles = $user->roles->pluck('name')->values()->all();
-        } else {
-            $roles = [];
+        $roles = [];
+        if (method_exists($user, 'roles') && Schema::hasTable('model_has_roles') && Schema::hasTable('roles')) {
+            try {
+                $roles = $user->roles->pluck('name')->values()->all();
+            } catch (\Throwable $e) {
+                $roles = [];
+            }
         }
 
-        if (empty($roles) && !empty($user->role_id)) {
+        if (empty($roles) && !empty($user->role_id) && Schema::hasTable('roles')) {
             $roleName = DB::table('roles')->where('id', $user->role_id)->value('name');
             if ($roleName) {
                 $roles[] = $roleName;
@@ -93,21 +96,22 @@ class StaffIdentityResolver
         return $roles;
     }
 
+    private static function normalizeRoleToken(string $value): string
+    {
+        return strtolower(str_replace([' ', '_', '-'], '', trim($value)));
+    }
+
     public static function isSuperAdmin(?object $user, array $roles = []): bool
     {
         if (!$user) {
             return false;
         }
         $roles = empty($roles) ? self::resolveUserRoles($user) : $roles;
-        if ((int) ($user->role_id ?? 0) === 1) {
-            return true;
-        }
-        $nameLower = strtolower(trim((string) ($user->name ?? '')));
-        if (in_array($nameLower, ['admin', 'superadmin', 'super_admin', 'owner'], true)) {
+        if (in_array((int) ($user->role_id ?? 0), [1, 2], true)) {
             return true;
         }
         foreach ($roles as $r) {
-            if (in_array(strtolower(trim((string) $r)), ['admin', 'superadmin', 'super_admin', 'owner'], true)) {
+            if (in_array(self::normalizeRoleToken((string) $r), ['admin', 'superadmin', 'owner', 'administrator'], true)) {
                 return true;
             }
         }
@@ -127,16 +131,15 @@ class StaffIdentityResolver
         $userNameLower = strtolower(trim((string) ($user->name ?? '')));
 
         $slug = match ($userNameLower) {
-            'admin', 'superadmin', 'super_admin' => 'superAdmin',
             'driver', 'delivery_driver', 'can_driver' => 'deliveryDriver',
             'tanker_driver', 'tanker' => 'tankerDriver',
             'cashier' => 'cashier',
             'agent', 'field_agent' => 'fieldAgent',
-            default => match ($primaryRole) {
-                'admin', 'superadmin', 'super_admin', 'owner' => 'superAdmin',
-                'delivery driver', 'deliverydriver', 'delivery_driver', 'driver', 'can driver', 'candriver', 'can_driver', 'truck driver', 'truckdriver', 'truck_driver', 'auto driver', 'autodriver', 'auto_driver' => 'deliveryDriver',
-                'tanker driver', 'tankerdriver', 'tanker_driver' => 'tankerDriver',
-                'field agent', 'fieldagent', 'field_agent', 'agent', 'incharge' => 'fieldAgent',
+            default => match (self::normalizeRoleToken($primaryRole)) {
+                'admin', 'superadmin', 'owner', 'administrator' => 'superAdmin',
+                'deliverydriver', 'driver', 'candriver', 'truckdriver', 'autodriver' => 'deliveryDriver',
+                'tankerdriver' => 'tankerDriver',
+                'fieldagent', 'agent', 'incharge' => 'fieldAgent',
                 'cashier' => 'cashier',
                 default => $isSuperAdmin ? 'superAdmin' : 'staff',
             },
@@ -147,11 +150,11 @@ class StaffIdentityResolver
 
     public static function normalizeRoleSlug(string $slug): string
     {
-        return match (strtolower(trim($slug))) {
-            'deliverydriver', 'delivery_driver', 'driver', 'candriver', 'can_driver', 'truckdriver', 'truck_driver', 'autodriver', 'auto_driver' => 'deliveryDriver',
-            'tankerdriver', 'tanker_driver', 'tanker' => 'tankerDriver',
-            'fieldagent', 'field_agent', 'agent' => 'fieldAgent',
-            'superadmin', 'super_admin', 'admin' => 'superAdmin',
+        return match (self::normalizeRoleToken($slug)) {
+            'deliverydriver', 'driver', 'candriver', 'truckdriver', 'autodriver' => 'deliveryDriver',
+            'tankerdriver', 'tanker' => 'tankerDriver',
+            'fieldagent', 'agent' => 'fieldAgent',
+            'superadmin', 'admin', 'owner', 'administrator' => 'superAdmin',
             'cashier' => 'cashier',
             default => $slug,
         };
@@ -276,12 +279,7 @@ class StaffIdentityResolver
             return [(int) $primary->id];
         }
 
-        $firstActiveId = DB::table('companies')
-            ->where('status', 'active')
-            ->orderBy('id')
-            ->value('id');
-
-        return [$firstActiveId ? (int) $firstActiveId : 1];
+        return [];
     }
 
     public static function resolveLockedCompanyId(object $user, ?int $requestedCompanyId = null, ?string $roleSlug = null): int
@@ -307,7 +305,7 @@ class StaffIdentityResolver
             return $requestedCompanyId;
         }
 
-        return (int) ($allowed[0] ?? 1);
+        return (int) ($allowed[0] ?? 0);
     }
 
     /**
@@ -319,11 +317,10 @@ class StaffIdentityResolver
             return $companies;
         }
         $allowedIds = self::resolveAllowedCompanyIds($user, $roleSlug);
-        $filtered = $companies->filter(function ($c) use ($allowedIds) {
+        return $companies->filter(function ($c) use ($allowedIds) {
             $id = is_array($c) ? (int) ($c['id'] ?? 0) : (int) ($c->id ?? 0);
             return in_array($id, $allowedIds, true);
         })->values();
-        return $filtered->isNotEmpty() ? $filtered : $companies->take(1)->values();
     }
 
     /**

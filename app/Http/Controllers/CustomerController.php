@@ -158,17 +158,22 @@ class CustomerController extends Controller
                                         ['sales.payment_status', '!=', 4]
                                     ])
                                     ->sum('returns.grand_total');
-                $saleData = DB::table('sales')
+                $saleQuery = DB::table('sales')
                             ->whereNull('sales.deleted_at')
                             ->where([
                                 ['customer_id', $customer->id],
                                 ['payment_status', '!=', 4]
-                            ])
-                            ->whereNull('sales.deleted_at')
-                            ->selectRaw('SUM(grand_total) as grand_total,SUM(paid_amount) as paid_amount')
+                            ]);
+                if (\Illuminate\Support\Facades\Schema::hasColumn('sales', 'reversed_at')) {
+                    $saleQuery->whereNull('sales.reversed_at');
+                }
+                $saleData = $saleQuery
+                            ->selectRaw('SUM(grand_total) as grand_total, SUM(paid_amount) as paid_amount')
                             ->first();
 
-                $total_due = number_format($saleData->grand_total - $returned_amount - $saleData->paid_amount, 2);
+                $openingBalance = (float) ($customer->opening_balance ?? 0);
+                $rawDue = round($openingBalance + (float) ($saleData->grand_total ?? 0) - (float) $returned_amount - (float) ($saleData->paid_amount ?? 0), 2);
+                $total_due = number_format(max(0.0, $rawDue), 2);
                 $nestedData['total_due'] = $total_due;
                 //fetching custom fields data
                 foreach($field_names as $field_name) {
@@ -204,7 +209,7 @@ class CustomerController extends Controller
                         </li>';
                     }
 
-                    if ($total_due > 0) {
+                    if ($rawDue > 0.009) {
                         $nestedData['options'] .=
                             '<li>
                                 <button type="button" data-id="'.$customer->id.'" class="clear-due btn btn-link" data-toggle="modal" data-target="#clearDueModal" ><i class="dripicons-brush"></i>'.__('db.Clear Due').'</button>
@@ -621,7 +626,11 @@ class CustomerController extends Controller
             ];
         });
 
-        $payments = Payment::where('user_id', $id)->get()->map(function ($p) {
+        $payments = Payment::join('sales', 'payments.sale_id', '=', 'sales.id')
+            ->where('sales.customer_id', $id)
+            ->select('payments.*')
+            ->get()
+            ->map(function ($p) {
             return [
                 'date' => $p->created_at->format('Y-m-d'),
                 'type' => 'Payment',

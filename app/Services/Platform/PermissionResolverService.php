@@ -131,9 +131,24 @@ class PermissionResolverService
         app(PermissionRegistrar::class)->forgetCachedPermissions();
     }
 
+    private function resolveContextCompanyId(?int $companyId = null): ?int
+    {
+        if ($companyId !== null && $companyId > 0) {
+            return $companyId;
+        }
+        $reqContext = request()->attributes->get(CompanyContext::class);
+        if ($reqContext instanceof CompanyContext && $reqContext->companyId > 0) {
+            return $reqContext->companyId;
+        }
+        if (request()->hasSession() && session('company_id')) {
+            return (int) session('company_id');
+        }
+        return null;
+    }
+
     public function resolveEffectiveRoleId(User $user, ?int $companyId = null): ?int
     {
-        $resolvedCompanyId = $companyId ?? (session('active_company_id') ? (int) session('active_company_id') : null);
+        $resolvedCompanyId = $this->resolveContextCompanyId($companyId);
         if ($resolvedCompanyId && Schema::hasTable('company_user') && Schema::hasColumn('company_user', 'role_id_override')) {
             $override = DB::table('company_user')
                 ->where('company_id', $resolvedCompanyId)
@@ -208,7 +223,7 @@ class PermissionResolverService
         $permSet = array_fill_keys($base, true);
 
         if (Schema::hasTable('user_permission_overrides')) {
-            $resolvedCompanyId = $companyId ?? (session('active_company_id') ? (int) session('active_company_id') : null);
+            $resolvedCompanyId = $this->resolveContextCompanyId($companyId);
             $overrides = DB::table('user_permission_overrides as uo')
                 ->join('permissions as p', 'p.id', '=', 'uo.permission_id')
                 ->where('uo.user_id', $user->id)

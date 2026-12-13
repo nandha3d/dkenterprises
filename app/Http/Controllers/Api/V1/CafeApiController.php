@@ -26,6 +26,7 @@ class CafeApiController extends BaseApiController
     {
         $context = $request->attributes->get(\App\Services\Platform\CompanyContext::class);
         $companyId = $context?->companyId ?? ($request->header('X-Company-ID') ? (int) $request->header('X-Company-ID') : null);
+        $branchId = $context?->branchId ?? ($request->header('X-Branch-ID') ? (int) $request->header('X-Branch-ID') : null);
 
         $productsQuery = Product::where('is_active', true)
             ->select('id', 'name', 'code', 'price', 'category_id', 'image');
@@ -37,6 +38,28 @@ class CafeApiController extends BaseApiController
         }
 
         $products = $productsQuery->take(100)->get();
+
+        if ($companyId && $branchId && \Illuminate\Support\Facades\Schema::hasTable('warehouses') && \Illuminate\Support\Facades\Schema::hasTable('product_warehouse')) {
+            $whIds = DB::table('warehouses')
+                ->where('company_id', $companyId)
+                ->where('is_active', 1)
+                ->where('branch_id', $branchId)
+                ->pluck('id')
+                ->all();
+            if ($whIds !== [] && $products->isNotEmpty()) {
+                $stockMap = DB::table('product_warehouse')
+                    ->whereIn('warehouse_id', $whIds)
+                    ->whereIn('product_id', $products->pluck('id')->all())
+                    ->selectRaw('product_id, COALESCE(SUM(qty), 0) as qty')
+                    ->groupBy('product_id')
+                    ->pluck('qty', 'product_id')
+                    ->all();
+                $products = $products->map(function ($p) use ($stockMap) {
+                    $p->qty = round((float) ($stockMap[$p->id] ?? 0.0), 2);
+                    return $p;
+                });
+            }
+        }
 
         $categoriesQuery = DB::table('categories')->where('is_active', true)->select('id', 'name');
         if ($companyId) {

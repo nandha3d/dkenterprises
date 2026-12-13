@@ -36,14 +36,18 @@ class _ModuleLauncherScreenState extends ConsumerState<ModuleLauncherScreen> {
 
     final industry = authState.activeCompany?.industry ?? '';
 
-    final user = authState.user;
-    final role = (user?.role ?? '').toLowerCase();
-    final username = (user?.username ?? user?.name ?? '').toLowerCase();
+    final rippleRole = ref.watch(activeRippleRoleProvider);
+    final driverFlavor = ref.watch(activeDriverFlavorProvider);
 
-    final isTankerDriver = role == 'tankerdriver' || username == 'tanker_driver' || username == 'tanker';
-    final isDeliveryDriver = role == 'deliverydriver' || role == 'driver' || username == 'driver';
-    final isCashier = role == 'cashier' || username == 'cashier';
-    final isFieldAgent = role == 'fieldagent' || role == 'agent' || username == 'agent';
+    final isTankerDriver = !authState.isSuperAdmin &&
+        rippleRole == RippleRole.driver &&
+        driverFlavor == RippleDriverFlavor.tanker;
+    final isDeliveryDriver = !authState.isSuperAdmin &&
+        rippleRole == RippleRole.driver &&
+        driverFlavor != RippleDriverFlavor.tanker;
+    final isCashier = !authState.isSuperAdmin && rippleRole == RippleRole.cafe;
+    final isFieldAgent = !authState.isSuperAdmin &&
+        (rippleRole == RippleRole.fieldAgent || rippleRole == RippleRole.staff);
 
     final allCategories = <_ModuleCategory>[];
 

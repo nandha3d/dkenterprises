@@ -145,6 +145,11 @@ class AuthNotifier extends StateNotifier<AuthState> {
         return false;
       }
 
+      final loginIsSuperAdmin = data['is_super_admin'] == true ||
+          data['is_super_admin'] == 1 ||
+          (loginUser?.isSuperAdminFlag ?? false) ||
+          (loginUser?.roleId != null && loginUser!.roleId! <= 2);
+
       // Transient /me failure: still complete login cleanly using /mobile/login payload.
       state = AuthState(
         isAuthenticated: true,
@@ -157,6 +162,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
         activeCompany: initialContext.company,
         activeBranch: initialContext.branch,
         activeFinancialYear: initialContext.fy,
+        isSuperAdminFlag: loginIsSuperAdmin,
         errorMessage: null,
       );
       return true;
@@ -345,6 +351,14 @@ class AuthNotifier extends StateNotifier<AuthState> {
       );
     }
 
+    final meIsSuperAdmin = data['is_super_admin'] == true ||
+        data['is_super_admin'] == 1 ||
+        userJson['is_super_admin'] == true ||
+        userJson['is_super_admin'] == 1 ||
+        (user?.isSuperAdminFlag ?? false) ||
+        (user?.roleId != null && user!.roleId! <= 2) ||
+        effectivePermissions.contains('*');
+
     state = state.copyWith(
       isAuthenticated: true,
       isLoading: false,
@@ -358,6 +372,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       activeFinancialYear: ctx.fy,
       activeModules: activeModules,
       capabilities: capabilities,
+      isSuperAdminFlag: meIsSuperAdmin,
       errorMessage: null,
     );
   }

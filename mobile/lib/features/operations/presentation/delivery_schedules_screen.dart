@@ -50,12 +50,7 @@ class _DeliverySchedulesScreenState
 
   bool get _isSuperAdmin {
     final auth = ref.read(authNotifierProvider);
-    final role = (auth.user?.role ?? '').toLowerCase();
-    return role == 'superadmin' ||
-        role == 'super_admin' ||
-        role == 'admin' ||
-        role == 'owner' ||
-        auth.roles.any((r) => const {'superadmin', 'super_admin', 'admin', 'owner'}.contains(r.toLowerCase()));
+    return auth.isSuperAdmin;
   }
 
   Future<void> _loadSchedules() async {

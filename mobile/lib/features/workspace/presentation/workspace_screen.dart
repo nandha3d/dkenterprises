@@ -102,7 +102,10 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
 
     final apiClient = ref.read(apiClientProvider);
     final db = ref.read(localDatabaseProvider);
-    const cacheKey = 'group_workspace_insights';
+    final authState = ref.read(authNotifierProvider);
+    final branchId = authState.activeBranch?.id ?? 0;
+    final fyId = authState.activeFinancialYear?.id ?? 0;
+    final cacheKey = 'group_workspace_insights_b${branchId}_fy${fyId}_d$_selectedChartDays';
 
     // 1. Check local cache first
     try {
@@ -121,7 +124,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
       final result = await apiClient.get(
         '${ApiEndpoints.workspace}?days=$_selectedChartDays',
         fromJson: (data) => data as Map<String, dynamic>,
-      ).timeout(const Duration(seconds: 8));
+      ).timeout(const Duration(seconds: 15));
 
       if (!mounted) return;
 
@@ -177,6 +180,15 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<AuthState>(authNotifierProvider, (previous, next) {
+      if (previous?.activeCompany?.id != next.activeCompany?.id ||
+          previous?.activeBranch?.id != next.activeBranch?.id ||
+          previous?.activeFinancialYear?.id != next.activeFinancialYear?.id) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _loadWorkspaceData();
+        });
+      }
+    });
     final authState = ref.watch(authNotifierProvider);
     final themeNotifier = ref.read(themeModeProvider.notifier);
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -1824,7 +1836,67 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
     required Color mutedCol,
     required bool isDark,
   }) {
-    return Row(
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () {
+          showModalBottomSheet(
+            context: context,
+            backgroundColor: Colors.transparent,
+            builder: (ctx) => Container(
+              decoration: BoxDecoration(
+                color: isDark ? AppColors.darkCard : AppColors.lightCard,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+              ),
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(icon, color: color, size: 22),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(name, style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w800, color: textCol)),
+                      ),
+                      Text(pct, style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w900, color: color)),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(subtitle, style: GoogleFonts.inter(fontSize: 12, color: mutedCol)),
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('Turnover Share', style: GoogleFonts.inter(fontSize: 12.5, color: mutedCol)),
+                      AmountText(
+                        amount: amount,
+                        style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w900, color: textCol),
+                      ),
+                    ],
+                  ),
+                  if (sparkline.length >= 2) ...[
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      height: 44,
+                      width: double.infinity,
+                      child: SparklineChart(
+                        data: sparkline,
+                        lineColor: color,
+                        height: 44,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+          child: Row(
       children: [
         Container(
           padding: const EdgeInsets.all(7),
@@ -1886,6 +1958,9 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
           ],
         ),
       ],
+    ),
+        ),
+      ),
     );
   }
 

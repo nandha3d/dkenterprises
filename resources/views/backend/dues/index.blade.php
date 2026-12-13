@@ -900,7 +900,7 @@ body.dark-mode .btn-voucher-print:hover {
             <div>
                 <div class="due-kpi-title">Active Outstanding Due</div>
                 <div class="due-kpi-num text-purple" id="kpi-total-due">
-                    {{ $generalSetting->currency ?? '₹' }} {{ number_format($totalDue, 2) }}
+                    {{ $currencySymbol ?? '₹' }} {{ number_format($totalDue, 2) }}
                 </div>
             </div>
             <div class="text-primary font-weight-bold u-fs-20px">
@@ -912,7 +912,7 @@ body.dark-mode .btn-voucher-print:hover {
             <div>
                 <div class="due-kpi-title">Overdue Amount</div>
                 <div class="due-kpi-num text-danger" id="kpi-total-overdue">
-                    {{ $generalSetting->currency ?? '₹' }} {{ number_format($totalOverdue, 2) }}
+                    {{ $currencySymbol ?? '₹' }} {{ number_format($totalOverdue, 2) }}
                 </div>
             </div>
             <div class="text-danger font-weight-bold u-fs-20px">
@@ -1064,7 +1064,7 @@ body.dark-mode .btn-voucher-print:hover {
                                     </td>
                                     <td class="text-right">{{ number_format($r->billed_amt, 2) }}</td>
                                     <td class="text-right text-muted">{{ number_format($r->paid_amt, 2) }}</td>
-                                    <td class="text-right font-weight-bold text-danger">
+                                    <td class="text-right font-weight-bold text-danger due-amt">
                                         {{ number_format($r->due_amt, 2) }}
                                     </td>
                                     <td class="text-center" onclick="event.stopPropagation()">
@@ -1355,7 +1355,7 @@ body.dark-mode .btn-voucher-print:hover {
                                 {{ $hp->payment_note ?: '—' }}
                             </td>
                             <td class="text-right font-weight-bold text-success u-fs-14px">
-                                {{ $generalSetting->currency ?? '₹' }} {{ number_format($hp->amount, 2) }}
+                                {{ $currencySymbol ?? '₹' }} {{ number_format($hp->amount, 2) }}
                             </td>
                             <td class="text-center">
                                 <a href="{{ route('bill-payments.show', $hp->id) }}" target="_blank" class="btn-voucher-print" title="View &amp; Print Voucher">

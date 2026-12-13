@@ -1212,7 +1212,9 @@ class _TasksScreenState extends ConsumerState<TasksScreen>
             final name = stop['name']?.toString() ?? 'Customer';
             final address = (stop['address'] ?? stop['city'])?.toString() ?? 'Route Beat';
             final cans = stop['total_cans_held'] ?? stop['daily_avg_cans'] ?? 10;
-            final due = stop['outstanding_due'] != null ? 'Ã¢â€šÂ¹${stop['outstanding_due']}' : null;
+            final rawDue = stop['due_amount'] ?? stop['outstanding_due'] ?? stop['balance'];
+            final dueVal = double.tryParse(rawDue?.toString() ?? '');
+            final due = (dueVal != null && dueVal > 0) ? '₹${dueVal.toStringAsFixed(dueVal == dueVal.roundToDouble() ? 0 : 2)}' : null;
 
             return Padding(
               padding: const EdgeInsets.only(bottom: 10),

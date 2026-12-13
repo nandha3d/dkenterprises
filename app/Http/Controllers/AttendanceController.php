@@ -21,7 +21,6 @@ class AttendanceController extends Controller
     {
         $user = Auth::user();
         $companyId = (int) ($request->attributes->get(CompanyContext::class)?->companyId
-            ?? session('active_company_id')
             ?? session('company_id')
             ?? ($user ? StaffIdentityResolver::resolveLockedCompanyId($user) : 1));
         $geoService = app(\App\Services\Hrm\GeofenceAttendanceService::class);
@@ -91,7 +90,6 @@ class AttendanceController extends Controller
             }
 
             $companyIdForRoster = (int) ($request->attributes->get(CompanyContext::class)?->companyId
-                ?? session('active_company_id')
                 ?? session('company_id')
                 ?? ($user ? StaffIdentityResolver::resolveLockedCompanyId($user) : 1));
             $todaySummary = $canMarkTeam
@@ -267,7 +265,6 @@ class AttendanceController extends Controller
     {
         $user = Auth::user();
         $companyId = (int) ($request->attributes->get(CompanyContext::class)?->companyId
-            ?? session('active_company_id')
             ?? session('company_id')
             ?? ($user ? StaffIdentityResolver::resolveLockedCompanyId($user) : 1));
         if (! app(\App\Services\Hrm\GeofenceAttendanceService::class)->canUserTakeTeamAttendance($user, $companyId)) {

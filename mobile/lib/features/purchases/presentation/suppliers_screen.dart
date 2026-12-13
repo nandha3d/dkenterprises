@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../auth/domain/auth_models.dart';
 import '../../../core/network/api_endpoints.dart';
 import '../../../core/network/api_result.dart';
 import '../../../core/providers.dart';
@@ -20,8 +21,6 @@ class SuppliersScreen extends ConsumerStatefulWidget {
 }
 
 class _SuppliersScreenState extends ConsumerState<SuppliersScreen> {
-  static const _cacheKey = 'suppliers_directory_cache';
-
   final TextEditingController _searchCtrl = TextEditingController();
   bool _isLoading = true;
   String? _error;
@@ -48,7 +47,11 @@ class _SuppliersScreenState extends ConsumerState<SuppliersScreen> {
 
     final db = ref.read(localDatabaseProvider);
     final api = ref.read(apiClientProvider);
-    final cached = await db.getCache(_cacheKey);
+    final authState = ref.read(authNotifierProvider);
+    final companyId = authState.activeCompany?.id ?? 0;
+    final branchId = authState.activeBranch?.id ?? 0;
+    final cacheKey = 'suppliers_c${companyId}_b$branchId';
+    final cached = await db.getCache(cacheKey);
     if (cached is List && _suppliers.isEmpty && mounted) {
       setState(() {
         _suppliers = cached
@@ -75,7 +78,7 @@ class _SuppliersScreenState extends ConsumerState<SuppliersScreen> {
     );
 
     if (res is ApiSuccess<List<Map<String, dynamic>>>) {
-      await db.saveCache(_cacheKey, res.data);
+      await db.saveCache(cacheKey, res.data);
       if (mounted) {
         setState(() {
           _suppliers = res.data;
@@ -313,6 +316,17 @@ class _SuppliersScreenState extends ConsumerState<SuppliersScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<AuthState>(authNotifierProvider, (previous, next) {
+      if (previous?.activeCompany?.id != next.activeCompany?.id ||
+          previous?.activeBranch?.id != next.activeBranch?.id) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            setState(() => _suppliers = []);
+            _loadSuppliers();
+          }
+        });
+      }
+    });
     final skin = RippleSkin.of(context);
     final filtered = _filteredSuppliers;
     final regularCount = _suppliers

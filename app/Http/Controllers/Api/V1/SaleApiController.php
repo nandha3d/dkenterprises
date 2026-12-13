@@ -304,6 +304,7 @@ class SaleApiController extends BaseApiController
                 'sale_note' => 'Mobile App Sale Bill',
                 'company_id' => $companyId,
                 'branch_id' => $branchId,
+                'posted_at' => now(),
                 'created_at' => now(),
                 'updated_at' => now(),
             ];
@@ -648,6 +649,7 @@ class SaleApiController extends BaseApiController
                 'company_id' => $companyId,
                 'branch_id' => $branchId,
                 'financial_year_id' => $context->financialYearId,
+                'posted_at' => now(),
                 'created_at' => now(),
                 'updated_at' => now(),
             ];
