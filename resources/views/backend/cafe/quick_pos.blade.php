@@ -48,7 +48,7 @@
 <style>
     :root {
         --cafe-canvas: {{ $posColors['canvas_bg'] ?? '#FBF4EA' }};
-        --cafe-surface: {{ $posColors['card_bg'] ?? '#FFFFFF' }};
+        --cafe-surface: #FFFFFF;
         --cafe-surface-tonal: #F3E9DC;
         --cafe-ink: #2B1B14;
         --cafe-muted: #6E5D53;
@@ -60,11 +60,11 @@
         --pos-header-bg: {{ $posColors['header_bg'] ?? '#FFFFFF' }};
         --pos-sidebar-bg: {{ $posColors['sidebar_bg'] ?? '#FFFFFF' }};
         --pos-cart-bg: {{ $posColors['cart_bg'] ?? '#FFFFFF' }};
+        --pos-card-bg: {{ $posColors['card_bg'] ?? '#FFFFFF' }};
+        --pos-card-ink: var(--cafe-ink);
+        --pos-card-muted: var(--cafe-muted);
         --pos-card-accent: {{ $posColors['card_accent'] ?? '#C2542D' }};
     }
-    .stitch-header-bar { background: var(--pos-header-bg, #FFFFFF); }
-    .stitch-cat-rail { background: var(--pos-sidebar-bg, #FFFFFF); }
-    #pos-cart-panel { background: var(--pos-cart-bg, #FFFFFF); }
 
     .stitch-pos-shell {
         --pos-ticket-w: 36%;
@@ -268,10 +268,12 @@
         flex-direction: column;
         gap: 5px;
         padding: 6px;
-        background: var(--cafe-surface);
+        background: var(--pos-sidebar-bg, #FFFFFF) !important;
         border: 1px solid var(--cafe-hairline);
         border-radius: 16px;
     }
+    .stitch-header-bar { background: var(--pos-header-bg, #FFFFFF) !important; }
+    #pos-cart-panel { background: var(--pos-cart-bg, #FFFFFF) !important; }
 
     .stitch-cat-tab {
         width: 100%;
@@ -461,7 +463,8 @@
     }
 
     .stitch-product-card {
-        background: var(--cafe-surface);
+        background: var(--pos-card-bg, #FFFFFF);
+        color: var(--pos-card-ink, var(--cafe-ink));
         border: 1.5px solid var(--cafe-hairline);
         border-radius: 13px;
         padding: 8px 10px;
@@ -723,7 +726,8 @@
         gap: 6px;
     }
     .stitch-product-row {
-        background: var(--cafe-surface);
+        background: var(--pos-card-bg, #FFFFFF);
+        color: var(--pos-card-ink, var(--cafe-ink));
         border: 1.5px solid var(--cafe-hairline);
         border-radius: 12px;
         padding: 8px 12px;
@@ -2546,10 +2550,42 @@
         });
     }
 
+    function hexToRgbTuple(hex) {
+        if (!hex || typeof hex !== 'string') return null;
+        let clean = hex.trim().replace(/^#/, '');
+        if (clean.length === 3) {
+            clean = clean.split('').map(c => c + c).join('');
+        }
+        if (!/^[0-9a-fA-F]{6}$/.test(clean)) return null;
+        return [
+            parseInt(clean.slice(0, 2), 16),
+            parseInt(clean.slice(2, 4), 16),
+            parseInt(clean.slice(4, 6), 16),
+        ];
+    }
+
+    function hexToRgba(hex, alpha) {
+        const rgb = hexToRgbTuple(hex);
+        if (!rgb) return '';
+        return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`;
+    }
+
+    function isDarkHex(hex) {
+        const rgb = hexToRgbTuple(hex);
+        if (!rgb) return false;
+        const luma = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
+        return luma < 0.52;
+    }
+
     function applyPosColorsToDom(sections, catColorsMap, itemColorsMap) {
         const root = document.documentElement;
         if (sections.canvas_bg) root.style.setProperty('--cafe-canvas', sections.canvas_bg);
-        if (sections.card_bg) root.style.setProperty('--cafe-surface', sections.card_bg);
+        if (sections.card_bg) {
+            root.style.setProperty('--pos-card-bg', sections.card_bg);
+            const darkCard = isDarkHex(sections.card_bg);
+            root.style.setProperty('--pos-card-ink', darkCard ? '#FFFFFF' : '#2B1B14');
+            root.style.setProperty('--pos-card-muted', darkCard ? 'rgba(255,255,255,0.78)' : '#6E5D53');
+        }
         if (sections.primary_btn) {
             root.style.setProperty('--cafe-primary', sections.primary_btn);
             root.style.setProperty('--pos-card-accent', sections.primary_btn);
@@ -2562,9 +2598,10 @@
             document.querySelectorAll('#pos-category-strip .stitch-cat-tab[data-cat]').forEach(btn => {
                 const cid = btn.getAttribute('data-cat');
                 if (cid && cid !== 'all' && catColorsMap[cid] && catColorsMap[cid].bg) {
-                    btn.style.background = catColorsMap[cid].bg;
-                    btn.style.borderColor = catColorsMap[cid].bg;
-                    if (catColorsMap[cid].text) btn.style.color = catColorsMap[cid].text;
+                    const bg = catColorsMap[cid].bg;
+                    btn.style.background = hexToRgba(bg, 0.16) || bg;
+                    btn.style.borderColor = hexToRgba(bg, 0.55) || bg;
+                    btn.style.color = isDarkHex(bg) ? bg : '#2B1B14';
                 } else if (cid !== 'all') {
                     btn.style.background = '';
                     btn.style.borderColor = '';
@@ -2641,6 +2678,27 @@
     }
 
     function resetPosColorsTheme() {
+        const defaults = {
+            header_bg: '#FFFFFF',
+            sidebar_bg: '#FFFFFF',
+            canvas_bg: '#FBF4EA',
+            cart_bg: '#FFFFFF',
+            card_bg: '#FFFFFF',
+            primary_btn: '#C2542D'
+        };
+        document.querySelectorAll('.js-pos-sec-clr').forEach(inp => {
+            const k = inp.getAttribute('data-key');
+            if (k && defaults[k]) inp.value = defaults[k];
+        });
+        document.querySelectorAll('.js-pos-cat-clr').forEach(inp => { inp.value = '#F3E9DC'; });
+        document.querySelectorAll('.js-pos-item-clr').forEach(inp => { inp.value = '#FFFFFF'; });
+
+        posSectionColors = Object.assign({}, defaults);
+        posCategoryColorsMap = {};
+        catalogProducts.forEach(p => { p.pos_color_hex = null; });
+        applyPosColorsToDom(posSectionColors, {}, {});
+        renderCatalog();
+
         fetch(POS_COLORS_URL, {
             method: 'POST',
             headers: {
@@ -2649,14 +2707,6 @@
                 'X-CSRF-TOKEN': POS_CSRF
             },
             body: JSON.stringify({ reset: true })
-        })
-        .then(r => r.json())
-        .then(() => {
-            posSectionColors = { header_bg: '#FFFFFF', sidebar_bg: '#FFFFFF', canvas_bg: '#FBF4EA', cart_bg: '#FFFFFF', card_bg: '#FFFFFF', primary_btn: '#C2542D' };
-            posCategoryColorsMap = {};
-            catalogProducts.forEach(p => { p.pos_color_hex = null; });
-            applyPosColorsToDom(posSectionColors, {}, {});
-            renderCatalog();
         }).catch(() => {});
     }
 
@@ -2981,29 +3031,39 @@
             const price = tierPrice(item);
             const catClr = posCategoryColorsMap[String(item.category_id)]?.bg || '';
             const cardTint = item.pos_color_hex || catClr || '';
-            const cardStyle = cardTint ? `style="border-color:${cardTint};box-shadow:inset 3px 0 0 ${cardTint};"` : '';
+            const bgTint = cardTint ? hexToRgba(cardTint, qty > 0 ? 0.20 : 0.12) : '';
+            const bgTintEnd = cardTint ? hexToRgba(cardTint, qty > 0 ? 0.11 : 0.05) : '';
+            const borderTint = cardTint ? hexToRgba(cardTint, qty > 0 ? 0.85 : 0.42) : '';
+            const cardStyle = cardTint
+                ? `style="background:linear-gradient(145deg, ${bgTint}, ${bgTintEnd}), var(--pos-card-bg, #FFFFFF);border-color:${borderTint};box-shadow:0 2px 8px ${hexToRgba(cardTint, 0.10)};"`
+                : '';
+            const elAccent = cardTint || 'var(--cafe-primary)';
+            const pillBg = cardTint ? hexToRgba(cardTint, 0.16) : 'var(--cafe-surface-tonal)';
+            const pillInk = cardTint ? (isDarkHex(cardTint) ? cardTint : 'var(--pos-card-ink, var(--cafe-ink))') : 'var(--pos-card-muted, var(--cafe-muted))';
+            const btnInk = cardTint && !isDarkHex(cardTint) ? '#2B1B14' : '#FFFFFF';
+            const stepBg = cardTint ? hexToRgba(cardTint, 0.15) : 'var(--cafe-surface-tonal)';
 
             if (density === 'list_rows') {
                 return `
                     <div class="stitch-product-row ${qty > 0 ? 'in-cart' : ''} ${isSoldOut ? 'sold-out' : ''}" ${cardStyle}
                          onclick="${isSoldOut ? '' : `addToCart(${item.id}, 1)`}">
                         <div class="d-flex align-items-center" style="gap:8px;min-width:0;flex:1;">
-                            ${item.code ? `<span style="font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:6px;background:var(--cafe-surface-tonal);color:var(--cafe-muted);white-space:nowrap;">${item.code}</span>` : ''}
-                            <span style="font-weight:800;font-size:13.5px;color:var(--cafe-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${item.name}</span>
-                            <span style="font-size:10.5px;font-weight:700;color:var(--cafe-muted);white-space:nowrap;">
+                            ${item.code ? `<span style="font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:6px;background:${pillBg};color:${pillInk};white-space:nowrap;">${item.code}</span>` : ''}
+                            <span style="font-weight:800;font-size:13.5px;color:var(--pos-card-ink, var(--cafe-ink));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${item.name}</span>
+                            <span style="font-size:10.5px;font-weight:700;color:var(--pos-card-muted, var(--cafe-muted));white-space:nowrap;">
                                 ${isSoldOut ? 'Sold Out' : (item.type === 'service' ? 'Prep' : `${stock.toFixed(0)} left`)}
                             </span>
                         </div>
                         <div class="d-flex align-items-center" style="gap:10px;flex-shrink:0;">
-                            <span style="font-weight:800;font-size:14.5px;color:var(--cafe-primary);">₹${price.toFixed(0)}</span>
+                            <span style="font-weight:800;font-size:14.5px;color:${elAccent};">₹${price.toFixed(0)}</span>
                             ${qty > 0 ? `
-                                <div class="stitch-stepper" onclick="event.stopPropagation();">
-                                    <button type="button" class="stitch-step-btn" onclick="addToCart(${item.id}, -1)">-</button>
+                                <div class="stitch-stepper" style="background:${stepBg};" onclick="event.stopPropagation();">
+                                    <button type="button" class="stitch-step-btn" style="color:${elAccent};" onclick="addToCart(${item.id}, -1)">-</button>
                                     <span style="font-weight:800;font-size:12px;min-width:16px;text-align:center;">${formatQty(qty)}</span>
-                                    <button type="button" class="stitch-step-btn plus" onclick="addToCart(${item.id}, 1)">+</button>
+                                    <button type="button" class="stitch-step-btn plus" style="background:${elAccent};color:${btnInk};" onclick="addToCart(${item.id}, 1)">+</button>
                                 </div>
                             ` : `
-                                <button type="button" class="stitch-step-btn plus" onclick="event.stopPropagation(); addToCart(${item.id}, 1)">+</button>
+                                <button type="button" class="stitch-step-btn plus" style="background:${elAccent};color:${btnInk};" onclick="event.stopPropagation(); addToCart(${item.id}, 1)">+</button>
                             `}
                         </div>
                     </div>
@@ -3016,24 +3076,24 @@
                 <div class="stitch-product-card ${qty > 0 ? 'in-cart' : ''} ${isSoldOut ? 'sold-out' : ''}" ${cardStyle}
                      onclick="${isSoldOut ? '' : `addToCart(${item.id}, 1)`}">
                     <div class="d-flex justify-content-between align-items-center" style="gap:4px;">
-                        <span style="font-size:${isMicro ? '9.5px' : '10px'};font-weight:700;padding:1px 6px;border-radius:999px;background:var(--cafe-surface-tonal);color:var(--cafe-muted);white-space:nowrap;">
+                        <span style="font-size:${isMicro ? '9.5px' : '10px'};font-weight:700;padding:1px 6px;border-radius:999px;background:${pillBg};color:${pillInk};white-space:nowrap;">
                             ${isSoldOut ? 'Sold Out' : (isMicro && item.code ? item.code : (item.type === 'service' ? 'Prep' : `${stock.toFixed(0)} left`))}
                         </span>
-                        ${!isMicro ? `<span style="font-size:10px;font-weight:700;color:var(--cafe-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${item.code || ''}</span>` : ''}
+                        ${!isMicro ? `<span style="font-size:10px;font-weight:700;color:var(--pos-card-muted, var(--cafe-muted));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${item.code || ''}</span>` : ''}
                     </div>
                     <div style="margin: ${isMicro ? '3px 0' : '5px 0 6px'};">
-                        <div style="font-weight:800;font-size:${isLarge ? '14.5px' : (isMicro ? '11.5px' : '12.5px')};color:var(--cafe-ink);line-height:1.2;display:-webkit-box;-webkit-line-clamp:${isMicro ? 1 : 2};-webkit-box-orient:vertical;overflow:hidden;">${item.name}</div>
+                        <div style="font-weight:800;font-size:${isLarge ? '14.5px' : (isMicro ? '11.5px' : '12.5px')};color:var(--pos-card-ink, var(--cafe-ink));line-height:1.2;display:-webkit-box;-webkit-line-clamp:${isMicro ? 1 : 2};-webkit-box-orient:vertical;overflow:hidden;">${item.name}</div>
                     </div>
                     <div class="d-flex justify-content-between align-items-center" style="gap:4px;">
-                        <span style="font-weight:800;font-size:${isLarge ? '17px' : (isMicro ? '12.5px' : '14px')};color:var(--cafe-primary);">₹${price.toFixed(0)}</span>
+                        <span style="font-weight:800;font-size:${isLarge ? '17px' : (isMicro ? '12.5px' : '14px')};color:${elAccent};">₹${price.toFixed(0)}</span>
                         ${qty > 0 ? `
-                            <div class="stitch-stepper" onclick="event.stopPropagation();">
-                                <button type="button" class="stitch-step-btn" onclick="addToCart(${item.id}, -1)">-</button>
+                            <div class="stitch-stepper" style="background:${stepBg};" onclick="event.stopPropagation();">
+                                <button type="button" class="stitch-step-btn" style="color:${elAccent};" onclick="addToCart(${item.id}, -1)">-</button>
                                 <span style="font-weight:800;font-size:12px;min-width:14px;text-align:center;">${formatQty(qty)}</span>
-                                <button type="button" class="stitch-step-btn plus" onclick="addToCart(${item.id}, 1)">+</button>
+                                <button type="button" class="stitch-step-btn plus" style="background:${elAccent};color:${btnInk};" onclick="addToCart(${item.id}, 1)">+</button>
                             </div>
                         ` : `
-                            <button type="button" class="stitch-step-btn plus" onclick="event.stopPropagation(); addToCart(${item.id}, 1)">+</button>
+                            <button type="button" class="stitch-step-btn plus" style="background:${elAccent};color:${btnInk};" onclick="event.stopPropagation(); addToCart(${item.id}, 1)">+</button>
                         `}
                     </div>
                 </div>
@@ -3708,6 +3768,7 @@
         loadBillTabs();
         applyPosUiPrefs();
         initPosPaneResizer();
+        applyPosColorsToDom(posSectionColors, posCategoryColorsMap, null);
         document.getElementById('pos-table-select')?.addEventListener('change', function () {
             updateCartSubtitle();
             snapshotActiveBillTab();

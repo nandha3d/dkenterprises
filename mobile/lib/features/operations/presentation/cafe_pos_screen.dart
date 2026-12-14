@@ -1104,8 +1104,12 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
                         );
                         setState(() {
                           _colorThemeOverride = PosColorTheme.defaults;
-                          _catColorOverrides.clear();
-                          _prodColorOverrides.clear();
+                          for (final c in categories) {
+                            _catColorOverrides[c.id] = null;
+                          }
+                          for (final p in products) {
+                            _prodColorOverrides[p.id] = null;
+                          }
                         });
                         setSheetState(() => _savingPosColors = false);
                         unawaited(ref.read(posNotifierProvider.notifier).loadBootstrap());
@@ -4615,10 +4619,21 @@ class _PosProductCard extends StatelessWidget {
     final selected = qtyInCart > 0;
     final soldOut = !product.isAvailable;
     final visual = _productVisual(skin);
-    final tileAccent = selected ? skin.primary : (customAccent ?? visual.color);
+    final elAccent = customAccent ?? (selected ? skin.primary : visual.color);
+    final tileAccent = selected ? skin.primary : elAccent;
     final baseSurface = customCardBg ?? skin.surface;
+    final darkCard = baseSurface.computeLuminance() < 0.35;
+    final cardInk = darkCard ? Colors.white : skin.ink;
+    final cardMuted = darkCard ? Colors.white70 : skin.muted;
     final radius = _isMicro ? 10.0 : (_isCompact ? 12.0 : skin.cardRadius);
     final pad = _isMicro ? 6.0 : (_isCompact ? 8.0 : (_isLarge ? 13.0 : 11.0));
+    final hasCustomTint = customAccent != null;
+    final topTintAlpha = hasCustomTint
+        ? (selected ? (isDark ? 0.26 : 0.16) : (isDark ? 0.20 : 0.11))
+        : (selected ? (isDark ? 0.16 : 0.08) : (isDark ? 0.12 : 0.06));
+    final bottomTintAlpha = hasCustomTint
+        ? (selected ? (isDark ? 0.14 : 0.08) : (isDark ? 0.10 : 0.04))
+        : 0.0;
 
     return InkWell(
       onTap: soldOut ? null : onAdd,
@@ -4634,19 +4649,22 @@ class _PosProductCard extends StatelessWidget {
               end: AlignmentDirectional.bottomEnd,
               colors: [
                 Color.alphaBlend(
-                  tileAccent.withValues(
-                    alpha: selected ? (isDark ? 0.16 : 0.08) : (isDark ? 0.12 : 0.06),
-                  ),
+                  elAccent.withValues(alpha: topTintAlpha),
                   baseSurface,
                 ),
-                baseSurface,
+                bottomTintAlpha > 0
+                    ? Color.alphaBlend(
+                        elAccent.withValues(alpha: bottomTintAlpha),
+                        baseSurface,
+                      )
+                    : baseSurface,
               ],
             ),
             borderRadius: BorderRadius.circular(radius),
             border: Border.all(
               color: selected
-                  ? skin.primary
-                  : tileAccent.withValues(alpha: isDark ? 0.24 : 0.16),
+                  ? elAccent
+                  : tileAccent.withValues(alpha: hasCustomTint ? 0.45 : (isDark ? 0.24 : 0.16)),
               width: selected ? 2 : 1,
             ),
           ),
@@ -4677,7 +4695,9 @@ class _PosProductCard extends StatelessWidget {
                         decoration: BoxDecoration(
                           color: soldOut
                               ? AppColors.danger.withValues(alpha: 0.14)
-                              : skin.surface2,
+                              : (hasCustomTint
+                                  ? elAccent.withValues(alpha: 0.16)
+                                  : (darkCard ? Colors.white.withValues(alpha: 0.14) : skin.surface2)),
                           borderRadius: BorderRadius.circular(skin.pillRadius),
                         ),
                         child: Text(
@@ -4693,7 +4713,9 @@ class _PosProductCard extends StatelessWidget {
                           style: TextStyle(
                             fontSize: _isMicro ? 9 : (_isCompact ? 9.5 : 10.5),
                             fontWeight: FontWeight.w700,
-                            color: soldOut ? AppColors.danger : skin.muted,
+                            color: soldOut
+                                ? AppColors.danger
+                                : (hasCustomTint ? elAccent : cardMuted),
                           ),
                         ),
                       ),
@@ -4704,7 +4726,7 @@ class _PosProductCard extends StatelessWidget {
                     Container(
                       padding: EdgeInsets.symmetric(horizontal: _isCompact ? 5 : 7, vertical: 2),
                       decoration: BoxDecoration(
-                        color: skin.primary,
+                        color: elAccent,
                         borderRadius: BorderRadius.circular(skin.pillRadius),
                       ),
                       child: Text(
@@ -4722,7 +4744,7 @@ class _PosProductCard extends StatelessWidget {
               Text(
                 product.name,
                 style: AppTypography.bodyMedium.copyWith(
-                  color: skin.ink,
+                  color: cardInk,
                   fontSize: _isMicro ? 11.5 : (_isLarge ? 14.5 : (_isCompact ? 12 : 13.5)),
                   height: 1.15,
                 ),
@@ -4736,7 +4758,7 @@ class _PosProductCard extends StatelessWidget {
                     Text(
                       currency.format(displayPrice),
                       style: AppTypography.numberInline.copyWith(
-                        color: skin.primary,
+                        color: elAccent,
                         fontSize: _isMicro ? 12 : (_isCompact ? 13 : 14),
                       ),
                     ),
@@ -4744,12 +4766,12 @@ class _PosProductCard extends StatelessWidget {
                       children: [
                         InkWell(
                           onTap: onDecrement,
-                          child: Icon(Icons.remove_circle_outline_rounded, size: _isMicro ? 17 : (_isCompact ? 19 : 22), color: skin.primary),
+                          child: Icon(Icons.remove_circle_outline_rounded, size: _isMicro ? 17 : (_isCompact ? 19 : 22), color: elAccent),
                         ),
                         const SizedBox(width: 4),
                         InkWell(
                           onTap: onIncrement,
-                          child: Icon(Icons.add_circle_rounded, size: _isMicro ? 17 : (_isCompact ? 19 : 22), color: skin.primary),
+                          child: Icon(Icons.add_circle_rounded, size: _isMicro ? 17 : (_isCompact ? 19 : 22), color: elAccent),
                         ),
                       ],
                     ),
@@ -4762,14 +4784,14 @@ class _PosProductCard extends StatelessWidget {
                     Text(
                       currency.format(displayPrice),
                       style: AppTypography.numberCard.copyWith(
-                        color: skin.primary,
+                        color: hasCustomTint ? elAccent : (darkCard ? Colors.white : skin.primary),
                         fontSize: _isMicro ? 12.5 : (_isLarge ? 18 : (_isCompact ? 14 : 17)),
                       ),
                     ),
                     Icon(
                       soldOut ? Icons.block_rounded : Icons.add_circle_outline_rounded,
                       size: _isMicro ? 15 : (_isCompact ? 17 : 20),
-                      color: soldOut ? AppColors.danger : skin.primary,
+                      color: soldOut ? AppColors.danger : elAccent,
                     ),
                   ],
                 ),

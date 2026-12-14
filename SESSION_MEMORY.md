@@ -1,5 +1,17 @@
 # zoloERP Pro — Persistent Session Memory & State
 
+## Active Session — 2026-12-14: POS Color Customization Scoping, Inside Tint & Reset Sync (branch main)
+
+- **Fixes Applied Across Web (`resources/views/backend/cafe/quick_pos.blade.php`) & Mobile (`mobile/lib/features/operations/presentation/cafe_pos_screen.dart`):**
+  1. **Isolated `Menu Card Background` (`card_bg`):** Separated `--cafe-surface` (`#FFFFFF`) from `--pos-card-bg` + `--pos-card-ink` + `--pos-card-muted` so Top Header Bar (`.stitch-header-bar`), Category Rail (`.stitch-cat-rail`), and Cart Panel (`#pos-cart-panel`) stay bound strictly to `--pos-header-bg`, `--pos-sidebar-bg`, and `--pos-cart-bg`, while `.stitch-product-card` / `.stitch-product-row` use `--pos-card-bg` with automatic light/dark contrast text (`isDarkHex` / `computeLuminance`). Applied `applyPosColorsToDom(posSectionColors, posCategoryColorsMap, null)` on `DOMContentLoaded`.
+  2. **Inside Fill Tint & Inner Element Theming:** Replaced border-only accent with soft inside gradient fill (`rgba` `0.12`->`0.05` / `0.20`->`0.11` on web; `Color.alphaBlend` `0.11`->`0.04` / `0.16`->`0.08` on mobile) plus matching themed inner elements (SKU/stock pills, qty badge, price text, `+`/`-` stepper buttons).
+  3. **Reset All Popup Swatch Sync:** `resetPosColorsTheme()` on web resets all `.js-pos-sec-clr`, `.js-pos-cat-clr` (`#F3E9DC`), and `.js-pos-item-clr` (`#FFFFFF`) inputs immediately; mobile `Reset All` explicitly clears category & product overrides to `null` so modal swatches reset immediately.
+- **Verified Checks:**
+  - `php artisan view:clear` + `php vendor/bin/phpunit tests/Feature/SixteenItemUpgradeVerificationTest.php`: **OK (6 tests, 63 assertions)**.
+  - `cd mobile; flutter analyze`: **No issues found**.
+  - `cd mobile; flutter test test/stitch_ripple_and_pos_test.dart test/sixteen_item_upgrade_test.dart`: **13/13 passed**.
+  - `flutter build apk --release`: Built `78,693,886`-byte APK (`public/downloads/dk-track-field-erp.apk`).
+
 ## Active Session — 2026-12-14: Six-Issue Audit & Fix (Super Admin, Branch Isolation, Dues Collection, 30D Charts, Graph Interactivity & RBAC Gating) (branch main)
 
 - **Six Reported Issues Addressed Across Laravel 10 Web/API & Flutter 3.x Mobile:**
