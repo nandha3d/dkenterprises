@@ -28,13 +28,17 @@ class CafeApiController extends BaseApiController
         $companyId = $context?->companyId ?? ($request->header('X-Company-ID') ? (int) $request->header('X-Company-ID') : null);
         $branchId = $context?->branchId ?? ($request->header('X-Branch-ID') ? (int) $request->header('X-Branch-ID') : null);
 
+        $hasProdBranch = \Illuminate\Support\Facades\Schema::hasColumn('products', 'branch_id');
+        $hasCatBranch = \Illuminate\Support\Facades\Schema::hasColumn('categories', 'branch_id');
+
         $productsQuery = Product::where('is_active', true)
             ->select('id', 'name', 'code', 'price', 'category_id', 'image');
 
         if ($companyId) {
-            $productsQuery->where(function ($query) use ($companyId) {
-                $query->where('company_id', $companyId)->orWhereNull('company_id');
-            });
+            $productsQuery->where('company_id', $companyId);
+        }
+        if ($branchId && $hasProdBranch) {
+            $productsQuery->where('branch_id', $branchId);
         }
 
         $products = $productsQuery->take(100)->get();
@@ -63,9 +67,10 @@ class CafeApiController extends BaseApiController
 
         $categoriesQuery = DB::table('categories')->where('is_active', true)->select('id', 'name');
         if ($companyId) {
-            $categoriesQuery->where(function ($query) use ($companyId) {
-                $query->where('company_id', $companyId)->orWhereNull('company_id');
-            });
+            $categoriesQuery->where('company_id', $companyId);
+        }
+        if ($branchId && $hasCatBranch) {
+            $categoriesQuery->where('branch_id', $branchId);
         }
         $categories = $categoriesQuery->get();
 
@@ -151,14 +156,18 @@ class CafeApiController extends BaseApiController
         );
         $customerId = $this->resolveCompanyCustomerId(
             $companyId,
+            $branchId,
             $request->filled('customer_id') ? (int) $request->input('customer_id') : null,
             $request->input('customer_name')
         );
-        $billerId = $this->resolveCompanyBillerId($companyId);
+        $billerId = $this->resolveCompanyBillerId($companyId, $branchId);
         $defaultProdId = (int) (
-            DB::table('products')->where('company_id', $companyId)->where('is_active', 1)->orderBy('id')->value('id')
-            ?? DB::table('products')->where('is_active', 1)->orderBy('id')->value('id')
-            ?? DB::table('products')->orderBy('id')->value('id')
+            DB::table('products')
+                ->where('company_id', $companyId)
+                ->when(\Illuminate\Support\Facades\Schema::hasColumn('products', 'branch_id'), fn ($q) => $q->where('branch_id', $branchId))
+                ->where('is_active', 1)
+                ->orderBy('id')
+                ->value('id')
             ?? 1
         );
         $defaultUnitId = (int) (DB::table('units')->orderBy('id')->value('id') ?: 1);
@@ -433,10 +442,15 @@ class CafeApiController extends BaseApiController
         ], 'Drawer reconciled successfully');
     }
 
-    private function resolveCompanyCustomerId(int $companyId, ?int $requestedId = null, ?string $customerName = null): int
+    private function resolveCompanyCustomerId(int $companyId, int $branchId, ?int $requestedId = null, ?string $customerName = null): int
     {
+        $hasCustBranch = \Illuminate\Support\Facades\Schema::hasColumn('customers', 'branch_id');
         if ($requestedId) {
-            $owned = DB::table('customers')->where('company_id', $companyId)->where('id', $requestedId)->value('id');
+            $owned = DB::table('customers')
+                ->where('company_id', $companyId)
+                ->when($hasCustBranch, fn ($q) => $q->where('branch_id', $branchId))
+                ->where('id', $requestedId)
+                ->value('id');
             if ($owned) {
                 return (int) $owned;
             }
@@ -444,25 +458,39 @@ class CafeApiController extends BaseApiController
             if ($foreignQuery instanceof \App\Support\Database\CompanyScopedBuilder) {
                 $foreignQuery->withoutCompanyScope();
             }
-            $foreign = $foreignQuery->where('id', $requestedId)->whereNotNull('company_id')->where('company_id', '!=', $companyId)->exists();
+            $foreign = $foreignQuery->where('id', $requestedId)->whereNotNull('company_id')->exists();
             if ($foreign) {
-                throw \Illuminate\Validation\ValidationException::withMessages(['customer_id' => 'Select a company-owned customer.']);
+                throw \Illuminate\Validation\ValidationException::withMessages(['customer_id' => 'Select a customer belonging to this branch.']);
             }
         }
         if ($customerName) {
-            $byName = DB::table('customers')->where('company_id', $companyId)->where('name', 'like', '%' . $customerName . '%')->orderBy('id')->value('id');
+            $byName = DB::table('customers')
+                ->where('company_id', $companyId)
+                ->when($hasCustBranch, fn ($q) => $q->where('branch_id', $branchId))
+                ->where('name', 'like', '%' . $customerName . '%')
+                ->orderBy('id')
+                ->value('id');
             if ($byName) {
                 return (int) $byName;
             }
         }
-        $existing = DB::table('customers')->where('company_id', $companyId)->where('is_active', 1)->orderBy('id')->value('id')
-            ?? DB::table('customers')->where('company_id', $companyId)->orderBy('id')->value('id');
+        $existing = DB::table('customers')
+            ->where('company_id', $companyId)
+            ->when($hasCustBranch, fn ($q) => $q->where('branch_id', $branchId))
+            ->where('is_active', 1)
+            ->orderBy('id')
+            ->value('id')
+            ?? DB::table('customers')
+                ->where('company_id', $companyId)
+                ->when($hasCustBranch, fn ($q) => $q->where('branch_id', $branchId))
+                ->orderBy('id')
+                ->value('id');
         if ($existing) {
             return (int) $existing;
         }
 
         $groupId = (int) (DB::table('customer_groups')->orderBy('id')->value('id') ?: 1);
-        return (int) DB::table('customers')->insertGetId([
+        $insert = [
             'customer_group_id' => $groupId,
             'name' => 'Walk-in Customer',
             'print_name' => 'Walk-in Customer',
@@ -476,22 +504,36 @@ class CafeApiController extends BaseApiController
             'company_id' => $companyId,
             'created_at' => now(),
             'updated_at' => now(),
-        ]);
+        ];
+        if ($hasCustBranch) {
+            $insert['branch_id'] = $branchId;
+        }
+        return (int) DB::table('customers')->insertGetId($insert);
     }
 
-    private function resolveCompanyBillerId(int $companyId): int
+    private function resolveCompanyBillerId(int $companyId, int $branchId): int
     {
-        $billerId = DB::table('billers')->where('company_id', $companyId)->where('is_active', 1)->orderBy('id')->value('id')
-            ?? DB::table('billers')->where('company_id', $companyId)->orderBy('id')->value('id');
+        $hasBillerBranch = \Illuminate\Support\Facades\Schema::hasColumn('billers', 'branch_id');
+        $billerId = DB::table('billers')
+            ->where('company_id', $companyId)
+            ->when($hasBillerBranch, fn ($q) => $q->where('branch_id', $branchId))
+            ->where('is_active', 1)
+            ->orderBy('id')
+            ->value('id')
+            ?? DB::table('billers')
+                ->where('company_id', $companyId)
+                ->when($hasBillerBranch, fn ($q) => $q->where('branch_id', $branchId))
+                ->orderBy('id')
+                ->value('id');
         if ($billerId) {
             return (int) $billerId;
         }
 
         $compName = DB::table('companies')->where('id', $companyId)->value('trade_name') ?? 'Counter Biller';
-        return (int) DB::table('billers')->insertGetId([
+        $insert = [
             'name' => $compName,
             'company_name' => $compName,
-            'email' => "billing-{$companyId}@erp.local",
+            'email' => "billing-{$companyId}-b{$branchId}@erp.local",
             'phone_number' => '0000000000',
             'address' => 'Main Branch',
             'city' => 'Erode',
@@ -499,7 +541,11 @@ class CafeApiController extends BaseApiController
             'company_id' => $companyId,
             'created_at' => now(),
             'updated_at' => now(),
-        ]);
+        ];
+        if ($hasBillerBranch) {
+            $insert['branch_id'] = $branchId;
+        }
+        return (int) DB::table('billers')->insertGetId($insert);
     }
 
     private function resolveCompanyWarehouseId(int $companyId, int $branchId, ?int $requestedId = null): int

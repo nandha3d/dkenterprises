@@ -62,7 +62,11 @@ class BranchIsolationTest extends CompanyContextTestCase
     {
         DB::table('company_user_branches')->insert(['company_id' => $this->company->id, 'user_id' => 1,
             'branch_id' => DB::table('warehouses')->where('id', 3)->value('branch_id')]);
+        // Default strict mode: only the actively selected branch's warehouse is returned.
         $this->getJson('/__test/branch-warehouses', ['X-Branch-ID' => (string) $this->branch->id])->assertOk()
+            ->assertSee('Visible A')->assertDontSee('Restricted stock')->assertDontSee('Secret B');
+        // Explicit consolidated branch_scope=all: returns all authorized branches of this company only.
+        $this->getJson('/__test/branch-warehouses?branch_scope=all', ['X-Branch-ID' => (string) $this->branch->id])->assertOk()
             ->assertSee('Visible A')->assertSee('Restricted stock')->assertDontSee('Secret B');
     }
 

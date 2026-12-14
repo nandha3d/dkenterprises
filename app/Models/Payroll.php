@@ -22,7 +22,7 @@ class Payroll extends Model
 
 
     protected $fillable = [
-        "reference_no", "company_id", "employee_id", "account_id", "user_id",
+        "reference_no", "company_id", "branch_id", "employee_id", "account_id", "user_id",
         "amount", "paying_method", "note", "created_at",
         "status", "amount_array", "month",
         "period_start", "period_end", "basic_salary",

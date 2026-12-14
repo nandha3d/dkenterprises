@@ -38,6 +38,7 @@ class Product extends Model
 
     protected $fillable =[
         'company_id',
+        'branch_id',
         'product_usage',
         "name", "print_name", "code", "type", "slug", "barcode_symbology", "brand_id", "category_id", "unit_id", "purchase_unit_id", "sale_unit_id", "cost", "profit_margin", "profit_margin_type", "price", "wholesale_price", "qty", "alert_quantity", "neg_stock_allowed", "negative_stock_policy", "sales_account_id", "purchase_account_id", "daily_sale_objective", "promotion", "promotion_price", "starting_date", "last_date", "tax_id", "tax_method", "hsn_code", "image", "file", "is_embeded", "is_batch", "is_variant", "is_diffPrice", "is_imei", "featured", "product_list", "variant_list", "qty_list", "price_list", "product_details", "short_description", "specification", "related_products", "is_addon", "extras", "menu_type", "variant_option", "variant_value", "is_active", "is_online", "kitchen_id", "in_stock", "track_inventory", "is_sync_disable", "woocommerce_product_id","woocommerce_media_id","tags","meta_title","meta_description", "warranty", "guarantee", "warranty_type", "guarantee_type","wastage_percent","combo_unit_id","production_cost","is_recipe",
         "is_water_logistics", "water_vertical_type", "water_capacity_spec", "water_compartment_config",
@@ -67,15 +68,18 @@ class Product extends Model
         CompanyContext $context,
         array $columns = ['products.*'],
     ): Builder {
-        return $query->forCompany($context)->select($columns)->selectSub(
-            Product_Warehouse::visibleIn($context)->selectRaw('COALESCE(SUM(product_warehouse.qty), 0)')
-                ->whereColumn('product_warehouse.product_id', 'products.id'),
-            'qty',
-        )->with([
-            'category' => fn ($q) => $q->forCompany($context),
-            'brand' => fn ($q) => $q->forCompany($context),
-            'unit' => fn ($q) => $q->forCompany($context),
-        ]);
+        $hasBranch = fn (string $tbl) => app(SchemaCache::class)->hasColumn($query->getConnection(), $tbl, 'branch_id');
+        return $query->forCompany($context)
+            ->when($hasBranch('products'), fn ($q) => $q->where('products.branch_id', $context->branchId))
+            ->select($columns)->selectSub(
+                Product_Warehouse::visibleIn($context)->selectRaw('COALESCE(SUM(product_warehouse.qty), 0)')
+                    ->whereColumn('product_warehouse.product_id', 'products.id'),
+                'qty',
+            )->with([
+                'category' => fn ($q) => $q->forCompany($context)->when($hasBranch('categories'), fn ($cq) => $cq->where('categories.branch_id', $context->branchId)),
+                'brand' => fn ($q) => $q->forCompany($context),
+                'unit' => fn ($q) => $q->forCompany($context),
+            ]);
     }
 
     public function category()

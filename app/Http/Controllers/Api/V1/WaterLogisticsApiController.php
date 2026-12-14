@@ -5248,13 +5248,14 @@ class WaterLogisticsApiController extends BaseApiController
         $query = DB::table('products')
             ->where('is_active', true)
             ->where('company_id', $companyId)
+            ->when($branchId !== null && Schema::hasColumn('products', 'branch_id'), fn ($q) => $q->where('branch_id', $branchId))
             ->when($request->filled('updated_since'), fn ($q) => $q->where('updated_at', '>=', $request->updated_since))
             ->when($request->filled('search'), function ($q) use ($request) {
                 $term = '%' . $request->search . '%';
                 $q->where(fn ($sub) => $sub->where('name', 'like', $term)->orWhere('code', 'like', $term));
             })
             ->select(
-                'id', 'name', 'code', 'price', 'unit_id', 'company_id', 'updated_at',
+                'id', 'name', 'code', 'type', 'price', 'cost', 'category_id', 'alert_quantity', 'unit_id', 'company_id', 'updated_at',
                 'is_water_logistics', 'water_vertical_type', 'billing_mode', 'unload_mode',
                 'total_volume_kl', 'water_capacity_spec', 'water_compartment_config',
                 'segments_json', 'full_load_price', 'rate_per_kl', 'hsn_code'
@@ -5959,14 +5960,16 @@ class WaterLogisticsApiController extends BaseApiController
             $expensesQ->where(function ($q) use ($hasExpBranch, $branchId, $whIds, $isMainBranch) {
                 if ($hasExpBranch) {
                     $q->where('expenses.branch_id', $branchId);
-                    $q->orWhere(function ($s) use ($whIds, $isMainBranch) {
-                        $s->whereNull('expenses.branch_id');
-                        if ($whIds !== []) {
-                            $s->whereIn('expenses.warehouse_id', $whIds);
-                        } elseif (!$isMainBranch) {
-                            $s->whereRaw('1 = 0');
-                        }
-                    });
+                    if ($isMainBranch) {
+                        $q->orWhere(function ($s) use ($whIds) {
+                            $s->whereNull('expenses.branch_id');
+                            if ($whIds !== []) {
+                                $s->whereIn('expenses.warehouse_id', $whIds);
+                            }
+                        });
+                    } elseif ($whIds !== []) {
+                        $q->orWhere(fn ($s) => $s->whereNull('expenses.branch_id')->whereIn('expenses.warehouse_id', $whIds));
+                    }
                 } elseif ($whIds !== []) {
                     $q->whereIn('expenses.warehouse_id', $whIds);
                 } elseif (!$isMainBranch) {

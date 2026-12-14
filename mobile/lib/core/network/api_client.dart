@@ -39,16 +39,22 @@ class ApiClient {
           final companyId = _storage.getActiveCompanyId();
           if (companyId != null) {
             options.headers['X-Company-ID'] = companyId.toString();
+          } else {
+            options.headers.remove('X-Company-ID');
           }
 
           final branchId = _storage.getActiveBranchId();
           if (branchId != null) {
             options.headers['X-Branch-ID'] = branchId.toString();
+          } else {
+            options.headers.remove('X-Branch-ID');
           }
 
           final fyId = _storage.getActiveFinancialYearId();
           if (fyId != null) {
             options.headers['X-Financial-Year-ID'] = fyId.toString();
+          } else {
+            options.headers.remove('X-Financial-Year-ID');
           }
 
           // Attach Idempotency-Key for safe offline/retried mutations

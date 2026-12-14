@@ -34,8 +34,14 @@ trait ScopesCompanyQueries
             } elseif ((int) $model->getAttribute('company_id') !== $context->companyId) {
                 throw new AuthorizationException('The record belongs to another company.');
             }
-            if ($model->getTable() === 'warehouses' && $model->getAttribute('branch_id') === null) {
-                $model->setAttribute('branch_id', $context->branchId);
+            $table = $model->getTable();
+            if (($table === 'warehouses' || in_array($table, \App\Services\Platform\BranchAccess::BRANCH_OWNED_TABLES, true))
+                && app(\App\Support\Database\SchemaCache::class)->hasColumn($model->getConnection(), $table, 'branch_id')) {
+                if ($model->getAttribute('branch_id') === null) {
+                    $model->setAttribute('branch_id', $context->branchId);
+                } elseif ((int) $model->getAttribute('branch_id') !== $context->branchId && $table !== 'warehouses') {
+                    throw new AuthorizationException('The record belongs to another branch.');
+                }
             }
         });
         static::saving(function (Model $model) {
@@ -69,5 +75,16 @@ trait ScopesCompanyQueries
     public function scopeForCompany(Builder $query, CompanyContext $context): Builder
     {
         return $query->where($query->getModel()->qualifyColumn('company_id'), $context->companyId);
+    }
+
+    public function scopeForBranch(Builder $query, CompanyContext $context): Builder
+    {
+        $model = $query->getModel();
+        $query->where($model->qualifyColumn('company_id'), $context->companyId);
+        if (app(\App\Support\Database\SchemaCache::class)->hasColumn($query->getConnection(), $model->getTable(), 'branch_id')) {
+            $query->where($model->qualifyColumn('branch_id'), $context->branchId);
+        }
+
+        return $query;
     }
 }

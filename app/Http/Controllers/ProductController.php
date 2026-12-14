@@ -67,10 +67,15 @@ class ProductController extends Controller
             $imeiorvariant = 0;
             $stock_filter = 'all';
 
+            $context = $request->attributes->get(\App\Services\Platform\CompanyContext::class);
             if ($request->input('warehouse_id')) {
-                $warehouse_id = $request->input('warehouse_id');
+                $warehouse_id = (int) $request->input('warehouse_id');
+            } elseif ($context) {
+                $warehouse_id = (int) ($lims_warehouse_list->firstWhere('branch_id', $context->branchId)?->id
+                    ?? $lims_warehouse_list->first()?->id
+                    ?? 0);
             } else if (Auth::user()->warehouse_id) {
-                $warehouse_id = Auth::user()->warehouse_id;
+                $warehouse_id = (int) Auth::user()->warehouse_id;
             }
             if ($request->input('product_type')) $product_type = $request->input('product_type');
             if ($request->input('brand_id')) $brand_id = $request->input('brand_id');
@@ -138,9 +143,7 @@ class ProductController extends Controller
 
         // One authorized stock query owns filtering, displayed quantity and quantity ordering.
         $visibleStock = Product_Warehouse::query()
-            ->when($context, fn ($q) => $q->forCompany($context)
-                ->whereHas('product', fn ($product) => $product->forCompany($context))
-                ->whereHas('warehouse', fn ($warehouse) => $warehouse->forCompany($context)))
+            ->when($context, fn ($q) => $q->visibleIn($context))
             ->when($warehouse_id > 0, fn ($q) => $q->where('product_warehouse.warehouse_id', $warehouse_id))
             ->whereColumn('product_warehouse.product_id', 'products.id')
             ->selectRaw('COALESCE(SUM(product_warehouse.qty), 0)');
@@ -562,14 +565,20 @@ class ProductController extends Controller
     {
         return DB::transaction(function () use ($request) {
             $this->validateMasterFields($request);
+            $storeCtx = app(\App\Services\Platform\CompanyContextResolver::class)->forActor();
             app(\App\Services\Tax\GstSetupService::class)->productCode($request->input('hsn_code'),
                 $request->filled('category_id') ? (int) $request->category_id : null, $request->input('type'),
-                app(\App\Services\Platform\CompanyContextResolver::class)->forActor());
+                $storeCtx);
+            $hasProdBranchCol = \Illuminate\Support\Facades\Schema::hasColumn('products', 'branch_id');
             $this->validate($request, [
                 'code' => [
                     'max:255',
-                        Rule::unique('products')->where(function ($query) {
-                        return $query->where('is_active', 1);
+                    Rule::unique('products')->where(function ($query) use ($storeCtx, $hasProdBranchCol) {
+                        $query->where('is_active', 1)->where('company_id', $storeCtx->companyId);
+                        if ($hasProdBranchCol) {
+                            $query->where('branch_id', $storeCtx->branchId);
+                        }
+                        return $query;
                     }),
                 ]
             ]);
@@ -792,7 +801,10 @@ class ProductController extends Controller
                 }
             }
             elseif(!isset($data['is_initial_stock']) && !isset($data['is_batch']) && config('without_stock') == 'yes') {
-                $warehouse_ids = Warehouse::where('is_active', true)->pluck('id');
+                $ctx = $request->attributes->get(\App\Services\Platform\CompanyContext::class);
+                $warehouse_ids = $ctx
+                    ? Warehouse::where('is_active', true)->accessibleInBranch($ctx->companyId, $ctx->branchId)->pluck('id')
+                    : Warehouse::where('is_active', true)->pluck('id');
                 foreach ($warehouse_ids as $warehouse_id) {
                     if(count($variant_ids)) {
                         foreach ($variant_ids as $variant_id) {

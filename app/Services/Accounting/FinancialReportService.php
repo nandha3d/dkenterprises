@@ -23,7 +23,8 @@ class FinancialReportService
     public function openingBalance(ChartOfAccount $account, CompanyContext $context, string $start): float
     {
         $all = $this->allBranches($context);
-        $main = $all || \App\Models\CompanyBranch::whereKey($context->branchId)->value('code') === 'MAIN';
+        $branchMeta = \App\Models\CompanyBranch::whereKey($context->branchId)->first(['code', 'branch_type']);
+        $main = $all || $branchMeta?->code === 'MAIN' || $branchMeta?->branch_type === 'main';
         $amount = $main ? LedgerAmount::units($account->opening_balance) : 0;
         foreach (JournalItem::forCompany($context)->where('chart_of_account_id', $account->id)
             ->whereHas('journalEntry', fn ($q) => $q->forCompany($context)->where('status', 'posted')
@@ -60,7 +61,8 @@ class FinancialReportService
         if ($this->allBranches($context)) {
             return $query;
         }
-        $main = \App\Models\CompanyBranch::whereKey($context->branchId)->value('code') === 'MAIN';
+        $branchMeta = \App\Models\CompanyBranch::whereKey($context->branchId)->first(['code', 'branch_type']);
+        $main = $branchMeta?->code === 'MAIN' || $branchMeta?->branch_type === 'main';
         return $query->where(fn ($q) => $q->where('branch_id', $context->branchId)->when($main, fn ($q) => $q->orWhereNull('branch_id')));
     }
 
@@ -154,7 +156,8 @@ class FinancialReportService
         $totals = array_fill_keys([...$labels, 'credits'], 0);
         $parties = $partyModel::where('company_id', $context->companyId)->whereIn('id', $items->pluck('party_id'))->get()->keyBy('id');
         $accounts = ChartOfAccount::forCompany($context)->get()->keyBy('id');
-        $main = \App\Models\CompanyBranch::whereKey($context->branchId)->value('code') === 'MAIN';
+        $branchMeta = \App\Models\CompanyBranch::whereKey($context->branchId)->first(['code', 'branch_type']);
+        $main = $branchMeta?->code === 'MAIN' || $branchMeta?->branch_type === 'main';
         $sales = \App\Models\Sale::forCompany($context)
             ->whereHas('warehouse', fn ($q) => $q->forCompany($context)->where('branch_id', $context->branchId))
             ->whereIn('id', $items->where('source_type', 'sale')->pluck('source_id'))->get()->keyBy('id');

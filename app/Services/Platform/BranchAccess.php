@@ -10,6 +10,29 @@ use Illuminate\Support\Facades\DB;
 /** Legacy lists and reports may aggregate authorized branches; writes keep their selected-branch policy. */
 class BranchAccess
 {
+    public const BRANCH_OWNED_TABLES = [
+        'products', 'categories', 'customers', 'suppliers', 'expense_categories',
+        'expenses', 'incomes', 'quotations', 'adjustments', 'stock_counts',
+        'employees', 'attendances', 'leaves', 'payrolls', 'overtimes',
+        'accounts', 'billers', 'tables', 'cafe_raw_materials', 'cafe_cash_drawers',
+        'sales', 'purchases', 'returns', 'return_purchases', 'sale_drafts', 'sales_orders',
+        'delivery_challans', 'goods_received_notes', 'damage_stocks', 'exchanges',
+        'production_orders', 'projects', 'project_installations', 'stock_movements',
+        'water_can_deliveries', 'water_tanker_trips', 'water_can_routes',
+        'water_can_driver_surrenders', 'water_can_plant_intakes', 'water_can_spot_audits',
+    ];
+
+    public const MASTER_JOIN_LOOKUP_TABLES = [
+        'products', 'categories', 'customers', 'suppliers', 'accounts', 'billers',
+    ];
+
+    public const TRANSACTIONAL_BASE_TABLES = [
+        'sales', 'product_sales', 'purchases', 'product_purchases', 'payments',
+        'returns', 'product_returns', 'return_purchases', 'purchase_product_return',
+        'transfers', 'product_transfer', 'adjustments', 'product_adjustments',
+        'deliveries', 'packing_slips',
+    ];
+
     private const WAREHOUSE_COLUMNS = [
         'sales' => ['warehouse_id'], 'purchases' => ['warehouse_id'],
         'returns' => ['warehouse_id'], 'return_purchases' => ['warehouse_id'],
@@ -49,14 +72,38 @@ class BranchAccess
         if (!$actorId) {
             return [];
         }
-        return $this->authorized[$context->companyId.':'.$actorId] ??= DB::table('company_user_branches as access')
+        $key = $context->companyId.':'.$actorId;
+        if (array_key_exists($key, $this->authorized)) {
+            return $this->authorized[$key];
+        }
+        $query = DB::table('company_user_branches as access')
             ->join('company_branches as branch', 'branch.id', '=', 'access.branch_id')
             ->join('company_user as member', function ($join) {
                 $join->on('member.company_id', '=', 'access.company_id')->on('member.user_id', '=', 'access.user_id');
             })
             ->where('access.company_id', $context->companyId)->where('access.user_id', $actorId)
-            ->where('branch.company_id', $context->companyId)->where('branch.is_active', true)
-            ->pluck('branch.id')->map(fn ($id) => (int) $id)->all();
+            ->where('branch.company_id', $context->companyId)->where('branch.is_active', true);
+        if ($query instanceof \App\Support\Database\CompanyScopedBuilder) {
+            $query->withoutCompanyScope();
+        }
+        return $this->authorized[$key] = $query->pluck('branch.id')->map(fn ($id) => (int) $id)->all();
+    }
+
+    public function activeBranchIds(CompanyContext $context, ?int $actorId = null): array
+    {
+        $actorId ??= auth()->id();
+        if (!$actorId) {
+            return [$context->branchId];
+        }
+        $authorized = $this->authorizedBranchIds($context, $actorId);
+        if (!in_array($context->branchId, $authorized, true)) {
+            return [];
+        }
+        if (app()->bound('request') && request()->query('branch_scope') === 'all') {
+            return $authorized;
+        }
+
+        return [$context->branchId];
     }
 
     public function assertWarehouse(int $warehouseId, CompanyContext $context, ?int $actorId = null, bool $selectedOnly = false): void
@@ -66,16 +113,58 @@ class BranchAccess
         app(CompanyWriteGuard::class)->warehouse($warehouseId, $context, $actorId, $selectedOnly);
     }
 
-    public function scope(Builder $query, string $table, string $alias, CompanyContext $context): void
+    public function scope(Builder $query, string $table, string $alias, CompanyContext $context, bool $isJoin = false, ?string $baseTable = null): void
     {
+        $needsDirectBranch = in_array($table, self::BRANCH_OWNED_TABLES, true);
+        $needsWarehouseBranch = $table === 'warehouses' || isset(self::WAREHOUSE_COLUMNS[$table]);
+        if (!$needsDirectBranch && !$needsWarehouseBranch && !isset(self::PARENTS[$table]) && $table !== 'payments') {
+            return;
+        }
         $cache = app(SchemaCache::class);
         $connection = $query->getConnection();
         $has = fn (string $table, string $column) => $cache->hasColumn($connection, $table, $column);
+        $branchIds = null;
+        if ($needsDirectBranch || $needsWarehouseBranch) {
+            $isTransferWarehouse = in_array($table, ['warehouses', 'product_warehouse'], true)
+                && app()->bound('request')
+                && request()->is('api/v1/inventory/transfer*', 'transfers*');
+            $branchIds = ($table === 'transfers' || $isTransferWarehouse)
+                ? $this->authorizedBranchIds($context)
+                : $this->activeBranchIds($context);
+        }
+
+        if (in_array($table, self::BRANCH_OWNED_TABLES, true) && $has($table, 'branch_id')) {
+            $skipLookupJoin = $isJoin
+                && $baseTable !== null
+                && in_array($table, self::MASTER_JOIN_LOOKUP_TABLES, true)
+                && in_array($baseTable, self::TRANSACTIONAL_BASE_TABLES, true);
+            if (!$skipLookupJoin) {
+                if ($branchIds === []) {
+                    $query->whereRaw('1 = 0');
+                } else {
+                    $whCols = self::WAREHOUSE_COLUMNS[$table] ?? [];
+                    if (count($whCols) === 1 && $has($table, $whCols[0])) {
+                        $whCol = $whCols[0];
+                        $query->where(function ($nested) use ($alias, $branchIds, $whCol, $query, $context) {
+                            $nested->whereIntegerInRaw($alias.'.branch_id', $branchIds)
+                                ->orWhere(function ($legacy) use ($alias, $whCol, $query, $context, $branchIds) {
+                                    $legacy->whereNull($alias.'.branch_id')
+                                        ->whereIn($alias.'.'.$whCol, $this->warehouses($query, $context, $branchIds));
+                                });
+                        });
+                    } else {
+                        $query->whereIntegerInRaw($alias.'.branch_id', $branchIds);
+                    }
+                }
+            }
+        }
+
         if ($table === 'warehouses' && $has($table, 'branch_id')) {
-            $branchIds = $this->authorizedBranchIds($context);
             $hasSharedCol = $has($table, 'is_shared');
             $hasPivot = $cache->hasTable($connection, 'branch_warehouse');
-            if (!$hasSharedCol && !$hasPivot) {
+            if ($branchIds === []) {
+                $query->whereRaw('1 = 0');
+            } elseif (!$hasSharedCol && !$hasPivot) {
                 $query->whereIntegerInRaw($alias.'.branch_id', $branchIds);
             } else {
                 $query->where(function ($nested) use ($alias, $branchIds, $hasSharedCol, $hasPivot) {
@@ -107,12 +196,15 @@ class BranchAccess
             if (!$has($table, $column)) {
                 continue;
             }
-            $query->where(function ($nested) use ($query, $column, $alias, $context, $table) {
-                if (in_array($table, ['expenses', 'incomes', 'employees'], true)) {
-                    // Expenses without a warehouse are company expenses, not assigned to an invented branch.
-                    $nested->whereNull($alias.'.'.$column)->orWhereIn($alias.'.'.$column, $this->warehouses($query, $context));
+            $query->where(function ($nested) use ($query, $column, $alias, $context, $table, $has, $branchIds) {
+                if (in_array($table, ['expenses', 'incomes', 'employees'], true) && !$has($table, 'branch_id')) {
+                    // Sparse schemas without branch_id treat null warehouse as company-wide fallback.
+                    $nested->whereNull($alias.'.'.$column)->orWhereIn($alias.'.'.$column, $this->warehouses($query, $context, $branchIds));
+                } elseif (in_array($table, ['expenses', 'incomes', 'employees'], true) && $has($table, 'branch_id')) {
+                    // branch_id already isolates records strictly to the active branch; allow nullable warehouse_id within that branch.
+                    $nested->whereNull($alias.'.'.$column)->orWhereIn($alias.'.'.$column, $this->warehouses($query, $context, $branchIds));
                 } else {
-                    $nested->whereIn($alias.'.'.$column, $this->warehouses($query, $context));
+                    $nested->whereIn($alias.'.'.$column, $this->warehouses($query, $context, $branchIds));
                 }
             });
         }
@@ -147,6 +239,12 @@ class BranchAccess
 
     public function validateReferences(string $table, array $attributes, CompanyContext $context): void
     {
+        if (in_array($table, self::BRANCH_OWNED_TABLES, true)
+            && array_key_exists('branch_id', $attributes)
+            && $attributes['branch_id'] !== null
+            && (int) $attributes['branch_id'] !== $context->branchId) {
+            throw new \Illuminate\Auth\Access\AuthorizationException('The record belongs to another branch.');
+        }
         if ($table === 'payments') {
             foreach (self::PAYMENT_PARENTS as $parent => $column) {
                 if (!empty($attributes[$column]) && !DB::table($parent)->where('id', $attributes[$column])->exists()) {
@@ -174,16 +272,20 @@ class BranchAccess
         }
     }
 
-    private function warehouses(Builder $query, CompanyContext $context): Builder
+    private function warehouses(Builder $query, CompanyContext $context, ?array $branchIds = null): Builder
     {
         $cache = app(SchemaCache::class);
         $connection = $query->getConnection();
-        $branchIds = $this->authorizedBranchIds($context);
+        $branchIds ??= $this->activeBranchIds($context);
         $hasSharedCol = $cache->hasColumn($connection, 'warehouses', 'is_shared');
         $hasPivot = $cache->hasTable($connection, 'branch_warehouse');
 
         $subQuery = $this->plain($query)->from('warehouses')->select('warehouses.id')
             ->whereRaw($query->getGrammar()->wrap('warehouses.company_id').' = '.(int) $context->companyId);
+
+        if ($branchIds === []) {
+            return $subQuery->whereRaw('1 = 0');
+        }
 
         if (!$hasSharedCol && !$hasPivot) {
             return $subQuery->whereIntegerInRaw('warehouses.branch_id', $branchIds);

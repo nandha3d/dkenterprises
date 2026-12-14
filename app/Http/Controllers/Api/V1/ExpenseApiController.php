@@ -388,6 +388,8 @@ class ExpenseApiController extends BaseApiController
         }
 
         $expenseCategories = ExpenseCategory::where('is_active', true)
+            ->where('company_id', $companyId)
+            ->when(Schema::hasColumn('expense_categories', 'branch_id'), fn ($q) => $q->where('branch_id', $branchId))
             ->select('id', 'code', 'name')
             ->orderBy('name')
             ->get();
@@ -522,6 +524,9 @@ class ExpenseApiController extends BaseApiController
             'document' => $documentName,
             'company_id' => $companyId,
         ];
+        if (Schema::hasColumn('expenses', 'branch_id') && $branchId > 0) {
+            $attributes['branch_id'] = $branchId;
+        }
 
         $guardedCols = [
             'entry_type' => $entryType,
@@ -651,9 +656,11 @@ class ExpenseApiController extends BaseApiController
      */
     public function categories(Request $request): JsonResponse
     {
-        [, $companyId] = $this->resolveExpenseContext($request);
+        [, $companyId, $branchId] = $this->resolveExpenseContext($request);
+        $hasBranchCol = Schema::hasColumn('expense_categories', 'branch_id');
         $categories = ExpenseCategory::where('is_active', true)
-            ->when(Schema::hasColumn('expense_categories', 'company_id'), fn ($q) => $q->where(fn ($sub) => $sub->where('company_id', $companyId)->orWhereNull('company_id')))
+            ->when(Schema::hasColumn('expense_categories', 'company_id'), fn ($q) => $q->where('company_id', $companyId))
+            ->when($hasBranchCol && $branchId > 0, fn ($q) => $q->where('branch_id', $branchId))
             ->select('id', 'code', 'name')
             ->orderBy('name')
             ->get();
@@ -676,24 +683,30 @@ class ExpenseApiController extends BaseApiController
             return $this->sendError('Validation Error', $validator->errors(), 422);
         }
 
-        [, $companyId] = $this->resolveExpenseContext($request);
+        [, $companyId, $branchId] = $this->resolveExpenseContext($request);
         $name = trim((string) $request->input('name'));
+        $hasBranchCol = Schema::hasColumn('expense_categories', 'branch_id');
 
         $existing = ExpenseCategory::where('is_active', true)
             ->whereRaw('LOWER(name) = ?', [strtolower($name)])
-            ->when(Schema::hasColumn('expense_categories', 'company_id'), fn ($q) => $q->where(fn ($sub) => $sub->where('company_id', $companyId)->orWhereNull('company_id')))
+            ->when(Schema::hasColumn('expense_categories', 'company_id'), fn ($q) => $q->where('company_id', $companyId))
+            ->when($hasBranchCol && $branchId > 0, fn ($q) => $q->where('branch_id', $branchId))
             ->first();
         if ($existing) {
             return $this->sendResponse($existing, 'Expense category already exists', 200);
         }
 
         $code = trim((string) ($request->input('code') ?: 'EXP-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 6))));
-        $category = ExpenseCategory::create([
+        $payload = [
             'company_id' => $companyId,
             'code' => $code,
             'name' => $name,
             'is_active' => true,
-        ]);
+        ];
+        if ($hasBranchCol && $branchId > 0) {
+            $payload['branch_id'] = $branchId;
+        }
+        $category = ExpenseCategory::create($payload);
 
         return $this->sendResponse($category, 'Expense category created successfully', 201);
     }

@@ -9,6 +9,8 @@ class Adjustment extends Model
     use \App\Models\Concerns\ScopesCompanyQueries;
 
     protected $fillable =[
+        "company_id",
+        "branch_id",
         "reference_no", 
         "warehouse_id", 
         "document", 

@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:uuid/uuid.dart';
 import '../../../core/network/api_endpoints.dart';
 import '../../../core/providers.dart';
+import '../../auth/domain/auth_models.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/ui/amount_text.dart';
@@ -307,6 +308,20 @@ class _NewSaleBillScreenState extends ConsumerState<NewSaleBillScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<AuthState>(authNotifierProvider, (prev, next) {
+      if (prev?.activeCompany?.id != next.activeCompany?.id ||
+          prev?.activeBranch?.id != next.activeBranch?.id) {
+        if (mounted) {
+          setState(() {
+            _customers = [];
+            _products = [];
+            _selectedCustomerId = null;
+          });
+          _fetchCustomers();
+          _fetchProducts();
+        }
+      }
+    });
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final textCol = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
     final mutedCol = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;

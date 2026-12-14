@@ -10,7 +10,7 @@ class Category extends Model
     use ScopesCompanyQueries;
 
     protected $fillable =[
-
+        "company_id", "branch_id",
         "name", "default_hsn_code", 'image', "color_hex", "text_color_hex", "parent_id", "is_active", "is_sync_disable", "woocommerce_category_id","slug","featured","page_title","short_description"
     ];
 

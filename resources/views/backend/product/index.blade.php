@@ -15,6 +15,11 @@
     @can('products-add')
         <a href="{{route('products.create')}}" class="btn btn-info add-product-btn btn-icon"><i class="dripicons-plus"></i> {{__('db.add_product')}}</a>
     @endcan
+    @if($role_id <= 2)
+        <button type="button" class="btn btn-primary btn-icon" id="open-branch-import-btn" onclick="openBranchImportModal()">
+            <i class="fa fa-clone"></i> Import from Branch
+        </button>
+    @endif
     @can('products-edit')
         @if(in_array('ecommerce',explode(',',$general_setting->modules)) )
             <a href="{{route('product.allProductInStock')}}" class="btn btn-secondary add-product-btn btn-icon"><i class="dripicons-stack"></i> {{__('db.All Product In Stock')}}</a>
@@ -237,6 +242,80 @@
       </div>
     </div>
 </div>
+
+@if($role_id <= 2)
+<div id="branchImportModal" tabindex="-1" role="dialog" aria-hidden="true" class="modal fade text-left">
+    <div role="document" class="modal-dialog modal-xl" style="max-width:96%;width:1240px;">
+        <div class="modal-content" style="border-radius:14px;">
+            <div class="modal-header bg-light">
+                <div>
+                    <h5 class="modal-title font-weight-bold mb-0"><i class="fa fa-clone text-primary mr-1"></i> Import Items &amp; Categories from Another Branch</h5>
+                    <small class="text-muted">Clone catalog into your active branch without re-typing. Edit any name, SKU, price, cost, stock, or color before importing.</small>
+                </div>
+                <button type="button" class="close" data-dismiss="modal"><span>&times;</span></button>
+            </div>
+            <div class="modal-body">
+                <div class="row align-items-end mb-3">
+                    <div class="col-md-4">
+                        <label class="small font-weight-bold">Source Branch (Copy From)</label>
+                        <select id="bi-source-branch" class="form-control" onchange="loadBranchImportPreview(this.value)"></select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="small font-weight-bold">Search Items</label>
+                        <input type="text" id="bi-search" class="form-control" placeholder="Filter by item name, SKU or category..." oninput="filterBranchImportRows()">
+                    </div>
+                    <div class="col-md-4 text-md-right mt-2 mt-md-0">
+                        <span class="badge badge-info px-2 py-2" id="bi-target-badge">Target: Active Branch</span>
+                    </div>
+                </div>
+                <div class="d-flex flex-wrap align-items-center justify-content-between p-2 mb-3 rounded bg-light" style="gap:12px;">
+                    <div class="d-flex flex-wrap" style="gap:16px;">
+                        <label class="mb-0 small font-weight-bold"><input type="checkbox" id="bi-inc-cats" checked> Import Categories</label>
+                        <label class="mb-0 small font-weight-bold"><input type="checkbox" id="bi-inc-exp-cats"> Import Expense Categories</label>
+                        <label class="mb-0 small font-weight-bold"><input type="checkbox" id="bi-override" checked> Override Matching SKUs</label>
+                    </div>
+                    <div class="d-flex" style="gap:8px;">
+                        <button type="button" class="btn btn-xs btn-outline-primary" onclick="toggleAllBranchImportRows(true)">Select All</button>
+                        <button type="button" class="btn btn-xs btn-outline-secondary" onclick="toggleAllBranchImportRows(false)">Deselect All</button>
+                    </div>
+                </div>
+                <div id="bi-status" class="alert alert-info py-2 small" style="display:none;"></div>
+                <div class="table-responsive" style="max-height:52vh;overflow-y:auto;border:1px solid #e2e8f0;border-radius:10px;">
+                    <table class="table table-sm table-bordered mb-0" style="min-width:980px;">
+                        <thead class="thead-light" style="position:sticky;top:0;z-index:2;">
+                            <tr>
+                                <th style="width:40px;" class="text-center">#</th>
+                                <th style="min-width:190px;">Item Name</th>
+                                <th style="min-width:130px;">Category</th>
+                                <th style="min-width:110px;">SKU / Code</th>
+                                <th style="width:90px;">Price (₹)</th>
+                                <th style="width:90px;">Cost (₹)</th>
+                                <th style="width:90px;">Wholesale</th>
+                                <th style="width:90px;">Open Stock</th>
+                                <th style="width:75px;">Alert Qty</th>
+                                <th style="width:95px;">HSN</th>
+                                <th style="width:70px;">Color</th>
+                            </tr>
+                        </thead>
+                        <tbody id="bi-rows-body">
+                            <tr><td colspan="11" class="text-center text-muted py-4">Select a source branch to load items...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer justify-content-between">
+                <span class="small text-muted font-weight-bold" id="bi-selected-count">0 items selected</span>
+                <div>
+                    <button type="button" class="btn btn-secondary" data-dismiss="modal">Close</button>
+                    <button type="button" class="btn btn-primary font-weight-bold" id="bi-submit-btn" onclick="executeBranchImport()">
+                        <i class="fa fa-download mr-1"></i> Import Selected to Active Branch
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+@endif
 
 @endsection
 @push('scripts')
@@ -789,6 +868,184 @@
     });
 
     $('select').selectpicker();
+
+    @if($role_id <= 2)
+    let biPreviewData = null;
+
+    function openBranchImportModal() {
+        $('#branchImportModal').modal('show');
+        loadBranchImportPreview('');
+    }
+
+    function loadBranchImportPreview(sourceBranchId) {
+        const body = document.getElementById('bi-rows-body');
+        const statusEl = document.getElementById('bi-status');
+        if (body) body.innerHTML = '<tr><td colspan="11" class="text-center text-muted py-4">Loading source branch items...</td></tr>';
+        if (statusEl) statusEl.style.display = 'none';
+        const url = '{{ route("products.branch-import.preview") }}' + (sourceBranchId ? ('?source_branch_id=' + encodeURIComponent(sourceBranchId)) : '');
+        fetch(url, { headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' } })
+            .then(r => r.json())
+            .then(json => {
+                if (!json.success || !json.data) {
+                    if (body) body.innerHTML = `<tr><td colspan="11" class="text-center text-danger py-4">${json.message || 'Unable to load source branches.'}</td></tr>`;
+                    return;
+                }
+                biPreviewData = json.data;
+                const target = biPreviewData.target_branch;
+                const badge = document.getElementById('bi-target-badge');
+                if (badge && target) badge.textContent = `Target: ${target.name} (${target.code || ''})`;
+
+                const sel = document.getElementById('bi-source-branch');
+                if (sel) {
+                    const branches = biPreviewData.source_branches || [];
+                    if (!branches.length) {
+                        sel.innerHTML = '<option value="">No other active branches</option>';
+                        if (body) body.innerHTML = '<tr><td colspan="11" class="text-center text-muted py-4">No other active branches exist in this company.</td></tr>';
+                        updateBranchImportSelectedCount();
+                        return;
+                    }
+                    sel.innerHTML = branches.map(b =>
+                        `<option value="${b.id}" ${Number(b.id) === Number(biPreviewData.selected_source_branch_id) ? 'selected' : ''}>${b.name} (${b.product_count} items, ${b.category_count} cats)</option>`
+                    ).join('');
+                }
+                renderBranchImportRows(biPreviewData.products || []);
+            })
+            .catch(() => {
+                if (body) body.innerHTML = '<tr><td colspan="11" class="text-center text-danger py-4">Network error loading source catalog.</td></tr>';
+            });
+    }
+
+    function escapeAttr(val) {
+        return String(val ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    function renderBranchImportRows(items) {
+        const body = document.getElementById('bi-rows-body');
+        if (!body) return;
+        if (!items.length) {
+            body.innerHTML = '<tr><td colspan="11" class="text-center text-muted py-4">No active items found in the selected source branch.</td></tr>';
+            updateBranchImportSelectedCount();
+            return;
+        }
+        body.innerHTML = items.map((p, idx) => `
+            <tr class="bi-item-row" data-source-id="${p.id}" data-search="${escapeAttr((p.name + ' ' + p.code + ' ' + (p.category_name || '')).toLowerCase())}">
+                <td class="text-center align-middle"><input type="checkbox" class="bi-row-chk" checked onchange="updateBranchImportSelectedCount()"></td>
+                <td><input type="text" class="form-control form-control-sm bi-f-name" value="${escapeAttr(p.name)}"></td>
+                <td><input type="text" class="form-control form-control-sm bi-f-cat" value="${escapeAttr(p.category_name || 'General')}"></td>
+                <td><input type="text" class="form-control form-control-sm bi-f-code" value="${escapeAttr(p.code)}"></td>
+                <td><input type="number" step="0.01" min="0" class="form-control form-control-sm bi-f-price" value="${Number(p.price || 0)}"></td>
+                <td><input type="number" step="0.01" min="0" class="form-control form-control-sm bi-f-cost" value="${Number(p.cost || 0)}"></td>
+                <td><input type="number" step="0.01" min="0" class="form-control form-control-sm bi-f-wholesale" value="${p.wholesale_price !== null && p.wholesale_price !== undefined ? Number(p.wholesale_price) : ''}"></td>
+                <td><input type="number" step="0.01" min="0" class="form-control form-control-sm bi-f-qty" value="${Number(p.qty || 0)}"></td>
+                <td><input type="number" step="0.01" min="0" class="form-control form-control-sm bi-f-alert" value="${Number(p.alert_quantity || 5)}"></td>
+                <td><input type="text" class="form-control form-control-sm bi-f-hsn" value="${escapeAttr(p.hsn_code || '')}"></td>
+                <td><input type="color" class="form-control form-control-sm p-0 bi-f-color" data-has="${p.pos_color_hex ? '1' : '0'}" value="${escapeAttr(p.pos_color_hex || '#FFFFFF')}" onchange="this.dataset.has='1'"></td>
+            </tr>
+        `).join('');
+        updateBranchImportSelectedCount();
+    }
+
+    function filterBranchImportRows() {
+        const q = (document.getElementById('bi-search')?.value || '').trim().toLowerCase();
+        document.querySelectorAll('#bi-rows-body .bi-item-row').forEach(tr => {
+            const hay = tr.getAttribute('data-search') || '';
+            tr.style.display = (!q || hay.includes(q)) ? '' : 'none';
+        });
+    }
+
+    function toggleAllBranchImportRows(checked) {
+        document.querySelectorAll('#bi-rows-body .bi-item-row').forEach(tr => {
+            if (tr.style.display !== 'none') {
+                const chk = tr.querySelector('.bi-row-chk');
+                if (chk) chk.checked = Boolean(checked);
+            }
+        });
+        updateBranchImportSelectedCount();
+    }
+
+    function updateBranchImportSelectedCount() {
+        const cnt = document.querySelectorAll('#bi-rows-body .bi-row-chk:checked').length;
+        const lbl = document.getElementById('bi-selected-count');
+        if (lbl) lbl.textContent = `${cnt} item${cnt === 1 ? '' : 's'} selected`;
+    }
+
+    function executeBranchImport() {
+        const sourceBranchId = Number(document.getElementById('bi-source-branch')?.value || 0);
+        if (!sourceBranchId) {
+            alert('Select a source branch first.');
+            return;
+        }
+        const items = [];
+        document.querySelectorAll('#bi-rows-body .bi-item-row').forEach(tr => {
+            if (!tr.querySelector('.bi-row-chk')?.checked) return;
+            const colorInp = tr.querySelector('.bi-f-color');
+            const colorHex = colorInp && colorInp.dataset.has === '1' ? colorInp.value : null;
+            const wholesaleRaw = tr.querySelector('.bi-f-wholesale')?.value;
+            items.push({
+                source_product_id: Number(tr.getAttribute('data-source-id')),
+                name: tr.querySelector('.bi-f-name')?.value?.trim() || 'Item',
+                category_name: tr.querySelector('.bi-f-cat')?.value?.trim() || null,
+                code: tr.querySelector('.bi-f-code')?.value?.trim() || null,
+                price: Number(tr.querySelector('.bi-f-price')?.value || 0),
+                cost: Number(tr.querySelector('.bi-f-cost')?.value || 0),
+                wholesale_price: wholesaleRaw !== '' ? Number(wholesaleRaw) : null,
+                opening_qty: Number(tr.querySelector('.bi-f-qty')?.value || 0),
+                alert_quantity: Number(tr.querySelector('.bi-f-alert')?.value || 5),
+                hsn_code: tr.querySelector('.bi-f-hsn')?.value?.trim() || null,
+                pos_color_hex: colorHex,
+            });
+        });
+        if (!items.length) {
+            alert('Select at least one item to import.');
+            return;
+        }
+
+        const btn = document.getElementById('bi-submit-btn');
+        if (btn) btn.disabled = true;
+        fetch('{{ route("products.branch-import.execute") }}', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-CSRF-TOKEN': '{{ csrf_token() }}',
+                'X-Requested-With': 'XMLHttpRequest',
+            },
+            body: JSON.stringify({
+                source_branch_id: sourceBranchId,
+                include_categories: Boolean(document.getElementById('bi-inc-cats')?.checked),
+                include_expense_categories: Boolean(document.getElementById('bi-inc-exp-cats')?.checked),
+                override_existing: Boolean(document.getElementById('bi-override')?.checked),
+                items,
+            }),
+        })
+        .then(r => r.json())
+        .then(json => {
+            if (btn) btn.disabled = false;
+            const statusEl = document.getElementById('bi-status');
+            if (!json.success) {
+                if (statusEl) {
+                    statusEl.className = 'alert alert-danger py-2 small';
+                    statusEl.textContent = json.message || 'Branch import failed.';
+                    statusEl.style.display = 'block';
+                }
+                return;
+            }
+            const d = json.data || {};
+            if (statusEl) {
+                statusEl.className = 'alert alert-success py-2 small';
+                statusEl.textContent = `Imported ${d.created_products || 0} new & ${d.updated_products || 0} updated products (${d.created_categories || 0} categories).`;
+                statusEl.style.display = 'block';
+            }
+            if ($.fn.DataTable && $.fn.DataTable.isDataTable('#product-data-table')) {
+                $('#product-data-table').DataTable().ajax.reload();
+            }
+        })
+        .catch(() => {
+            if (btn) btn.disabled = false;
+            alert('Error communicating with server.');
+        });
+    }
+    @endif
 
 </script>
 @endpush

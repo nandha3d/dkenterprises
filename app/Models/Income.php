@@ -12,7 +12,7 @@ class Income extends Model
     use HasFactory;
 
     protected $fillable =[
-        "reference_no", "income_category_id", "warehouse_id", "account_id", "user_id", "cash_register_id", "amount", "note", "created_at"
+        "company_id", "branch_id", "reference_no", "income_category_id", "warehouse_id", "account_id", "user_id", "cash_register_id", "amount", "note", "created_at"
     ];
 
     public function warehouse()

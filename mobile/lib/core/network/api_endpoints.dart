@@ -49,6 +49,8 @@ abstract final class ApiEndpoints {
   static const String products = '/mobile/products';
   static const String productMetadata = '/products/metadata';
   static const String productCatalog = '/products';
+  static const String branchImportPreview = '/products/branch-import/preview';
+  static const String branchImportExecute = '/products/branch-import/execute';
   static String productDetail(int id) => '/products/$id';
 
   // Sales, Quotations & Invoices

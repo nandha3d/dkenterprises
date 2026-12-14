@@ -241,6 +241,8 @@ Route::group(['middleware' => ['common', 'auth', 'active', 'legacy.company']], f
     });
 
     // Need to check again
+    Route::get('products/branch-import/preview', [\App\Http\Controllers\Api\V1\BranchImportController::class, 'preview'])->name('products.branch-import.preview');
+    Route::post('products/branch-import/execute', [\App\Http\Controllers\Api\V1\BranchImportController::class, 'execute'])->name('products.branch-import.execute');
     Route::resource('products', ProductController::class)->except(['show']);
     Route::controller(ProductController::class)->group(function () {
         Route::post('products/product-data', 'productData');

@@ -14,7 +14,7 @@ class PartnerApiController extends BaseApiController
     {
         $request->validate(['per_page' => 'sometimes|integer|min:1|max:100', 'search' => 'nullable|string|max:100']);
         $context = $this->companyContext($request);
-        $query = Customer::forCompany($context)->with(['customerGroup' => fn ($q) => $q->forCompany($context)]);
+        $query = Customer::forBranch($context)->with(['customerGroup' => fn ($q) => $q->forCompany($context)]);
         if ($request->filled('search')) {
             $term = $request->search;
             $query->where(function ($q) use ($term) {
@@ -37,7 +37,7 @@ class PartnerApiController extends BaseApiController
     public function suppliers(Request $request): JsonResponse
     {
         $request->validate(['per_page' => 'sometimes|integer|min:1|max:100', 'search' => 'nullable|string|max:100']);
-        $query = Supplier::forCompany($this->companyContext($request));
+        $query = Supplier::forBranch($this->companyContext($request));
         if ($request->filled('search')) {
             $term = $request->search;
             $query->where(function ($q) use ($term) {
@@ -63,10 +63,10 @@ class PartnerApiController extends BaseApiController
     public function updateCreditLimit(Request $request, int $id): JsonResponse
     {
         $context = $this->companyContext($request);
-        $customer = Customer::forCompany($context)->find($id);
+        $customer = Customer::forBranch($context)->find($id);
 
         if (!$customer) {
-            return $this->sendError('Customer not found in active company.', [], 404);
+            return $this->sendError('Customer not found in active branch.', [], 404);
         }
 
         $validated = $request->validate([
@@ -95,10 +95,10 @@ class PartnerApiController extends BaseApiController
     {
         $context = $this->companyContext($request);
         $companyId = $context->companyId;
-        $supplier = Supplier::forCompany($context)->find($id);
+        $supplier = Supplier::forBranch($context)->find($id);
 
         if (!$supplier) {
-            return $this->sendError('Supplier not found in active company.', [], 404);
+            return $this->sendError('Supplier not found in active branch.', [], 404);
         }
 
         $validated = $request->validate([
@@ -115,6 +115,7 @@ class PartnerApiController extends BaseApiController
         $result = \Illuminate\Support\Facades\DB::transaction(function () use ($context, $companyId, $supplier, $amount, $payingMethod, $note, $voucherRef) {
             $openPurchases = \Illuminate\Support\Facades\DB::table('purchases')
                 ->where('company_id', $companyId)
+                ->when(\Illuminate\Support\Facades\Schema::hasColumn('purchases', 'branch_id'), fn ($q) => $q->where('branch_id', $context->branchId))
                 ->where('supplier_id', $supplier->id)
                 ->whereNull('deleted_at')
                 ->whereColumn('paid_amount', '<', 'grand_total')

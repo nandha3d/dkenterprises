@@ -15,6 +15,6 @@ class Account extends Model
     }
 
     protected $fillable =[
-        "account_no", "name", "initial_balance", "total_balance", "note", "is_default", "is_active", "code", "type", "parent_account_id", "is_payment"
+        "company_id", "branch_id", "account_no", "name", "initial_balance", "total_balance", "note", "is_default", "is_active", "code", "type", "parent_account_id", "is_payment"
     ];
 }

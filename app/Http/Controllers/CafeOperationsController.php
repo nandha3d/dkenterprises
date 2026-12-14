@@ -38,6 +38,21 @@ class CafeOperationsController extends Controller
         if ($companyId) {
             $productsQuery->where('company_id', $companyId);
             if ($branchId) {
+                if (\Illuminate\Support\Facades\Schema::hasColumn('products', 'branch_id')) {
+                    $productsQuery->where('branch_id', $branchId);
+                }
+                if (\Illuminate\Support\Facades\Schema::hasColumn('cafe_raw_materials', 'company_id')) {
+                    $rawMaterialsQuery->where('company_id', $companyId);
+                }
+                if (\Illuminate\Support\Facades\Schema::hasColumn('cafe_raw_materials', 'branch_id')) {
+                    $rawMaterialsQuery->where('branch_id', $branchId);
+                }
+                if (\Illuminate\Support\Facades\Schema::hasColumn('cafe_cash_drawers', 'company_id')) {
+                    $cashDrawersQuery->where('company_id', $companyId);
+                }
+                if (\Illuminate\Support\Facades\Schema::hasColumn('cafe_cash_drawers', 'branch_id')) {
+                    $cashDrawersQuery->where('branch_id', $branchId);
+                }
                 $warehousesQuery->accessibleInBranch($companyId, $branchId);
             } else {
                 $warehousesQuery->where('company_id', $companyId);
@@ -64,7 +79,8 @@ class CafeOperationsController extends Controller
             $product = Product::findOrFail($request->product_id);
             $closing = (float) $request->opening_stock + (float) $request->received_today - (float) $request->consumed_today;
 
-            $logId = DB::table('cafe_raw_materials')->insertGetId([
+            $context = $request->attributes->get(CompanyContext::class);
+            $payload = [
                 'log_date' => $request->log_date ?? now()->toDateString(),
                 'product_id' => $product->id,
                 'item_name' => $product->name,
@@ -76,7 +92,16 @@ class CafeOperationsController extends Controller
                 'user_id' => Auth::id() ?? 1,
                 'created_at' => now(),
                 'updated_at' => now(),
-            ]);
+            ];
+            if ($context) {
+                if (\Illuminate\Support\Facades\Schema::hasColumn('cafe_raw_materials', 'company_id')) {
+                    $payload['company_id'] = $context->companyId;
+                }
+                if (\Illuminate\Support\Facades\Schema::hasColumn('cafe_raw_materials', 'branch_id')) {
+                    $payload['branch_id'] = $context->branchId;
+                }
+            }
+            $logId = DB::table('cafe_raw_materials')->insertGetId($payload);
 
             app(InventoryMovementService::class)->issue(new StockMovementCommand(
                 date: $request->log_date ?? now()->toDateString(),
@@ -125,7 +150,7 @@ class CafeOperationsController extends Controller
 
         $status = abs($discrepancy) < 1 ? 'balanced' : ($discrepancy > 0 ? 'over' : 'short');
 
-        DB::table('cafe_cash_drawers')->insert([
+        $drawerPayload = [
             'drawer_date' => $date,
             'cashier_id' => Auth::id() ?? 1,
             'opening_float' => $request->opening_float,
@@ -140,7 +165,14 @@ class CafeOperationsController extends Controller
             'notes' => $request->notes,
             'created_at' => now(),
             'updated_at' => now(),
-        ]);
+        ];
+        if ($companyId && \Illuminate\Support\Facades\Schema::hasColumn('cafe_cash_drawers', 'company_id')) {
+            $drawerPayload['company_id'] = $companyId;
+        }
+        if ($branchId && \Illuminate\Support\Facades\Schema::hasColumn('cafe_cash_drawers', 'branch_id')) {
+            $drawerPayload['branch_id'] = $branchId;
+        }
+        DB::table('cafe_cash_drawers')->insert($drawerPayload);
 
         return redirect()->back()->with('message', "Evening counter cash drawer reconciled: Status is {$status} (Discrepancy: ₹ " . number_format($discrepancy, 2) . ").");
     }
@@ -168,10 +200,12 @@ class CafeOperationsController extends Controller
 
         $categories = Category::where('is_active', true)
             ->where('company_id', $companyId)
+            ->when($branchId && \Illuminate\Support\Facades\Schema::hasColumn('categories', 'branch_id'), fn ($q) => $q->where('branch_id', $branchId))
             ->orderBy('name')
             ->get();
         $products = Product::where('is_active', true)
             ->where('company_id', $companyId)
+            ->when($branchId && \Illuminate\Support\Facades\Schema::hasColumn('products', 'branch_id'), fn ($q) => $q->where('branch_id', $branchId))
             ->orderByDesc('featured')
             ->orderBy('name')
             ->select('id', 'name', 'code', 'price', 'image', 'category_id', 'qty', 'type', 'featured', 'pos_color_hex')

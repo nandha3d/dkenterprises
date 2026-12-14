@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/api_endpoints.dart';
 import '../../../core/providers.dart';
+import '../../auth/domain/auth_models.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../core/ui/empty_state.dart';
@@ -72,16 +73,37 @@ class _ProductsCatalogScreenState extends ConsumerState<ProductsCatalogScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<AuthState>(authNotifierProvider, (prev, next) {
+      if (prev?.activeCompany?.id != next.activeCompany?.id ||
+          prev?.activeBranch?.id != next.activeBranch?.id) {
+        if (mounted) {
+          setState(() {
+            _products = [];
+            _filteredProducts = [];
+          });
+          _loadProducts();
+        }
+      }
+    });
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final cardCol = isDark ? AppColors.darkCard : AppColors.lightCard;
     final borderCol = isDark ? AppColors.darkBorder : AppColors.lightBorder;
     final textCol = isDark ? AppColors.darkTextPrimary : AppColors.lightTextPrimary;
     final textMuted = isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
 
+    final authState = ref.watch(authNotifierProvider);
+    final isOwner = authState.isSuperAdmin || (authState.user?.roleId ?? 99) <= 2;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Product Catalog & Config'),
         actions: [
+          if (isOwner)
+            IconButton(
+              tooltip: 'Import from Branch',
+              icon: const Icon(Icons.copy_all_rounded, color: AppColors.primary),
+              onPressed: _openBranchImportSheet,
+            ),
           IconButton(
             tooltip: 'Refresh Catalog',
             icon: const Icon(Icons.refresh),
@@ -387,6 +409,509 @@ class _ProductsCatalogScreenState extends ConsumerState<ProductsCatalogScreen> {
         icon: const Icon(Icons.add),
         label: const Text('New Product'),
       ),
+    );
+  }
+
+  Future<void> _openBranchImportSheet() async {
+    final imported = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _BranchImportSheet(ref: ref),
+    );
+    if (imported == true && mounted) {
+      await _loadProducts();
+    }
+  }
+}
+
+class _EditableImportRow {
+  final int sourceProductId;
+  bool selected;
+  bool expanded;
+  final TextEditingController nameCtrl;
+  final TextEditingController catCtrl;
+  final TextEditingController codeCtrl;
+  final TextEditingController priceCtrl;
+  final TextEditingController costCtrl;
+  final TextEditingController wholesaleCtrl;
+  final TextEditingController qtyCtrl;
+  final TextEditingController alertCtrl;
+  final TextEditingController hsnCtrl;
+  String? posColorHex;
+
+  _EditableImportRow.fromMap(Map<String, dynamic> raw)
+      : sourceProductId = int.tryParse((raw['id'] ?? 0).toString()) ?? 0,
+        selected = true,
+        expanded = false,
+        nameCtrl = TextEditingController(text: (raw['name'] ?? '').toString()),
+        catCtrl = TextEditingController(text: (raw['category_name'] ?? 'General').toString()),
+        codeCtrl = TextEditingController(text: (raw['code'] ?? '').toString()),
+        priceCtrl = TextEditingController(text: ((raw['price'] as num?)?.toDouble() ?? 0).toStringAsFixed(2)),
+        costCtrl = TextEditingController(text: ((raw['cost'] as num?)?.toDouble() ?? 0).toStringAsFixed(2)),
+        wholesaleCtrl = TextEditingController(
+          text: raw['wholesale_price'] != null ? ((raw['wholesale_price'] as num).toDouble()).toStringAsFixed(2) : '',
+        ),
+        qtyCtrl = TextEditingController(text: ((raw['qty'] as num?)?.toDouble() ?? 0).toStringAsFixed(0)),
+        alertCtrl = TextEditingController(text: ((raw['alert_quantity'] as num?)?.toDouble() ?? 5).toStringAsFixed(0)),
+        hsnCtrl = TextEditingController(text: (raw['hsn_code'] ?? '').toString()),
+        posColorHex = raw['pos_color_hex']?.toString();
+
+  void dispose() {
+    nameCtrl.dispose();
+    catCtrl.dispose();
+    codeCtrl.dispose();
+    priceCtrl.dispose();
+    costCtrl.dispose();
+    wholesaleCtrl.dispose();
+    qtyCtrl.dispose();
+    alertCtrl.dispose();
+    hsnCtrl.dispose();
+  }
+}
+
+class _BranchImportSheet extends StatefulWidget {
+  final WidgetRef ref;
+  const _BranchImportSheet({required this.ref});
+
+  @override
+  State<_BranchImportSheet> createState() => _BranchImportSheetState();
+}
+
+class _BranchImportSheetState extends State<_BranchImportSheet> {
+  bool _loading = true;
+  bool _submitting = false;
+  String? _error;
+  Map<String, dynamic>? _targetBranch;
+  List<Map<String, dynamic>> _sourceBranches = [];
+  int? _selectedSourceBranchId;
+  List<_EditableImportRow> _rows = [];
+  String _search = '';
+  bool _includeCategories = true;
+  bool _includeExpenseCategories = false;
+  bool _overrideExisting = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPreview();
+  }
+
+  @override
+  void dispose() {
+    for (final r in _rows) {
+      r.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _loadPreview({int? sourceBranchId}) async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    final client = widget.ref.read(apiClientProvider);
+    final res = await client.get<Map<String, dynamic>>(
+      ApiEndpoints.branchImportPreview,
+      queryParameters: sourceBranchId != null ? {'source_branch_id': sourceBranchId} : null,
+      fromJson: (raw) => raw is Map && raw['data'] is Map
+          ? Map<String, dynamic>.from(raw['data'] as Map)
+          : (raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{}),
+    );
+    if (!mounted) return;
+    if (!res.isSuccess || res.dataOrNull == null) {
+      setState(() {
+        _loading = false;
+        _error = res.failureOrNull?.message ?? 'Failed to load branch catalog.';
+      });
+      return;
+    }
+    final data = res.dataOrNull!;
+    for (final r in _rows) {
+      r.dispose();
+    }
+    final rawBranches = data['source_branches'] as List<dynamic>? ?? const [];
+    final rawProducts = data['products'] as List<dynamic>? ?? const [];
+    setState(() {
+      _targetBranch = data['target_branch'] is Map ? Map<String, dynamic>.from(data['target_branch'] as Map) : null;
+      _sourceBranches = rawBranches.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      _selectedSourceBranchId = int.tryParse((data['selected_source_branch_id'] ?? '').toString());
+      _rows = rawProducts.whereType<Map>().map((e) => _EditableImportRow.fromMap(Map<String, dynamic>.from(e))).toList();
+      _loading = false;
+    });
+  }
+
+  Future<void> _executeImport() async {
+    if (_selectedSourceBranchId == null) return;
+    final selected = _rows.where((r) => r.selected).toList();
+    if (selected.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Select at least one item to import.')),
+      );
+      return;
+    }
+
+    setState(() => _submitting = true);
+    final itemsPayload = selected.map((r) {
+      final wholesale = double.tryParse(r.wholesaleCtrl.text.trim());
+      return {
+        'source_product_id': r.sourceProductId,
+        'name': r.nameCtrl.text.trim().isEmpty ? 'Item' : r.nameCtrl.text.trim(),
+        'category_name': r.catCtrl.text.trim().isEmpty ? null : r.catCtrl.text.trim(),
+        'code': r.codeCtrl.text.trim().isEmpty ? null : r.codeCtrl.text.trim(),
+        'price': double.tryParse(r.priceCtrl.text.trim()) ?? 0.0,
+        'cost': double.tryParse(r.costCtrl.text.trim()) ?? 0.0,
+        if (wholesale != null) 'wholesale_price': wholesale,
+        'opening_qty': double.tryParse(r.qtyCtrl.text.trim()) ?? 0.0,
+        'alert_quantity': double.tryParse(r.alertCtrl.text.trim()) ?? 5.0,
+        'hsn_code': r.hsnCtrl.text.trim().isEmpty ? null : r.hsnCtrl.text.trim(),
+        if (r.posColorHex != null) 'pos_color_hex': r.posColorHex,
+      };
+    }).toList();
+
+    final client = widget.ref.read(apiClientProvider);
+    final res = await client.post<Map<String, dynamic>>(
+      ApiEndpoints.branchImportExecute,
+      data: {
+        'source_branch_id': _selectedSourceBranchId,
+        'include_categories': _includeCategories,
+        'include_expense_categories': _includeExpenseCategories,
+        'override_existing': _overrideExisting,
+        'items': itemsPayload,
+      },
+      fromJson: (raw) => raw is Map && raw['data'] is Map
+          ? Map<String, dynamic>.from(raw['data'] as Map)
+          : <String, dynamic>{},
+    );
+
+    if (!mounted) return;
+    setState(() => _submitting = false);
+
+    if (res.isSuccess) {
+      final d = res.dataOrNull ?? {};
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Imported ${d['created_products'] ?? 0} new & ${d['updated_products'] ?? 0} updated items.',
+          ),
+          backgroundColor: AppColors.success,
+        ),
+      );
+      Navigator.of(context).pop(true);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res.failureOrNull?.message ?? 'Branch import failed.'),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final surface = isDark ? AppColors.darkSurface : Colors.white;
+    final borderCol = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final q = _search.trim().toLowerCase();
+    final visibleRows = q.isEmpty
+        ? _rows
+        : _rows.where((r) =>
+            r.nameCtrl.text.toLowerCase().contains(q) ||
+            r.codeCtrl.text.toLowerCase().contains(q) ||
+            r.catCtrl.text.toLowerCase().contains(q)).toList();
+    final selectedCount = _rows.where((r) => r.selected).length;
+
+    return DraggableScrollableSheet(
+      initialChildSize: 0.90,
+      minChildSize: 0.55,
+      maxChildSize: 0.96,
+      expand: false,
+      builder: (_, scrollCtrl) {
+        return Container(
+          decoration: BoxDecoration(
+            color: surface,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+            border: Border.all(color: borderCol),
+          ),
+          child: Column(
+            children: [
+              const SizedBox(height: 10),
+              Container(
+                width: 42,
+                height: 4,
+                decoration: BoxDecoration(color: borderCol, borderRadius: BorderRadius.circular(99)),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 12, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Import Catalog from Branch',
+                            style: AppTypography.title.copyWith(fontSize: 16),
+                          ),
+                          Text(
+                            _targetBranch != null
+                                ? 'Target: ${_targetBranch!['name']} · Edit any field before importing'
+                                : 'Clone & override items into active branch',
+                            style: AppTypography.caption,
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.of(context).pop(false),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
+              ),
+              Divider(height: 1, color: borderCol),
+              Expanded(
+                child: _loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : _error != null
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Text(_error!, textAlign: TextAlign.center),
+                            ),
+                          )
+                        : _sourceBranches.isEmpty
+                            ? const Center(
+                                child: Padding(
+                                  padding: EdgeInsets.all(24),
+                                  child: Text('No other active branches found to import from.'),
+                                ),
+                              )
+                            : ListView(
+                                controller: scrollCtrl,
+                                padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+                                children: [
+                                  DropdownButtonFormField<int>(
+                                    value: _selectedSourceBranchId,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Source Branch (Copy From)',
+                                      isDense: true,
+                                    ),
+                                    items: _sourceBranches.map((b) {
+                                      return DropdownMenuItem<int>(
+                                        value: int.tryParse((b['id'] ?? '').toString()),
+                                        child: Text(
+                                          '${b['name']} (${b['product_count']} items, ${b['category_count']} cats)',
+                                        ),
+                                      );
+                                    }).toList(),
+                                    onChanged: (val) {
+                                      if (val != null) {
+                                        _loadPreview(sourceBranchId: val);
+                                      }
+                                    },
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 6,
+                                    children: [
+                                      FilterChip(
+                                        label: const Text('Categories', style: TextStyle(fontSize: 11)),
+                                        selected: _includeCategories,
+                                        onSelected: (v) => setState(() => _includeCategories = v),
+                                      ),
+                                      FilterChip(
+                                        label: const Text('Expense Cats', style: TextStyle(fontSize: 11)),
+                                        selected: _includeExpenseCategories,
+                                        onSelected: (v) => setState(() => _includeExpenseCategories = v),
+                                      ),
+                                      FilterChip(
+                                        label: const Text('Override SKUs', style: TextStyle(fontSize: 11)),
+                                        selected: _overrideExisting,
+                                        onSelected: (v) => setState(() => _overrideExisting = v),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: TextField(
+                                          decoration: const InputDecoration(
+                                            isDense: true,
+                                            prefixIcon: Icon(Icons.search, size: 18),
+                                            hintText: 'Filter items...',
+                                          ),
+                                          onChanged: (v) => setState(() => _search = v),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      TextButton(
+                                        onPressed: () {
+                                          final allSel = visibleRows.every((r) => r.selected);
+                                          setState(() {
+                                            for (final r in visibleRows) {
+                                              r.selected = !allSel;
+                                            }
+                                          });
+                                        },
+                                        child: Text(visibleRows.every((r) => r.selected) ? 'None' : 'All'),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 10),
+                                  ...visibleRows.map((row) {
+                                    return Card(
+                                      margin: const EdgeInsets.only(bottom: 8),
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(10),
+                                        child: Column(
+                                          children: [
+                                            Row(
+                                              children: [
+                                                Checkbox(
+                                                  value: row.selected,
+                                                  onChanged: (v) => setState(() => row.selected = v ?? false),
+                                                ),
+                                                Expanded(
+                                                  child: Column(
+                                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                                    children: [
+                                                      Text(
+                                                        row.nameCtrl.text,
+                                                        style: AppTypography.label.copyWith(fontSize: 13.5),
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow.ellipsis,
+                                                      ),
+                                                      Text(
+                                                        '${row.catCtrl.text} · ${row.codeCtrl.text} · ₹${row.priceCtrl.text} (Cost ₹${row.costCtrl.text})',
+                                                        style: AppTypography.caption,
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow.ellipsis,
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                                IconButton(
+                                                  tooltip: 'Override Details',
+                                                  icon: Icon(row.expanded ? Icons.expand_less : Icons.edit_outlined, size: 20),
+                                                  onPressed: () => setState(() => row.expanded = !row.expanded),
+                                                ),
+                                              ],
+                                            ),
+                                            if (row.expanded) ...[
+                                              const Divider(height: 12),
+                                              TextField(
+                                                controller: row.nameCtrl,
+                                                decoration: const InputDecoration(labelText: 'Item Name', isDense: true),
+                                                onChanged: (_) => setState(() {}),
+                                              ),
+                                              const SizedBox(height: 8),
+                                              Row(
+                                                children: [
+                                                  Expanded(
+                                                    child: TextField(
+                                                      controller: row.catCtrl,
+                                                      decoration: const InputDecoration(labelText: 'Category', isDense: true),
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Expanded(
+                                                    child: TextField(
+                                                      controller: row.codeCtrl,
+                                                      decoration: const InputDecoration(labelText: 'SKU / Code', isDense: true),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                              const SizedBox(height: 8),
+                                              Row(
+                                                children: [
+                                                  Expanded(
+                                                    child: TextField(
+                                                      controller: row.priceCtrl,
+                                                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                                      decoration: const InputDecoration(labelText: 'Price (₹)', isDense: true),
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Expanded(
+                                                    child: TextField(
+                                                      controller: row.costCtrl,
+                                                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                                      decoration: const InputDecoration(labelText: 'Cost (₹)', isDense: true),
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Expanded(
+                                                    child: TextField(
+                                                      controller: row.qtyCtrl,
+                                                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                                      decoration: const InputDecoration(labelText: 'Open Qty', isDense: true),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                              const SizedBox(height: 8),
+                                              Row(
+                                                children: [
+                                                  Expanded(
+                                                    child: TextField(
+                                                      controller: row.wholesaleCtrl,
+                                                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                                      decoration: const InputDecoration(labelText: 'Wholesale ₹', isDense: true),
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Expanded(
+                                                    child: TextField(
+                                                      controller: row.alertCtrl,
+                                                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                                      decoration: const InputDecoration(labelText: 'Alert Qty', isDense: true),
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Expanded(
+                                                    child: TextField(
+                                                      controller: row.hsnCtrl,
+                                                      decoration: const InputDecoration(labelText: 'HSN', isDense: true),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
+                                    );
+                                  }),
+                                ],
+                              ),
+              ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(16, 10, 16, MediaQuery.viewInsetsOf(context).bottom + 14),
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 46,
+                  child: FilledButton.icon(
+                    onPressed: (_loading || _submitting || selectedCount == 0) ? null : _executeImport,
+                    icon: _submitting
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : const Icon(Icons.download_rounded),
+                    label: Text('Import $selectedCount Item${selectedCount == 1 ? '' : 's'} to Current Branch'),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

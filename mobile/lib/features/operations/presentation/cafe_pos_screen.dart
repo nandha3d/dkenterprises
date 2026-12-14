@@ -2089,6 +2089,18 @@ class _CafePosScreenState extends ConsumerState<CafePosScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<AuthState>(authNotifierProvider, (prev, next) {
+      if (prev?.activeCompany?.id != next.activeCompany?.id ||
+          prev?.activeBranch?.id != next.activeBranch?.id) {
+        if (mounted) {
+          setState(() {
+            _colorThemeOverride = null;
+            _catColorOverrides.clear();
+            _prodColorOverrides.clear();
+          });
+        }
+      }
+    });
     final skin = RippleSkin.of(context);
     final posState = ref.watch(posNotifierProvider);
     final bootstrap = posState.bootstrap;

@@ -19,6 +19,7 @@ class Overtime extends Model
     protected $table = "overtimes";
     protected $fillable = [
         'company_id',
+        'branch_id',
         'employee_id',
         'date',
         'hours',

@@ -209,8 +209,8 @@ class CategoryController extends Controller
 
     public function edit($id)
     {
-        $lims_category_data = DB::table('categories')->where('id', $id)->first();
-        $lims_parent_data = DB::table('categories')->where('id', $lims_category_data->parent_id)->first();
+        $lims_category_data = Category::findOrFail($id);
+        $lims_parent_data = $lims_category_data->parent_id ? Category::find($lims_category_data->parent_id) : null;
         if($lims_parent_data){
             $lims_category_data->parent = $lims_parent_data->name;
         }
@@ -222,7 +222,7 @@ class CategoryController extends Controller
         if(!config('app.user_verified'))
             return redirect()->back()->with('not_permitted', __('db.This feature is disable for demo!'));
 
-        $lims_category_data = DB::table('categories')->where('id', $request->category_id)->first();
+        $lims_category_data = Category::findOrFail($request->category_id);
 
         $input = $request->except('image','icon','_method','_token','category_id');
 

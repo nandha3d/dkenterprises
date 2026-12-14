@@ -21,12 +21,14 @@ class CompanyScopedBuilder extends Builder
         'categories', 'brands', 'units', 'customer_groups', 'customers', 'suppliers', 'billers', 'warehouses',
         'products', 'sales', 'product_sales', 'purchases', 'product_purchases', 'payments', 'product_warehouse',
         'transfers', 'product_transfer', 'returns', 'product_returns', 'return_purchases', 'purchase_product_return',
-        'adjustments', 'product_adjustments', 'stock_counts', 'expenses', 'accounts', 'quotations', 'incomes',
+        'adjustments', 'product_adjustments', 'stock_counts', 'expenses', 'expense_categories', 'accounts', 'quotations', 'incomes',
         'money_transfers', 'payrolls', 'deliveries', 'damage_stocks', 'exchanges',
         'variants', 'product_variants', 'discounts', 'discount_plans', 'discount_plan_customers', 'taxes',
         'discount_plan_discounts', 'departments', 'designations', 'shifts', 'leave_types', 'employees',
         'attendances', 'overtimes', 'leaves', 'employee_transactions', 'bom_lines', 'production_outputs',
         'job_work_dispatch_lines', 'job_work_receipt_lines',
+        'tables', 'cafe_raw_materials', 'cafe_cash_drawers',
+        'water_can_deliveries', 'water_tanker_trips', 'water_can_routes',
     ];
 
     private bool $companyScoped = false;
@@ -156,7 +158,9 @@ class CompanyScopedBuilder extends Builder
         $this->companyScoped = true;
         $company = (int) $context->companyId;
         $this->groupDisjunction($this);
+        $baseTable = null;
         if ([$table, $alias] = $this->parse($this->from)) {
+            $baseTable = $table;
             if ($this->owned($table)) {
                 $this->whereRaw($this->grammar->wrap($alias.'.company_id').' = '.$company);
             }
@@ -170,7 +174,7 @@ class CompanyScopedBuilder extends Builder
                 if ($this->owned($table)) {
                     $join->whereRaw($this->grammar->wrap($alias.'.company_id').' = '.$company);
                 }
-                app(\App\Services\Platform\BranchAccess::class)->scope($join, $table, $alias, $context);
+                app(\App\Services\Platform\BranchAccess::class)->scope($join, $table, $alias, $context, true, $baseTable);
             }
         }
     }
@@ -246,6 +250,16 @@ class CompanyScopedBuilder extends Builder
                 }
                 if ($stamp) {
                     $row['company_id'] = $context->companyId;
+                }
+            }
+            if ($stamp
+                && in_array($table, \App\Services\Platform\BranchAccess::BRANCH_OWNED_TABLES, true)
+                && app(SchemaCache::class)->hasColumn($this->connection, $table, 'branch_id')) {
+                if (array_key_exists('branch_id', $row) && $row['branch_id'] !== null && (int) $row['branch_id'] !== $context->branchId) {
+                    throw new \Illuminate\Auth\Access\AuthorizationException('The record belongs to another branch.');
+                }
+                if (!array_key_exists('branch_id', $row) || $row['branch_id'] === null) {
+                    $row['branch_id'] = $context->branchId;
                 }
             }
             app(\App\Services\Platform\BranchAccess::class)->validateReferences($table, $row, $context);

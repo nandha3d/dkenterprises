@@ -17,6 +17,7 @@ class Leave extends Model
     protected $table = 'leaves';
     protected $fillable = [
         'company_id',
+        'branch_id',
         'employee_id',
         'leave_types',
         'start_date',

@@ -84,7 +84,7 @@ class ExpenseController extends Controller
         $this->staffAccessCheck($q);
         if($warehouse_id)
             $q = $q->where('warehouse_id', $warehouse_id);
-        elseif ($branchWarehouseIds !== null) {
+        elseif ($branchWarehouseIds !== null && !\Illuminate\Support\Facades\Schema::hasColumn('expenses', 'branch_id')) {
             if (!empty($branchWarehouseIds)) {
                 $q = $q->where(fn ($sub) => $sub->whereIn('warehouse_id', $branchWarehouseIds)->when($isMainBranch, fn ($s) => $s->orWhereNull('warehouse_id')));
             } elseif (!$isMainBranch) {
@@ -113,7 +113,7 @@ class ExpenseController extends Controller
             $this->staffAccessCheck($q);
             if($warehouse_id)
                 $q = $q->where('warehouse_id', $warehouse_id);
-            elseif ($branchWarehouseIds !== null) {
+            elseif ($branchWarehouseIds !== null && !\Illuminate\Support\Facades\Schema::hasColumn('expenses', 'branch_id')) {
                 if (!empty($branchWarehouseIds)) {
                     $q = $q->where(fn ($sub) => $sub->whereIn('warehouse_id', $branchWarehouseIds)->when($isMainBranch, fn ($s) => $s->orWhereNull('warehouse_id')));
                 } elseif (!$isMainBranch) {
@@ -272,11 +272,17 @@ class ExpenseController extends Controller
         $data['user_id'] = Auth::id();
         $data['employee_id'] = $request->employee_id ?? null;
         $data['type'] = $request->type ?? $request->expense_type ?? null;
+        $context = $request->attributes->get(\App\Services\Platform\CompanyContext::class);
         $data['company_id'] = $data['company_id']
-            ?? $request->attributes->get(\App\Services\Platform\CompanyContext::class)?->companyId
+            ?? $context?->companyId
             ?? (request()->hasSession() ? session('company_id') : null)
             ?? (Auth::check() ? DB::table('company_user')->where('user_id', Auth::id())->where('is_default', 1)->value('company_id') : null)
             ?? 1;
+        if (\Illuminate\Support\Facades\Schema::hasColumn('expenses', 'branch_id')) {
+            $data['branch_id'] = $data['branch_id']
+                ?? $context?->branchId
+                ?? (request()->hasSession() && session('branch_id') ? (int) session('branch_id') : null);
+        }
 
         $qty = max(0.001, (float) ($request->input('qty', 1) ?: 1));
         $unit = $request->filled('unit') ? trim((string) $request->input('unit')) : null;

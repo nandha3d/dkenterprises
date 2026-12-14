@@ -179,6 +179,8 @@ Route::prefix('v1')->group(function () {
         // Products & Catalog
         Route::prefix('products')->group(function () {
             Route::get('metadata', [ProductApiController::class, 'metadata'])->middleware('company.context')->name('api.v1.products.metadata');
+            Route::get('branch-import/preview', [\App\Http\Controllers\Api\V1\BranchImportController::class, 'preview'])->middleware('company.context')->name('api.v1.products.branch-import.preview');
+            Route::post('branch-import/execute', [\App\Http\Controllers\Api\V1\BranchImportController::class, 'execute'])->middleware('company.context')->name('api.v1.products.branch-import.execute');
             Route::get('/', [ProductApiController::class, 'index'])->middleware('company.context')->name('api.v1.products.index');
             Route::post('/', [ProductApiController::class, 'store'])->middleware('company.context')->name('api.v1.products.store');
             Route::get('search/{term}', [ProductApiController::class, 'search'])->middleware('company.context')->name('api.v1.products.search');

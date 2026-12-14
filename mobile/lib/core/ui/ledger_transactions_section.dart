@@ -761,20 +761,22 @@ Future<void> showJournalPostingDetailSheet(
                       const SizedBox(height: 12),
 
                       // Collapsible Accounting View (for bookkeepers)
-                      Theme(
-                        data: Theme.of(sheetCtx).copyWith(dividerColor: Colors.transparent),
-                        child: ExpansionTile(
-                          tilePadding: EdgeInsets.zero,
-                          childrenPadding: EdgeInsets.zero,
-                          title: Text(
-                            'Accounting Journal Breakdown (Dr/Cr)',
-                            style: GoogleFonts.inter(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: textMuted,
+                      Material(
+                        color: Colors.transparent,
+                        child: Theme(
+                          data: Theme.of(sheetCtx).copyWith(dividerColor: Colors.transparent),
+                          child: ExpansionTile(
+                            tilePadding: EdgeInsets.zero,
+                            childrenPadding: EdgeInsets.zero,
+                            title: Text(
+                              'Accounting Journal Breakdown (Dr/Cr)',
+                              style: GoogleFonts.inter(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: textMuted,
+                              ),
                             ),
-                          ),
-                          children: [
+                            children: [
                             Container(
                               decoration: BoxDecoration(
                                 color: subtleBg,
@@ -893,6 +895,7 @@ Future<void> showJournalPostingDetailSheet(
                           ],
                         ),
                       ),
+                    ),
                     ],
                   ),
                 ),

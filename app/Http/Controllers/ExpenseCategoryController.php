@@ -29,30 +29,40 @@ class ExpenseCategoryController extends Controller
 
     public function store(Request $request)
     {
+        $context = $request->attributes->get(\App\Services\Platform\CompanyContext::class);
+        $companyId = (int) ($context?->companyId
+            ?? $request->input('company_id')
+            ?? (request()->hasSession() ? session('company_id') : null)
+            ?? (\Illuminate\Support\Facades\Auth::check()
+                ? DB::table('company_user')->where('user_id', \Illuminate\Support\Facades\Auth::id())->where('is_default', 1)->value('company_id')
+                : null)
+            ?? 1);
+        $branchId = $context?->branchId ?? (request()->hasSession() ? (session('branch_id') ? (int) session('branch_id') : null) : null);
+        $hasBranchCol = \Illuminate\Support\Facades\Schema::hasColumn('expense_categories', 'branch_id');
+
         $request->validate([
             'name' => ['required', 'string', 'max:191'],
             'code' => [
                 'nullable',
                 'max:255',
-                Rule::unique('expense_categories')->where(function ($query) {
-                    return $query->where('is_active', 1);
+                Rule::unique('expense_categories')->where(function ($query) use ($companyId, $branchId, $hasBranchCol) {
+                    $query->where('is_active', 1)->where('company_id', $companyId);
+                    if ($hasBranchCol && $branchId !== null) {
+                        $query->where('branch_id', $branchId);
+                    }
+                    return $query;
                 }),
             ],
         ]);
 
-        $data = $request->only(['name', 'code', 'company_id', 'is_active']);
+        $data = $request->only(['name', 'code', 'company_id', 'branch_id', 'is_active']);
         if (empty($data['code'])) {
             $data['code'] = 'EXP-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 6));
         }
         $data['is_active'] = true;
-        if (empty($data['company_id'])) {
-            $companyId = $request->attributes->get(\App\Services\Platform\CompanyContext::class)?->companyId
-                ?? (request()->hasSession() ? session('company_id') : null)
-                ?? (\Illuminate\Support\Facades\Auth::check()
-                    ? DB::table('company_user')->where('user_id', \Illuminate\Support\Facades\Auth::id())->where('is_default', 1)->value('company_id')
-                    : null)
-                ?? 1;
-            $data['company_id'] = (int) $companyId;
+        $data['company_id'] = (int) ($data['company_id'] ?: $companyId);
+        if ($hasBranchCol && empty($data['branch_id']) && $branchId !== null) {
+            $data['branch_id'] = (int) $branchId;
         }
 
         $category = ExpenseCategory::create($data);
@@ -75,23 +85,27 @@ class ExpenseCategoryController extends Controller
 
     public function edit($id)
     {
-        $lims_expense_category_data = ExpenseCategory::find($id);
-        return $lims_expense_category_data;
+        return ExpenseCategory::findOrFail($id);
     }
 
     public function update(Request $request, $id)
     {
+        $lims_expense_category_data = ExpenseCategory::findOrFail($request->expense_category_id ?: $id);
+        $hasBranchCol = \Illuminate\Support\Facades\Schema::hasColumn('expense_categories', 'branch_id');
         $this->validate($request, [
             'code' => [
                 'max:255',
-                    Rule::unique('expense_categories')->ignore($request->expense_category_id)->where(function ($query) {
-                    return $query->where('is_active', 1);
+                Rule::unique('expense_categories')->ignore($lims_expense_category_data->id)->where(function ($query) use ($lims_expense_category_data, $hasBranchCol) {
+                    $query->where('is_active', 1)->where('company_id', $lims_expense_category_data->company_id);
+                    if ($hasBranchCol && $lims_expense_category_data->branch_id !== null) {
+                        $query->where('branch_id', $lims_expense_category_data->branch_id);
+                    }
+                    return $query;
                 }),
             ]
         ]);
 
-        $data = $request->all();
-        $lims_expense_category_data = ExpenseCategory::find($data['expense_category_id']);
+        $data = $request->only(['code', 'name', 'is_active']);
         $lims_expense_category_data->update($data);
         return redirect('expense_categories')->with('message', __('db.Data updated successfully'));
     }

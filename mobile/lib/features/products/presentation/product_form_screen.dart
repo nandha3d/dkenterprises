@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import '../../../core/network/api_endpoints.dart';
 import '../../../core/providers.dart';
+import '../../auth/domain/auth_models.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
 
@@ -562,6 +563,12 @@ class _ProductFormScreenState extends ConsumerState<ProductFormScreen> with Sing
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<AuthState>(authNotifierProvider, (prev, next) {
+      if (prev?.activeCompany?.id != next.activeCompany?.id ||
+          prev?.activeBranch?.id != next.activeBranch?.id) {
+        _fetchMetadata();
+      }
+    });
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final cardCol = isDark ? AppColors.darkCard : AppColors.lightCard;
     final borderCol = isDark ? AppColors.darkBorder : AppColors.lightBorder;

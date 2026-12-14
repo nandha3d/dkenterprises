@@ -11,7 +11,7 @@ class Expense extends Model
     use SoftDeletes;
 
     protected $fillable = [
-        "company_id", "reference_no", "expense_category_id", "warehouse_id", "account_id",
+        "company_id", "branch_id", "reference_no", "expense_category_id", "warehouse_id", "account_id",
         "user_id", "cash_register_id", "employee_id", "type",
         "entry_type", "company_tag", "payment_account", "payment_mode", "vehicle_or_staff_tag", "bill_no", "entry_date",
         "amount", "qty", "unit", "unit_id", "unit_price", "note", "document", "deleted_by", "created_at",

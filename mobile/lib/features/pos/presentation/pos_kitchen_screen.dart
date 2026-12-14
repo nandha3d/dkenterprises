@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/network/api_result.dart';
+import '../../../core/providers.dart';
+import '../../auth/domain/auth_models.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/app_typography.dart';
@@ -436,6 +438,12 @@ class _PosKitchenScreenState extends ConsumerState<PosKitchenScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<AuthState>(authNotifierProvider, (prev, next) {
+      if (prev?.activeCompany?.id != next.activeCompany?.id ||
+          prev?.activeBranch?.id != next.activeBranch?.id) {
+        _refreshKitchenData();
+      }
+    });
     final skin = RippleSkin.of(context);
     final posState = ref.watch(posNotifierProvider);
     final products = posState.bootstrap?.products ?? const <PosProduct>[];

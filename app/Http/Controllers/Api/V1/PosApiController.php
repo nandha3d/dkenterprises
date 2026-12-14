@@ -87,12 +87,14 @@ class PosApiController extends BaseApiController
         $categories = DB::table('categories')
             ->where('is_active', true)
             ->where('company_id', $companyId)
+            ->when(Schema::hasColumn('categories', 'branch_id'), fn ($q) => $q->where('branch_id', $context->branchId))
             ->orderBy('name')
             ->get(['id', 'name', 'parent_id', 'image', 'color_hex', 'text_color_hex']);
 
         $productsQuery = Product::query()
             ->where('is_active', true)
             ->where('company_id', $companyId)
+            ->when(Schema::hasColumn('products', 'branch_id'), fn ($q) => $q->where('branch_id', $context->branchId))
             ->orderByDesc('featured')
             ->orderBy('name');
 
@@ -139,10 +141,11 @@ class PosApiController extends BaseApiController
         })->values();
 
         $posSetting = DB::table('pos_setting')->latest('id')->first();
-        $defaultCustomerId = $this->resolveDefaultCustomerId($companyId, $posSetting?->customer_id);
+        $defaultCustomerId = $this->resolveDefaultCustomerId($companyId, $posSetting?->customer_id, $context->branchId);
 
         $customersRaw = Customer::query()
             ->where('company_id', $companyId)
+            ->when(Schema::hasColumn('customers', 'branch_id'), fn ($q) => $q->where('branch_id', $context->branchId))
             ->where('is_active', true)
             ->orderByRaw("CASE WHEN LOWER(name) LIKE '%walk%' THEN 0 ELSE 1 END")
             ->orderBy('name')
@@ -151,6 +154,7 @@ class PosApiController extends BaseApiController
 
         $customerDues = Sale::query()
             ->where('company_id', $companyId)
+            ->where('branch_id', $context->branchId)
             ->whereNull('deleted_at')
             ->where('sale_status', 1)
             ->whereRaw('grand_total > paid_amount')
@@ -170,6 +174,7 @@ class PosApiController extends BaseApiController
 
         $billers = Biller::query()
             ->where('company_id', $companyId)
+            ->when(Schema::hasColumn('billers', 'branch_id'), fn ($q) => $q->where('branch_id', $context->branchId))
             ->where('is_active', true)
             ->orderBy('id')
             ->get(['id', 'name', 'company_name', 'phone_number']);
@@ -183,13 +188,23 @@ class PosApiController extends BaseApiController
         $supportsTables = $this->companySupportsDiningTables($companyId);
         $companyRow = \App\Models\Company::find($companyId);
         $companySettings = is_array($companyRow?->settings_json) ? $companyRow->settings_json : [];
-        $branchRow = DB::table('company_branches')->where('id', $context->branchId)->first(['id', 'code', 'name']);
+        $branchCols = ['id', 'code', 'name', 'branch_type'];
+        if (Schema::hasColumn('company_branches', 'pos_colors_json')) {
+            $branchCols[] = 'pos_colors_json';
+        }
+        $branchRow = DB::table('company_branches')->where('id', $context->branchId)->first($branchCols);
         $companyName = $companyRow?->trade_name ?: ($companyRow?->legal_name ?: 'ERP Company');
         $companyGstin = $companyRow?->gstin ?: null;
         $companyUpiVpa = $companySettings['upi_vpa']
             ?? ($companySettings['invoice_print']['upi_vpa'] ?? null);
         $posPrintSettings = is_array($companySettings['pos_print'] ?? null) ? $companySettings['pos_print'] : [];
-        $posColors = is_array($companySettings['pos_colors'] ?? null) ? $companySettings['pos_colors'] : (object) [];
+        $branchColorsRaw = property_exists($branchRow ?? (object) [], 'pos_colors_json')
+            ? (is_string($branchRow->pos_colors_json) ? json_decode($branchRow->pos_colors_json, true) : $branchRow->pos_colors_json)
+            : null;
+        $isMainBranch = ($branchRow?->branch_type ?? '') === 'main';
+        $posColors = is_array($branchColorsRaw)
+            ? $branchColorsRaw
+            : ($isMainBranch && is_array($companySettings['pos_colors'] ?? null) ? $companySettings['pos_colors'] : (object) []);
 
         return $this->sendResponse([
             'company_id' => $companyId,
@@ -252,7 +267,7 @@ class PosApiController extends BaseApiController
     {
         $context = $this->companyContext($request);
         $warehouseId = $request->filled('warehouse_id') ? (int) $request->input('warehouse_id') : null;
-        $register = $this->findOpenRegister((int) Auth::id(), $context->companyId, $warehouseId);
+        $register = $this->findOpenRegister((int) Auth::id(), $context->companyId, $warehouseId, $context->branchId);
 
         return $this->sendResponse([
             'has_open_shift' => $register !== null,
@@ -280,7 +295,7 @@ class PosApiController extends BaseApiController
 
         $warehouse = $this->guard->warehouse($warehouseId, $context, $userId, false);
 
-        $existing = $this->findOpenRegister($userId, $context->companyId, (int) $warehouse->id);
+        $existing = $this->findOpenRegister($userId, $context->companyId, (int) $warehouse->id, $context->branchId);
         if ($existing) {
             return $this->sendError('A cash register shift is already open for this warehouse.', [
                 'shift' => [$this->buildShiftSummary($existing, $context)],
@@ -855,6 +870,7 @@ class PosApiController extends BaseApiController
         $context = $this->companyContext($request);
         $product = Product::query()
             ->where('company_id', $context->companyId)
+            ->when(Schema::hasColumn('products', 'branch_id'), fn ($q) => $q->where('branch_id', $context->branchId))
             ->find($id);
 
         if (!$product) {
@@ -2131,6 +2147,9 @@ class PosApiController extends BaseApiController
         if (Schema::hasColumn('tables', 'company_id')) {
             $tablesQuery->where('tables.company_id', $context->companyId);
         }
+        if (Schema::hasColumn('tables', 'branch_id')) {
+            $tablesQuery->where('tables.branch_id', $context->branchId);
+        }
 
         if ($hasFloors) {
             $tablesQuery->leftJoin('floors', 'tables.floor_id', '=', 'floors.id')
@@ -2186,11 +2205,13 @@ class PosApiController extends BaseApiController
         return (int) Warehouse::createBranchDefault($context->companyId, $context->branchId)->id;
     }
 
-    private function resolveDefaultCustomerId(int $companyId, ?int $preferredId = null): ?int
+    private function resolveDefaultCustomerId(int $companyId, ?int $preferredId = null, ?int $branchId = null): ?int
     {
+        $hasBranch = Schema::hasColumn('customers', 'branch_id');
         if ($preferredId) {
             $exists = Customer::query()
                 ->where('company_id', $companyId)
+                ->when($hasBranch && $branchId !== null, fn ($q) => $q->where('branch_id', $branchId))
                 ->where('is_active', true)
                 ->whereKey($preferredId)
                 ->value('id');
@@ -2201,6 +2222,7 @@ class PosApiController extends BaseApiController
 
         $id = Customer::query()
             ->where('company_id', $companyId)
+            ->when($hasBranch && $branchId !== null, fn ($q) => $q->where('branch_id', $branchId))
             ->where('is_active', true)
             ->orderByRaw("CASE WHEN LOWER(name) LIKE '%walk%' THEN 0 ELSE 1 END")
             ->orderBy('id')
@@ -2219,6 +2241,9 @@ class PosApiController extends BaseApiController
             'is_active' => true,
         ]);
         $created->company_id = $companyId;
+        if ($hasBranch && $branchId !== null) {
+            $created->branch_id = $branchId;
+        }
         $created->save();
 
         return (int) $created->id;
@@ -2529,6 +2554,7 @@ class PosApiController extends BaseApiController
     {
         $context = $this->companyContext($request);
         $companyId = $context->companyId;
+        $branchId = $context->branchId;
         $hexPattern = '/^#[0-9A-Fa-f]{6}$/';
 
         $sanitizeHex = function (?string $raw) use ($hexPattern): ?string {
@@ -2539,24 +2565,37 @@ class PosApiController extends BaseApiController
             return preg_match($hexPattern, $val) ? strtoupper($val) : null;
         };
 
+        $branchModel = \App\Models\CompanyBranch::where('company_id', $companyId)->findOrFail($branchId);
+        $hasBranchColorCol = Schema::hasColumn('company_branches', 'pos_colors_json');
         $company = \App\Models\Company::findOrFail($companyId);
         $settings = is_array($company->settings_json)
             ? $company->settings_json
             : (json_decode((string) ($company->settings_json ?? ''), true) ?: []);
 
+        $hasCatBranch = Schema::hasColumn('categories', 'branch_id');
+        $hasProdBranch = Schema::hasColumn('products', 'branch_id');
+
         if ($request->boolean('reset')) {
-            unset($settings['pos_colors']);
-            $company->settings_json = $settings;
-            $company->save();
+            if ($hasBranchColorCol) {
+                $branchModel->pos_colors_json = [];
+                $branchModel->save();
+            }
+            if ($branchModel->branch_type === 'main') {
+                unset($settings['pos_colors']);
+                $company->settings_json = $settings;
+                $company->save();
+            }
 
             if (Schema::hasColumn('categories', 'color_hex')) {
                 DB::table('categories')
                     ->where('company_id', $companyId)
+                    ->when($hasCatBranch, fn ($q) => $q->where('branch_id', $branchId))
                     ->update(['color_hex' => null, 'text_color_hex' => null]);
             }
             if (Schema::hasColumn('products', 'pos_color_hex')) {
                 DB::table('products')
                     ->where('company_id', $companyId)
+                    ->when($hasProdBranch, fn ($q) => $q->where('branch_id', $branchId))
                     ->update(['pos_color_hex' => null]);
             }
 
@@ -2577,7 +2616,9 @@ class PosApiController extends BaseApiController
             'category_chip_bg',
             'category_chip_text',
         ];
-        $existingColors = is_array($settings['pos_colors'] ?? null) ? $settings['pos_colors'] : [];
+        $existingColors = $hasBranchColorCol && is_array($branchModel->pos_colors_json)
+            ? $branchModel->pos_colors_json
+            : ($branchModel->branch_type === 'main' && is_array($settings['pos_colors'] ?? null) ? $settings['pos_colors'] : []);
         $incomingSections = $request->input('pos_colors');
         if (is_array($incomingSections)) {
             foreach ($allowedSectionKeys as $key) {
@@ -2590,9 +2631,15 @@ class PosApiController extends BaseApiController
                     }
                 }
             }
-            $settings['pos_colors'] = $existingColors;
-            $company->settings_json = $settings;
-            $company->save();
+            if ($hasBranchColorCol) {
+                $branchModel->pos_colors_json = $existingColors;
+                $branchModel->save();
+            }
+            if ($branchModel->branch_type === 'main') {
+                $settings['pos_colors'] = $existingColors;
+                $company->settings_json = $settings;
+                $company->save();
+            }
         }
 
         $categoryColors = $request->input('category_colors');
@@ -2607,6 +2654,7 @@ class PosApiController extends BaseApiController
                 DB::table('categories')
                     ->where('id', $catId)
                     ->where('company_id', $companyId)
+                    ->when($hasCatBranch, fn ($q) => $q->where('branch_id', $branchId))
                     ->update([
                         'color_hex' => $bgHex,
                         'text_color_hex' => $txtHex,
@@ -2625,16 +2673,19 @@ class PosApiController extends BaseApiController
                 DB::table('products')
                     ->where('id', $prodId)
                     ->where('company_id', $companyId)
+                    ->when($hasProdBranch, fn ($q) => $q->where('branch_id', $branchId))
                     ->update(['pos_color_hex' => $hex]);
             }
         }
 
         $updatedCategories = DB::table('categories')
             ->where('company_id', $companyId)
+            ->when($hasCatBranch, fn ($q) => $q->where('branch_id', $branchId))
             ->where('is_active', 1)
             ->get(['id', 'name', 'color_hex', 'text_color_hex']);
         $updatedProducts = DB::table('products')
             ->where('company_id', $companyId)
+            ->when($hasProdBranch, fn ($q) => $q->where('branch_id', $branchId))
             ->where('is_active', 1)
             ->get(['id', 'name', 'pos_color_hex']);
 

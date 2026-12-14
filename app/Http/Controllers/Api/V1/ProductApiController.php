@@ -54,6 +54,7 @@ class ProductApiController extends BaseApiController
 
         $categories = \App\Models\Category::where('is_active', true)
             ->when($companyId, fn ($q) => $q->where('company_id', $companyId))
+            ->when(Schema::hasColumn('categories', 'branch_id'), fn ($q) => $q->where('branch_id', $context->branchId))
             ->select('id', 'name', 'parent_id', 'default_hsn_code')
             ->get();
 
@@ -73,8 +74,8 @@ class ProductApiController extends BaseApiController
             ->get();
 
         $warehouses = \App\Models\Warehouse::where('is_active', true)
-            ->when($companyId, fn ($q) => $q->where('company_id', $companyId))
-            ->select('id', 'name', 'address', 'phone')
+            ->accessibleInBranch($companyId, $context->branchId)
+            ->select('id', 'name', 'address', 'phone', 'branch_id', 'is_shared')
             ->get();
 
         $allowedSections = match ($companyIndustry) {
@@ -237,21 +238,24 @@ class ProductApiController extends BaseApiController
 
         $data = $this->prepareBulkWaterProductPayload($request, $validated, (int) $context->companyId, null);
         $data['company_id'] = $context->companyId;
+        if (Schema::hasColumn('products', 'branch_id')) {
+            $data['branch_id'] = $context->branchId;
+        }
         $data['is_active'] = $request->boolean('is_active', true);
 
-        // Ensure unique code per company
-        $existing = Product::forCompany($context)->where('code', $data['code'])->first();
+        // Ensure unique code per branch
+        $existing = Product::forBranch($context)->where('code', $data['code'])->first();
         if ($existing) {
-            return $this->sendError('Product code / SKU already exists in this company.', [], 422);
+            return $this->sendError('Product code / SKU already exists in this branch.', [], 422);
         }
 
         $product = Product::create($data);
 
-        // Initial warehouse stock if provided (must belong to active company)
+        // Initial warehouse stock if provided (must belong to active branch)
         if ($request->filled('initial_stock') && $request->filled('warehouse_id')) {
             $qty = (float) $request->input('initial_stock', 0);
             $warehouseId = (int) $request->input('warehouse_id');
-            $ownsWarehouse = \App\Models\Warehouse::forCompany($context)->whereKey($warehouseId)->exists();
+            $ownsWarehouse = \App\Models\Warehouse::accessibleInBranch($context->companyId, $context->branchId)->whereKey($warehouseId)->exists();
             if ($qty > 0 && $ownsWarehouse) {
                 \App\Models\Product_Warehouse::create([
                     'product_id' => $product->id,
@@ -270,9 +274,9 @@ class ProductApiController extends BaseApiController
     public function update(Request $request, int $id): JsonResponse
     {
         $context = $this->companyContext($request);
-        $product = Product::forCompany($context)->find($id);
+        $product = Product::forBranch($context)->find($id);
         if (!$product) {
-            return $this->sendError('Product not found in this company.', [], 404);
+            return $this->sendError('Product not found in this branch.', [], 404);
         }
 
         $validated = $request->validate([

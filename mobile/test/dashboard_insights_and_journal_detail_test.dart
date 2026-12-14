@@ -60,18 +60,20 @@ void main() {
     await tester.tap(find.text('Sale Invoice #POS-1099'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Double-Entry Journal Breakdown'), findsOneWidget);
-    expect(find.text('Bank / UPI Account (1020)'), findsOneWidget);
-    expect(find.text('Sales Revenue (4010)'), findsWidgets);
+    expect(find.text('Bill Items (2)'), findsOneWidget);
+    expect(find.text('Filter Coffee'), findsOneWidget);
     expect(find.text('Note: Counter urgent order'), findsOneWidget);
 
     await tester.scrollUntilVisible(
-      find.text('Billed Line Items (2)'),
+      find.text('Accounting Journal Breakdown (Dr/Cr)'),
       200.0,
       scrollable: find.byType(Scrollable).last,
     );
-    expect(find.text('Billed Line Items (2)'), findsOneWidget);
-    expect(find.text('Filter Coffee'), findsOneWidget);
+    expect(find.text('Accounting Journal Breakdown (Dr/Cr)'), findsOneWidget);
+    await tester.tap(find.text('Accounting Journal Breakdown (Dr/Cr)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Bank / UPI Account (1020)'), findsOneWidget);
+    expect(find.text('Sales Revenue (4010)'), findsWidgets);
   });
 
   testWidgets('BusinessInsightsCard displays top selling, unsold, seasonal, cost-cut & improvement tabs', (tester) async {

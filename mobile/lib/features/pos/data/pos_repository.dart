@@ -127,12 +127,15 @@ class PosRepository {
       }
     }
 
-    if (activeCompanyId != null) {
+    if (activeCompanyId != null || activeBranchId != null) {
       final scoped = rawProducts.where((p) {
         final cid = int.tryParse((p['company_id'] ?? '').toString());
-        return cid == null || cid == activeCompanyId;
+        final bid = int.tryParse((p['branch_id'] ?? '').toString());
+        final companyMatch = activeCompanyId == null || cid == null || cid == activeCompanyId;
+        final branchMatch = activeBranchId == null || bid == null || bid == activeBranchId;
+        return companyMatch && branchMatch;
       }).toList();
-      if (scoped.isNotEmpty || rawProducts.any((p) => p['company_id'] != null)) {
+      if (scoped.isNotEmpty || rawProducts.any((p) => p['company_id'] != null || p['branch_id'] != null)) {
         rawProducts = scoped;
       }
     }
@@ -161,10 +164,11 @@ class PosRepository {
         return list
             .whereType<Map>()
             .where((c) {
-              if (activeCompanyId == null || c['company_id'] == null) {
-                return true;
-              }
-              return int.tryParse(c['company_id'].toString()) == activeCompanyId;
+              final cid = int.tryParse((c['company_id'] ?? '').toString());
+              final bid = int.tryParse((c['branch_id'] ?? '').toString());
+              final companyMatch = activeCompanyId == null || cid == null || cid == activeCompanyId;
+              final branchMatch = activeBranchId == null || bid == null || bid == activeBranchId;
+              return companyMatch && branchMatch;
             })
             .map((e) => PosPartyOption.fromJson(Map<String, dynamic>.from(e)))
             .toList();

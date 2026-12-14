@@ -36,8 +36,8 @@ class ProductMasterService
             'sale_unit_id' => 'nullable|integer|min:0', 'purchase_unit_id' => 'nullable|integer|min:0'])->validate();
         $attributes['code'] = trim($attributes['code']);
         if ($attributes['code'] === '' || trim($attributes['name']) === '') throw ValidationException::withMessages(['code' => 'Name and code must not be blank.']);
-        if (Product::forCompany($context)->whereRaw('LOWER(code) = ?', [mb_strtolower($attributes['code'])])->where('is_active', true)->exists()) {
-            throw ValidationException::withMessages(['code' => 'An active item already uses this code in this company.']);
+        if (Product::forBranch($context)->whereRaw('LOWER(code) = ?', [mb_strtolower($attributes['code'])])->where('is_active', true)->exists()) {
+            throw ValidationException::withMessages(['code' => 'An active item already uses this code in this branch.']);
         }
         $this->validateMetadata($metadata + $attributes, $context);
         $guard = app(CompanyWriteGuard::class);
@@ -86,7 +86,11 @@ class ProductMasterService
             // Keep the existing normal-form representation across quick entry and import as well.
             $attributes['name'] = preg_replace('/[\n\r]/', '<br>', htmlspecialchars(trim($attributes['name']), ENT_QUOTES));
             $product = (new Product)->fill($attributes);
-            $product->forceFill(['company_id' => $context->companyId, 'qty' => 0, 'is_active' => true])->save();
+            $forceAttrs = ['company_id' => $context->companyId, 'qty' => 0, 'is_active' => true];
+            if (\App\Support\Database\SchemaCache::class && app(\App\Support\Database\SchemaCache::class)->hasColumn(DB::connection(), 'products', 'branch_id')) {
+                $forceAttrs['branch_id'] = $context->branchId;
+            }
+            $product->forceFill($forceAttrs)->save();
             $this->applyMetadata($product, $metadata, $context);
             return $product;
         });
