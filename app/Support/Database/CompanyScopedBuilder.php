@@ -33,11 +33,13 @@ class CompanyScopedBuilder extends Builder
 
     private bool $companyScoped = false;
     private bool $conditionOnly = false;
+    private bool $bypassOwnershipOnWrite = false;
 
     /** For checks that must see every company's rows, e.g. refusing foreign or duplicate stock projections. */
     public function withoutCompanyScope(): static
     {
         $this->companyScoped = true;
+        $this->bypassOwnershipOnWrite = true;
 
         return $this;
     }
@@ -232,7 +234,7 @@ class CompanyScopedBuilder extends Builder
 
     private function ownedValues(array $values, bool $stamp = true): array
     {
-        if ($values === [] || !$context = (app()->bound('request') ? request()->attributes->get(CompanyContext::class) : null)) {
+        if ($this->bypassOwnershipOnWrite || $values === [] || !$context = (app()->bound('request') ? request()->attributes->get(CompanyContext::class) : null)) {
             return $values;
         }
         $source = $this->parse($this->from);

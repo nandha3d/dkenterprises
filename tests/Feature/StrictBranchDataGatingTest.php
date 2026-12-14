@@ -505,5 +505,51 @@ class StrictBranchDataGatingTest extends TestCase
         $this->assertEquals(45.0, (float) $imported['price']);
         $this->assertEquals(40.0, (float) $imported['stock_qty']);
         $this->assertSame('#12AA88', $imported['pos_color_hex']);
+
+        // Also test preview + execute when logged into populated Branch 1 pushing directly to Branch 2 via target_branch_id
+        DB::table('products')->where('company_id', $f['companyId'])->where('branch_id', '!=', $f['b1Id'])->delete();
+        $hB1 = ['X-Company-ID' => (string) $f['companyId'], 'X-Branch-ID' => (string) $f['b1Id'], 'X-Financial-Year-ID' => (string) $f['fyId']];
+        $smartPreview = $this->actingAs($f['admin'], 'sanctum')->withHeaders($hB1)
+            ->getJson('/api/v1/products/branch-import/preview')
+            ->assertOk();
+        $this->assertSame($f['b1Id'], (int) $smartPreview->json('data.selected_source_branch_id'));
+        $this->assertNotSame($f['b1Id'], (int) $smartPreview->json('data.selected_target_branch_id'));
+        $this->assertContains('B1 Signature Bun', collect($smartPreview->json('data.products'))->pluck('name')->all());
+
+        // Explicitly choosing Branch 2 as target_branch_id while logged into Branch 1
+        $explicitPreview = $this->actingAs($f['admin'], 'sanctum')->withHeaders($hB1)
+            ->getJson('/api/v1/products/branch-import/preview?target_branch_id=' . $f['b2Id'])
+            ->assertOk();
+        $this->assertSame($f['b1Id'], (int) $explicitPreview->json('data.selected_source_branch_id'));
+        $this->assertSame($f['b2Id'], (int) $explicitPreview->json('data.selected_target_branch_id'));
+        $this->assertContains('B1 Signature Bun', collect($explicitPreview->json('data.products'))->pluck('name')->all());
+
+        $this->actingAs($f['admin'], 'sanctum')->withHeaders($hB1)
+            ->postJson('/api/v1/products/branch-import/execute', [
+                'source_branch_id' => $f['b1Id'],
+                'target_branch_id' => $f['b2Id'],
+                'include_categories' => true,
+                'override_existing' => true,
+                'items' => [
+                    [
+                        'source_product_id' => $f['prod1Id'],
+                        'name' => 'Push B2 Bun',
+                        'code' => 'PUSH-B2-1',
+                        'price' => 52.0,
+                        'cost' => 20.0,
+                        'opening_qty' => 25,
+                    ],
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.target_branch_id', $f['b2Id'])
+            ->assertJsonPath('data.created_products', 1);
+
+        $this->assertNotNull(
+            DB::table('products')->where('company_id', $f['companyId'])->where('branch_id', $f['b2Id'])->where('name', 'Push B2 Bun')->first()
+        );
+        $this->assertNull(
+            DB::table('products')->where('company_id', $f['companyId'])->where('branch_id', $f['b1Id'])->where('name', 'Push B2 Bun')->first()
+        );
     }
 }

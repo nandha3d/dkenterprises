@@ -258,14 +258,15 @@
                 <div class="row align-items-end mb-3">
                     <div class="col-md-4">
                         <label class="small font-weight-bold">Source Branch (Copy From)</label>
-                        <select id="bi-source-branch" class="form-control custom-select" data-no-selectpicker="1" onchange="loadBranchImportPreview(this.value)"></select>
+                        <select id="bi-source-branch" class="form-control custom-select" data-no-selectpicker="1" onchange="onBranchImportSelectionChange('source')"></select>
                     </div>
-                    <div class="col-md-4">
+                    <div class="col-md-4 mt-2 mt-md-0">
+                        <label class="small font-weight-bold">Target Branch (Copy To)</label>
+                        <select id="bi-target-branch" class="form-control custom-select" data-no-selectpicker="1" onchange="onBranchImportSelectionChange('target')"></select>
+                    </div>
+                    <div class="col-md-4 mt-2 mt-md-0">
                         <label class="small font-weight-bold">Search Items</label>
                         <input type="text" id="bi-search" class="form-control" placeholder="Filter by item name, SKU or category..." oninput="filterBranchImportRows()">
-                    </div>
-                    <div class="col-md-4 text-md-right mt-2 mt-md-0">
-                        <span class="badge badge-info px-2 py-2" id="bi-target-badge">Target: Active Branch</span>
                     </div>
                 </div>
                 <div class="d-flex flex-wrap align-items-center justify-content-between p-2 mb-3 rounded bg-light" style="gap:12px;">
@@ -867,22 +868,46 @@
         });
     });
 
-    $('select:not([data-no-selectpicker]):not(#bi-source-branch)').selectpicker();
+    $('select:not([data-no-selectpicker]):not(#bi-source-branch):not(#bi-target-branch)').selectpicker();
 
     @if($role_id <= 2)
     let biPreviewData = null;
 
     function openBranchImportModal() {
         $('#branchImportModal').modal('show');
-        loadBranchImportPreview('');
+        loadBranchImportPreview('', '');
     }
 
-    function loadBranchImportPreview(sourceBranchId) {
+    function onBranchImportSelectionChange(changedRole) {
+        const srcEl = document.getElementById('bi-source-branch');
+        const tgtEl = document.getElementById('bi-target-branch');
+        if (!srcEl || !tgtEl) return;
+        let srcId = srcEl.value;
+        let tgtId = tgtEl.value;
+        const all = (biPreviewData && (biPreviewData.all_branches || biPreviewData.source_branches)) || [];
+        if (srcId && tgtId && String(srcId) === String(tgtId) && all.length > 1) {
+            const other = all.find(b => String(b.id) !== String(changedRole === 'source' ? srcId : tgtId));
+            if (other) {
+                if (changedRole === 'source') {
+                    tgtId = String(other.id);
+                } else {
+                    srcId = String(other.id);
+                }
+            }
+        }
+        loadBranchImportPreview(srcId, tgtId);
+    }
+
+    function loadBranchImportPreview(sourceBranchId, targetBranchId) {
         const body = document.getElementById('bi-rows-body');
         const statusEl = document.getElementById('bi-status');
         if (body) body.innerHTML = '<tr><td colspan="11" class="text-center text-muted py-4">Loading source branch items...</td></tr>';
         if (statusEl) statusEl.style.display = 'none';
-        const url = '{{ route("products.branch-import.preview") }}' + (sourceBranchId ? ('?source_branch_id=' + encodeURIComponent(sourceBranchId)) : '');
+        const params = new URLSearchParams();
+        if (sourceBranchId) params.set('source_branch_id', sourceBranchId);
+        if (targetBranchId) params.set('target_branch_id', targetBranchId);
+        const qs = params.toString();
+        const url = '{{ route("products.branch-import.preview") }}' + (qs ? ('?' + qs) : '');
         fetch(url, { headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' } })
             .then(r => r.json())
             .then(json => {
@@ -891,25 +916,40 @@
                     return;
                 }
                 biPreviewData = json.data;
+                const allBranches = biPreviewData.all_branches || biPreviewData.source_branches || [];
                 const target = biPreviewData.target_branch;
-                const badge = document.getElementById('bi-target-badge');
-                if (badge && target) badge.textContent = `Target: ${target.name} (${target.code || ''})`;
+                const selectedSrcId = Number(biPreviewData.selected_source_branch_id || 0);
+                const selectedTgtId = Number(biPreviewData.selected_target_branch_id || (target ? target.id : 0));
 
-                const sel = document.getElementById('bi-source-branch');
-                if (sel) {
-                    if (window.jQuery && $.fn.selectpicker && $(sel).data('selectpicker')) {
-                        $(sel).selectpicker('destroy');
+                const srcSel = document.getElementById('bi-source-branch');
+                const tgtSel = document.getElementById('bi-target-branch');
+                [srcSel, tgtSel].forEach(el => {
+                    if (el && window.jQuery && $.fn.selectpicker && $(el).data('selectpicker')) {
+                        $(el).selectpicker('destroy');
                     }
-                    const branches = biPreviewData.source_branches || [];
-                    if (!branches.length) {
-                        sel.innerHTML = '<option value="">No other active branches</option>';
-                        if (body) body.innerHTML = '<tr><td colspan="11" class="text-center text-muted py-4">No other active branches exist in this company.</td></tr>';
-                        updateBranchImportSelectedCount();
-                        return;
-                    }
-                    sel.innerHTML = branches.map(b =>
-                        `<option value="${b.id}" ${Number(b.id) === Number(biPreviewData.selected_source_branch_id) ? 'selected' : ''}>${b.name} (${b.product_count} items, ${b.category_count} cats)</option>`
+                });
+
+                if (allBranches.length < 2) {
+                    if (srcSel) srcSel.innerHTML = '<option value="">Only 1 active branch</option>';
+                    if (tgtSel) tgtSel.innerHTML = allBranches.map(b => `<option value="${b.id}" selected>${escapeAttr(b.name)}</option>`).join('');
+                    if (body) body.innerHTML = '<tr><td colspan="11" class="text-center text-muted py-4">Need at least 2 active branches to import across branches.</td></tr>';
+                    updateBranchImportSelectedCount();
+                    return;
+                }
+
+                if (srcSel) {
+                    srcSel.innerHTML = allBranches.map(b =>
+                        `<option value="${b.id}" ${Number(b.id) === selectedSrcId ? 'selected' : ''}>${escapeAttr(b.name)} (${b.product_count} items, ${b.category_count} cats)</option>`
                     ).join('');
+                }
+                if (tgtSel) {
+                    tgtSel.innerHTML = allBranches.map(b =>
+                        `<option value="${b.id}" ${Number(b.id) === selectedTgtId ? 'selected' : ''}>${escapeAttr(b.name)} (${b.product_count} items, ${b.category_count} cats)</option>`
+                    ).join('');
+                }
+                const submitBtn = document.getElementById('bi-submit-btn');
+                if (submitBtn && target) {
+                    submitBtn.innerHTML = `<i class="fa fa-download mr-1"></i> Import Selected to ${escapeAttr(target.name)}`;
                 }
                 renderBranchImportRows(biPreviewData.products || []);
             })
@@ -975,8 +1015,9 @@
 
     function executeBranchImport() {
         const sourceBranchId = Number(document.getElementById('bi-source-branch')?.value || 0);
-        if (!sourceBranchId) {
-            alert('Select a source branch first.');
+        const targetBranchId = Number(document.getElementById('bi-target-branch')?.value || 0);
+        if (!sourceBranchId || !targetBranchId || sourceBranchId === targetBranchId) {
+            alert('Select two different source and target branches.');
             return;
         }
         const items = [];
@@ -1016,6 +1057,7 @@
             },
             body: JSON.stringify({
                 source_branch_id: sourceBranchId,
+                target_branch_id: targetBranchId,
                 include_categories: Boolean(document.getElementById('bi-inc-cats')?.checked),
                 include_expense_categories: Boolean(document.getElementById('bi-inc-exp-cats')?.checked),
                 override_existing: Boolean(document.getElementById('bi-override')?.checked),

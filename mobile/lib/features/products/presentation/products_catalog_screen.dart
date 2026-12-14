@@ -483,8 +483,9 @@ class _BranchImportSheetState extends State<_BranchImportSheet> {
   bool _submitting = false;
   String? _error;
   Map<String, dynamic>? _targetBranch;
-  List<Map<String, dynamic>> _sourceBranches = [];
+  List<Map<String, dynamic>> _allBranches = [];
   int? _selectedSourceBranchId;
+  int? _selectedTargetBranchId;
   List<_EditableImportRow> _rows = [];
   String _search = '';
   bool _includeCategories = true;
@@ -505,15 +506,18 @@ class _BranchImportSheetState extends State<_BranchImportSheet> {
     super.dispose();
   }
 
-  Future<void> _loadPreview({int? sourceBranchId}) async {
+  Future<void> _loadPreview({int? sourceBranchId, int? targetBranchId}) async {
     setState(() {
       _loading = true;
       _error = null;
     });
     final client = widget.ref.read(apiClientProvider);
+    final qp = <String, dynamic>{};
+    if (sourceBranchId != null) qp['source_branch_id'] = sourceBranchId;
+    if (targetBranchId != null) qp['target_branch_id'] = targetBranchId;
     final res = await client.get<Map<String, dynamic>>(
       ApiEndpoints.branchImportPreview,
-      queryParameters: sourceBranchId != null ? {'source_branch_id': sourceBranchId} : null,
+      queryParameters: qp.isEmpty ? null : qp,
       fromJson: (raw) => raw is Map && raw['data'] is Map
           ? Map<String, dynamic>.from(raw['data'] as Map)
           : (raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{}),
@@ -530,19 +534,27 @@ class _BranchImportSheetState extends State<_BranchImportSheet> {
     for (final r in _rows) {
       r.dispose();
     }
-    final rawBranches = data['source_branches'] as List<dynamic>? ?? const [];
+    final rawAllBranches = (data['all_branches'] as List<dynamic>?) ??
+        (data['source_branches'] as List<dynamic>?) ??
+        const [];
     final rawProducts = data['products'] as List<dynamic>? ?? const [];
     setState(() {
       _targetBranch = data['target_branch'] is Map ? Map<String, dynamic>.from(data['target_branch'] as Map) : null;
-      _sourceBranches = rawBranches.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      _allBranches = rawAllBranches.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
       _selectedSourceBranchId = int.tryParse((data['selected_source_branch_id'] ?? '').toString());
+      _selectedTargetBranchId = int.tryParse((data['selected_target_branch_id'] ?? _targetBranch?['id'] ?? '').toString());
       _rows = rawProducts.whereType<Map>().map((e) => _EditableImportRow.fromMap(Map<String, dynamic>.from(e))).toList();
       _loading = false;
     });
   }
 
   Future<void> _executeImport() async {
-    if (_selectedSourceBranchId == null) return;
+    if (_selectedSourceBranchId == null || _selectedTargetBranchId == null || _selectedSourceBranchId == _selectedTargetBranchId) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Select two different source and target branches.')),
+      );
+      return;
+    }
     final selected = _rows.where((r) => r.selected).toList();
     if (selected.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -574,6 +586,7 @@ class _BranchImportSheetState extends State<_BranchImportSheet> {
       ApiEndpoints.branchImportExecute,
       data: {
         'source_branch_id': _selectedSourceBranchId,
+        'target_branch_id': _selectedTargetBranchId,
         'include_categories': _includeCategories,
         'include_expense_categories': _includeExpenseCategories,
         'override_existing': _overrideExisting,
@@ -681,11 +694,11 @@ class _BranchImportSheetState extends State<_BranchImportSheet> {
                               child: Text(_error!, textAlign: TextAlign.center),
                             ),
                           )
-                        : _sourceBranches.isEmpty
+                        : _allBranches.length < 2
                             ? const Center(
                                 child: Padding(
                                   padding: EdgeInsets.all(24),
-                                  child: Text('No other active branches found to import from.'),
+                                  child: Text('Need at least 2 active branches to import across branches.'),
                                 ),
                               )
                             : ListView(
@@ -698,7 +711,7 @@ class _BranchImportSheetState extends State<_BranchImportSheet> {
                                       labelText: 'Source Branch (Copy From)',
                                       isDense: true,
                                     ),
-                                    items: _sourceBranches.map((b) {
+                                    items: _allBranches.map((b) {
                                       return DropdownMenuItem<int>(
                                         value: int.tryParse((b['id'] ?? '').toString()),
                                         child: Text(
@@ -708,7 +721,44 @@ class _BranchImportSheetState extends State<_BranchImportSheet> {
                                     }).toList(),
                                     onChanged: (val) {
                                       if (val != null) {
-                                        _loadPreview(sourceBranchId: val);
+                                        var nextTgt = _selectedTargetBranchId;
+                                        if (nextTgt == val) {
+                                          final other = _allBranches.firstWhere(
+                                            (b) => int.tryParse((b['id'] ?? '').toString()) != val,
+                                            orElse: () => <String, dynamic>{},
+                                          );
+                                          nextTgt = int.tryParse((other['id'] ?? '').toString());
+                                        }
+                                        _loadPreview(sourceBranchId: val, targetBranchId: nextTgt);
+                                      }
+                                    },
+                                  ),
+                                  const SizedBox(height: 10),
+                                  DropdownButtonFormField<int>(
+                                    value: _selectedTargetBranchId,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Target Branch (Copy To)',
+                                      isDense: true,
+                                    ),
+                                    items: _allBranches.map((b) {
+                                      return DropdownMenuItem<int>(
+                                        value: int.tryParse((b['id'] ?? '').toString()),
+                                        child: Text(
+                                          '${b['name']} (${b['product_count']} items, ${b['category_count']} cats)',
+                                        ),
+                                      );
+                                    }).toList(),
+                                    onChanged: (val) {
+                                      if (val != null) {
+                                        var nextSrc = _selectedSourceBranchId;
+                                        if (nextSrc == val) {
+                                          final other = _allBranches.firstWhere(
+                                            (b) => int.tryParse((b['id'] ?? '').toString()) != val,
+                                            orElse: () => <String, dynamic>{},
+                                          );
+                                          nextSrc = int.tryParse((other['id'] ?? '').toString());
+                                        }
+                                        _loadPreview(sourceBranchId: nextSrc, targetBranchId: val);
                                       }
                                     },
                                   ),

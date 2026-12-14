@@ -37,26 +37,18 @@ class BranchImportController extends BaseApiController
         $this->authorizeOwner();
         $context = $this->companyContext($request);
         $companyId = $context->companyId;
-        $targetBranchId = $context->branchId;
-
-        $targetBranch = $this->unscopedTable('company_branches')
-            ->where('company_id', $companyId)
-            ->where('id', $targetBranchId)
-            ->first(['id', 'name', 'code', 'branch_type']);
-
-        $branchesRaw = $this->unscopedTable('company_branches')
-            ->where('company_id', $companyId)
-            ->where('is_active', 1)
-            ->where('id', '!=', $targetBranchId)
-            ->orderByRaw("CASE WHEN branch_type = 'main' THEN 0 ELSE 1 END")
-            ->orderBy('id')
-            ->get(['id', 'name', 'code', 'branch_type']);
-
         $hasProdBranch = Schema::hasColumn('products', 'branch_id');
         $hasCatBranch = Schema::hasColumn('categories', 'branch_id');
         $hasExpCatBranch = Schema::hasColumn('expense_categories', 'branch_id');
 
-        $sourceBranches = $branchesRaw->map(function ($b) use ($companyId, $hasProdBranch, $hasCatBranch) {
+        $allBranchesRaw = $this->unscopedTable('company_branches')
+            ->where('company_id', $companyId)
+            ->where('is_active', 1)
+            ->orderByRaw("CASE WHEN branch_type = 'main' THEN 0 ELSE 1 END")
+            ->orderBy('id')
+            ->get(['id', 'name', 'code', 'branch_type']);
+
+        $allBranches = $allBranchesRaw->map(function ($b) use ($companyId, $hasProdBranch, $hasCatBranch) {
             $pCount = $this->unscopedTable('products')
                 ->where('company_id', $companyId)
                 ->where('is_active', 1)
@@ -77,15 +69,59 @@ class BranchImportController extends BaseApiController
             ];
         })->values();
 
+        if ($allBranches->count() < 2) {
+            $onlyTarget = $allBranches->firstWhere('id', $context->branchId) ?? $allBranches->first();
+            return $this->sendResponse([
+                'target_branch' => $onlyTarget,
+                'selected_target_branch_id' => $onlyTarget['id'] ?? $context->branchId,
+                'selected_source_branch_id' => null,
+                'all_branches' => $allBranches,
+                'source_branches' => collect(),
+                'categories' => [],
+                'expense_categories' => [],
+                'products' => [],
+            ], 'No other active branches available to import from.');
+        }
+
+        $requestedTargetId = $request->filled('target_branch_id') ? (int) $request->input('target_branch_id') : null;
         $requestedSourceId = $request->filled('source_branch_id') ? (int) $request->input('source_branch_id') : null;
-        $selectedSource = ($requestedSourceId ? $sourceBranches->firstWhere('id', $requestedSourceId) : null)
-            ?? $sourceBranches->sortByDesc('product_count')->first();
+
+        $richestBranch = $allBranches->sortByDesc('product_count')->first();
+        $activeBranch = $allBranches->firstWhere('id', $context->branchId) ?? $allBranches->first();
+
+        // Smart default: if active branch already owns items and another branch is empty (and caller didn't force target),
+        // pre-select richest branch as Source and empty branch as Target so owner immediately sees items ready to push.
+        if ($requestedTargetId && $allBranches->firstWhere('id', $requestedTargetId)) {
+            $targetBranch = $allBranches->firstWhere('id', $requestedTargetId);
+        } elseif (!$requestedSourceId && (int) ($activeBranch['product_count'] ?? 0) > 0 && $allBranches->contains(fn ($b) => (int) $b['id'] !== (int) $activeBranch['id'] && (int) $b['product_count'] === 0)) {
+            $targetBranch = $allBranches->first(fn ($b) => (int) $b['id'] !== (int) $activeBranch['id'] && (int) $b['product_count'] === 0);
+        } else {
+            $targetBranch = $activeBranch;
+        }
+
+        $targetBranchId = (int) $targetBranch['id'];
+        $sourceBranches = $allBranches->filter(fn ($b) => (int) $b['id'] !== $targetBranchId)->values();
+
+        $selectedSource = ($requestedSourceId && (int) $requestedSourceId !== $targetBranchId)
+            ? $sourceBranches->firstWhere('id', $requestedSourceId)
+            : null;
+        if (!$selectedSource) {
+            $selectedSource = $sourceBranches->sortByDesc('product_count')->first();
+        }
+        if ($requestedSourceId && !$selectedSource && $allBranches->firstWhere('id', $requestedSourceId)) {
+            $selectedSource = $allBranches->firstWhere('id', $requestedSourceId);
+            $targetBranch = $allBranches->first(fn ($b) => (int) $b['id'] !== (int) $selectedSource['id']);
+            $targetBranchId = (int) $targetBranch['id'];
+            $sourceBranches = $allBranches->filter(fn ($b) => (int) $b['id'] !== $targetBranchId)->values();
+        }
 
         if (!$selectedSource) {
             return $this->sendResponse([
                 'target_branch' => $targetBranch,
-                'source_branches' => $sourceBranches,
+                'selected_target_branch_id' => $targetBranchId,
                 'selected_source_branch_id' => null,
+                'all_branches' => $allBranches,
+                'source_branches' => $sourceBranches,
                 'categories' => [],
                 'expense_categories' => [],
                 'products' => [],
@@ -178,8 +214,10 @@ class BranchImportController extends BaseApiController
 
         return $this->sendResponse([
             'target_branch' => $targetBranch,
-            'source_branches' => $sourceBranches,
+            'selected_target_branch_id' => $targetBranchId,
             'selected_source_branch_id' => $sourceBranchId,
+            'all_branches' => $allBranches,
+            'source_branches' => $sourceBranches,
             'categories' => $categories,
             'expense_categories' => $expenseCategories,
             'products' => $products,
@@ -191,10 +229,13 @@ class BranchImportController extends BaseApiController
         $this->authorizeOwner();
         $context = $this->companyContext($request);
         $companyId = $context->companyId;
-        $targetBranchId = $context->branchId;
+        $targetBranchId = $request->filled('target_branch_id')
+            ? (int) $request->input('target_branch_id')
+            : $context->branchId;
 
         $validated = $request->validate([
             'source_branch_id' => ['required', 'integer', 'min:1'],
+            'target_branch_id' => ['nullable', 'integer', 'min:1'],
             'include_categories' => ['nullable', 'boolean'],
             'include_expense_categories' => ['nullable', 'boolean'],
             'override_existing' => ['nullable', 'boolean'],
@@ -239,6 +280,15 @@ class BranchImportController extends BaseApiController
             ->exists();
         if (!$sourceExists) {
             return $this->sendError('Source branch does not belong to active company.', [], 404);
+        }
+
+        $targetExists = $this->unscopedTable('company_branches')
+            ->where('company_id', $companyId)
+            ->where('id', $targetBranchId)
+            ->where('is_active', 1)
+            ->exists();
+        if (!$targetExists) {
+            return $this->sendError('Target branch does not belong to active company.', [], 404);
         }
 
         $includeCategories = $request->boolean('include_categories', true);
