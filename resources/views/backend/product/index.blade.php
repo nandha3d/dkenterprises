@@ -258,7 +258,7 @@
                 <div class="row align-items-end mb-3">
                     <div class="col-md-4">
                         <label class="small font-weight-bold">Source Branch (Copy From)</label>
-                        <select id="bi-source-branch" class="form-control" onchange="loadBranchImportPreview(this.value)"></select>
+                        <select id="bi-source-branch" class="form-control custom-select" data-no-selectpicker="1" onchange="loadBranchImportPreview(this.value)"></select>
                     </div>
                     <div class="col-md-4">
                         <label class="small font-weight-bold">Search Items</label>
@@ -867,7 +867,7 @@
         });
     });
 
-    $('select').selectpicker();
+    $('select:not([data-no-selectpicker]):not(#bi-source-branch)').selectpicker();
 
     @if($role_id <= 2)
     let biPreviewData = null;
@@ -897,6 +897,9 @@
 
                 const sel = document.getElementById('bi-source-branch');
                 if (sel) {
+                    if (window.jQuery && $.fn.selectpicker && $(sel).data('selectpicker')) {
+                        $(sel).selectpicker('destroy');
+                    }
                     const branches = biPreviewData.source_branches || [];
                     if (!branches.length) {
                         sel.innerHTML = '<option value="">No other active branches</option>';
@@ -923,7 +926,8 @@
         const body = document.getElementById('bi-rows-body');
         if (!body) return;
         if (!items.length) {
-            body.innerHTML = '<tr><td colspan="11" class="text-center text-muted py-4">No active items found in the selected source branch.</td></tr>';
+            const targetName = biPreviewData?.target_branch?.name || 'Active Branch';
+            body.innerHTML = `<tr><td colspan="11" class="text-center text-muted py-4">No active items found in the selected source branch. <strong>To copy items INTO another branch, switch your active branch first</strong> (currently Target: <strong>${escapeAttr(targetName)}</strong>).</td></tr>`;
             updateBranchImportSelectedCount();
             return;
         }
