@@ -77,7 +77,7 @@ class LedgerTransactionsSection extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Live Accounting Ledger Postings',
+                    'Daily Activity',
                     style: GoogleFonts.inter(
                       fontSize: 15,
                       fontWeight: FontWeight.w800,
@@ -88,7 +88,7 @@ class LedgerTransactionsSection extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    'Real-time journal vouchers, receipts & expenses ($activePeriodLabel)',
+                    'Sales bills, expenses & collections ($activePeriodLabel)',
                     style: TextStyle(
                       fontSize: 11,
                       color: textMuted,
@@ -113,7 +113,7 @@ class LedgerTransactionsSection extends StatelessWidget {
                   const Icon(Icons.circle, size: 7, color: AppColors.brandEmerald),
                   const SizedBox(width: 4),
                   Text(
-                    '${entries.length} POSTED',
+                    '${entries.length} ITEMS',
                     style: const TextStyle(
                       fontSize: 9.5,
                       fontWeight: FontWeight.w800,
@@ -245,10 +245,26 @@ class LedgerTransactionsSection extends StatelessWidget {
                 final amount = (entry['amount'] as num?)?.toDouble() ?? 0.0;
                 final isCredit = entry['is_credit'] == true || entry['is_credit'] == 1;
                 final dateStr = entry['formatted_date']?.toString() ?? entry['date']?.toString() ?? '';
-                final acCode = entry['account_code']?.toString() ?? '1010';
-                final acName = entry['account_name']?.toString() ?? 'Cash';
+                final party = entry['party_name']?.toString() ?? '';
                 final mode = entry['payment_mode']?.toString() ?? 'Cash';
                 final category = entry['category']?.toString() ?? '';
+                final entryItems = entry['items'] is List ? entry['items'] as List : const [];
+                final meta = entry['meta'] is Map ? entry['meta'] as Map : const {};
+                final typeLabel = switch (category) {
+                  'sale' => 'SALE BILL',
+                  'receipt' => 'COLLECTION',
+                  'expense' => 'EXPENSE',
+                  'trip' => 'TRIP',
+                  'delivery' => 'DELIVERY',
+                  _ => isCredit ? 'INFLOW' : 'OUTFLOW',
+                };
+                final tagParts = <String>[
+                  if (party.isNotEmpty) party,
+                  if (entryItems.isNotEmpty) '${entryItems.length} item${entryItems.length == 1 ? '' : 's'}',
+                  if (category == 'expense' && meta['qty'] != null)
+                    '${meta['qty']}${meta['unit'] != null ? ' ${meta['unit']}' : ''}',
+                  mode,
+                ];
 
                 // Relevant visual colors and icons
                 final (Color badgeColor, IconData itemIcon) = switch (category) {
@@ -327,10 +343,10 @@ class LedgerTransactionsSection extends StatelessWidget {
                                   borderRadius: BorderRadius.circular(6),
                                 ),
                                 child: Text(
-                                  '$acName ($acCode) • $mode',
+                                  tagParts.join(' • '),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 9, fontWeight: FontWeight.w600, color: textMuted),
+                                  style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w600, color: textMuted),
                                 ),
                               ),
                             ],
@@ -356,12 +372,12 @@ class LedgerTransactionsSection extends StatelessWidget {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Text(
-                                  isCredit ? 'CREDIT' : 'DEBIT',
+                                  typeLabel,
                                   style: TextStyle(
                                     fontSize: 8.5,
                                     fontWeight: FontWeight.w800,
                                     letterSpacing: 0.4,
-                                    color: isCredit ? AppColors.brandEmerald : AppColors.brandDanger,
+                                    color: badgeColor,
                                   ),
                                 ),
                                 const SizedBox(width: 2),
@@ -472,6 +488,15 @@ Future<void> showJournalPostingDetailSheet(
     totalCr += (l['credit'] as num?)?.toDouble() ?? 0.0;
   }
 
+  final category = entry['category']?.toString() ?? '';
+  final detailKindLabel = switch (category) {
+    'sale' => 'SALE BILL DETAILS',
+    'receipt' => 'COLLECTION DETAILS',
+    'expense' => 'EXPENSE DETAILS',
+    'trip' => 'TANKER TRIP DETAILS',
+    'delivery' => 'DELIVERY DETAILS',
+    _ => isCredit ? 'INFLOW DETAILS' : 'OUTFLOW DETAILS',
+  };
   final accent = isCredit ? AppColors.brandEmerald : AppColors.brandDanger;
 
   await showModalBottomSheet<void>(
@@ -573,7 +598,7 @@ Future<void> showJournalPostingDetailSheet(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 Text(
-                                  isCredit ? 'INFLOW / CREDIT' : 'OUTFLOW / DEBIT',
+                                  detailKindLabel,
                                   style: TextStyle(
                                     fontSize: 10,
                                     fontWeight: FontWeight.w800,
@@ -609,9 +634,41 @@ Future<void> showJournalPostingDetailSheet(
                               ),
                             ),
                             const SizedBox(height: 10),
-                            _JournalMetaRow(label: 'Party / Head', value: party, textMuted: textMuted, textPrim: textPrim),
-                            const SizedBox(height: 4),
-                            _JournalMetaRow(label: 'Primary A/C', value: '$acName ($acCode)', textMuted: textMuted, textPrim: textPrim),
+                            _JournalMetaRow(
+                              label: category == 'expense' ? 'Category' : 'Customer / Party',
+                              value: party,
+                              textMuted: textMuted,
+                              textPrim: textPrim,
+                            ),
+                            if (meta['expense_category'] != null && category == 'expense') ...[
+                              const SizedBox(height: 4),
+                              _JournalMetaRow(label: 'Expense Head', value: meta['expense_category'].toString(), textMuted: textMuted, textPrim: textPrim),
+                            ],
+                            if (meta['qty'] != null) ...[
+                              const SizedBox(height: 4),
+                              _JournalMetaRow(
+                                label: 'Quantity & Rate',
+                                value: '${meta['qty']}${meta['unit'] != null ? ' ${meta['unit']}' : ''}${meta['unit_price'] != null ? ' × ${AmountText.format((meta['unit_price'] as num).toDouble())}' : ''}',
+                                textMuted: textMuted,
+                                textPrim: textPrim,
+                              ),
+                            ],
+                            if (meta['discount'] != null && ((meta['discount'] as num?)?.toDouble() ?? 0) > 0) ...[
+                              const SizedBox(height: 4),
+                              _JournalMetaRow(label: 'Discount', value: AmountText.format((meta['discount'] as num).toDouble()), textMuted: textMuted, textPrim: textPrim),
+                            ],
+                            if (meta['tax'] != null && ((meta['tax'] as num?)?.toDouble() ?? 0) > 0) ...[
+                              const SizedBox(height: 4),
+                              _JournalMetaRow(label: 'Tax', value: AmountText.format((meta['tax'] as num).toDouble()), textMuted: textMuted, textPrim: textPrim),
+                            ],
+                            if (meta['paid_amount'] != null) ...[
+                              const SizedBox(height: 4),
+                              _JournalMetaRow(label: 'Paid Amount', value: AmountText.format((meta['paid_amount'] as num).toDouble()), textMuted: textMuted, textPrim: AppColors.brandEmerald),
+                            ],
+                            if (meta['staff_name'] != null) ...[
+                              const SizedBox(height: 4),
+                              _JournalMetaRow(label: 'Recorded By', value: meta['staff_name'].toString(), textMuted: textMuted, textPrim: textPrim),
+                            ],
                             if (meta['tag'] != null) ...[
                               const SizedBox(height: 4),
                               _JournalMetaRow(label: 'Vehicle / Staff', value: meta['tag'].toString(), textMuted: textMuted, textPrim: textPrim),
@@ -649,138 +706,10 @@ Future<void> showJournalPostingDetailSheet(
                         ),
                       ),
 
-                      const SizedBox(height: 16),
-
-                      // Double-Entry Dr/Cr Table
-                      Text(
-                        'Double-Entry Journal Breakdown',
-                        style: GoogleFonts.inter(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w800,
-                          color: textPrim,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Container(
-                        decoration: BoxDecoration(
-                          color: subtleBg,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: borderCol),
-                        ),
-                        child: Column(
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    flex: 5,
-                                    child: Text('Account', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: textMuted)),
-                                  ),
-                                  SizedBox(
-                                    width: 78,
-                                    child: Text('Debit', textAlign: TextAlign.right, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: textMuted)),
-                                  ),
-                                  SizedBox(
-                                    width: 78,
-                                    child: Text('Credit', textAlign: TextAlign.right, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: textMuted)),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Divider(height: 1, color: borderCol),
-                            ...lines.map((line) {
-                              final code = line['account_code']?.toString() ?? '';
-                              final name = line['account_name']?.toString() ?? '';
-                              final lineMemo = line['memo']?.toString();
-                              final dr = (line['debit'] as num?)?.toDouble() ?? 0.0;
-                              final cr = (line['credit'] as num?)?.toDouble() ?? 0.0;
-                              return Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Expanded(
-                                      flex: 5,
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            code.isNotEmpty ? '$name ($code)' : name,
-                                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: textPrim),
-                                          ),
-                                          if (lineMemo != null && lineMemo.isNotEmpty)
-                                            Text(
-                                              lineMemo,
-                                              style: TextStyle(fontSize: 10.5, color: textMuted),
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                                    SizedBox(
-                                      width: 78,
-                                      child: Text(
-                                        dr > 0 ? AmountText.format(dr) : '-',
-                                        textAlign: TextAlign.right,
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          fontWeight: dr > 0 ? FontWeight.w700 : FontWeight.w500,
-                                          color: dr > 0 ? textPrim : textMuted,
-                                        ),
-                                      ),
-                                    ),
-                                    SizedBox(
-                                      width: 78,
-                                      child: Text(
-                                        cr > 0 ? AmountText.format(cr) : '-',
-                                        textAlign: TextAlign.right,
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          fontWeight: cr > 0 ? FontWeight.w700 : FontWeight.w500,
-                                          color: cr > 0 ? AppColors.brandEmerald : textMuted,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              );
-                            }),
-                            Divider(height: 1, color: borderCol),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    flex: 5,
-                                    child: Text('Total', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: textPrim)),
-                                  ),
-                                  SizedBox(
-                                    width: 78,
-                                    child: Text(
-                                      AmountText.format(totalDr),
-                                      textAlign: TextAlign.right,
-                                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: textPrim),
-                                    ),
-                                  ),
-                                  SizedBox(
-                                    width: 78,
-                                    child: Text(
-                                      AmountText.format(totalCr),
-                                      textAlign: TextAlign.right,
-                                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: AppColors.brandEmerald),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-
                       if (rawItems.isNotEmpty) ...[
                         const SizedBox(height: 16),
                         Text(
-                          'Billed Line Items (${rawItems.length})',
+                          'Bill Items (${rawItems.length})',
                           style: GoogleFonts.inter(
                             fontSize: 13,
                             fontWeight: FontWeight.w800,
@@ -828,6 +757,142 @@ Future<void> showJournalPostingDetailSheet(
                           ),
                         ),
                       ],
+
+                      const SizedBox(height: 12),
+
+                      // Collapsible Accounting View (for bookkeepers)
+                      Theme(
+                        data: Theme.of(sheetCtx).copyWith(dividerColor: Colors.transparent),
+                        child: ExpansionTile(
+                          tilePadding: EdgeInsets.zero,
+                          childrenPadding: EdgeInsets.zero,
+                          title: Text(
+                            'Accounting Journal Breakdown (Dr/Cr)',
+                            style: GoogleFonts.inter(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: textMuted,
+                            ),
+                          ),
+                          children: [
+                            Container(
+                              decoration: BoxDecoration(
+                                color: subtleBg,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(color: borderCol),
+                              ),
+                              child: Column(
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          flex: 5,
+                                          child: Text('Account', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: textMuted)),
+                                        ),
+                                        SizedBox(
+                                          width: 78,
+                                          child: Text('Debit', textAlign: TextAlign.right, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: textMuted)),
+                                        ),
+                                        SizedBox(
+                                          width: 78,
+                                          child: Text('Credit', textAlign: TextAlign.right, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: textMuted)),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Divider(height: 1, color: borderCol),
+                                  ...lines.map((line) {
+                                    final code = line['account_code']?.toString() ?? '';
+                                    final name = line['account_name']?.toString() ?? '';
+                                    final lineMemo = line['memo']?.toString();
+                                    final dr = (line['debit'] as num?)?.toDouble() ?? 0.0;
+                                    final cr = (line['credit'] as num?)?.toDouble() ?? 0.0;
+                                    return Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                                      child: Row(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Expanded(
+                                            flex: 5,
+                                            child: Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  code.isNotEmpty ? '$name ($code)' : name,
+                                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: textPrim),
+                                                ),
+                                                if (lineMemo != null && lineMemo.isNotEmpty)
+                                                  Text(
+                                                    lineMemo,
+                                                    style: TextStyle(fontSize: 10.5, color: textMuted),
+                                                  ),
+                                              ],
+                                            ),
+                                          ),
+                                          SizedBox(
+                                            width: 78,
+                                            child: Text(
+                                              dr > 0 ? AmountText.format(dr) : '-',
+                                              textAlign: TextAlign.right,
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: dr > 0 ? FontWeight.w700 : FontWeight.w500,
+                                                color: dr > 0 ? textPrim : textMuted,
+                                              ),
+                                            ),
+                                          ),
+                                          SizedBox(
+                                            width: 78,
+                                            child: Text(
+                                              cr > 0 ? AmountText.format(cr) : '-',
+                                              textAlign: TextAlign.right,
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: cr > 0 ? FontWeight.w700 : FontWeight.w500,
+                                                color: cr > 0 ? AppColors.brandEmerald : textMuted,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  }),
+                                  Divider(height: 1, color: borderCol),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          flex: 5,
+                                          child: Text('Total', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: textPrim)),
+                                        ),
+                                        SizedBox(
+                                          width: 78,
+                                          child: Text(
+                                            AmountText.format(totalDr),
+                                            textAlign: TextAlign.right,
+                                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: textPrim),
+                                          ),
+                                        ),
+                                        SizedBox(
+                                          width: 78,
+                                          child: Text(
+                                            AmountText.format(totalCr),
+                                            textAlign: TextAlign.right,
+                                            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: AppColors.brandEmerald),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ],
                   ),
                 ),

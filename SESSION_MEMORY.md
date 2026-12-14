@@ -1,5 +1,18 @@
 # zoloERP Pro — Persistent Session Memory & State
 
+## Active Session — 2026-12-14: Daily Activity Feed & POS Tendered/Balance Calculator (branch main)
+
+- **Daily Activity Feed (replacing accounting ledger jargon on Mobile Dashboard):**
+  - Backend ([WaterLogisticsApiController.php](app/Http/Controllers/Api/V1/WaterLogisticsApiController.php)): Enriched `financials()` + `enrichLedgerEntriesWithDetails()` with human-readable titles (`Sale Bill #...`, `Collection • ...`, `Expense • ...`), fallback recent sales (`fb_sale_`), payment-linked `sale_id` product line items, sale discount/tax/staff metadata, and expense `qty`, `unit`, `unit_price`, `expense_categories.name`, and `staff_name`.
+  - Mobile ([ledger_transactions_section.dart](mobile/lib/core/ui/ledger_transactions_section.dart)): Renamed section to **Daily Activity** (`Sales bills, expenses & collections`), replaced `CREDIT`/`DEBIT` & account code pills (`1010`/`5010`) with `SALE BILL`/`COLLECTION`/`EXPENSE` badges + item count / qty pills, and updated `showJournalPostingDetailSheet` to display **Bill Items** and **Expense Details** (Qty × Rate, Category, Staff, Note) first, with `Accounting Journal Breakdown (Dr/Cr)` collapsed in an `ExpansionTile`.
+- **POS Tendered Amount & Balance Return (Customizable):**
+  - Web POS ([quick_pos.blade.php](resources/views/backend/cafe/quick_pos.blade.php)): Added `#cart-row-tendered` (`data-pos-cart-el="cart_tendered_calc"`) right below Total with `Tendered` input, `Exact` button, and live `Return` / `Due` balance calculation (`updateTenderedBalance()`), registered in `DEFAULT_CART_ELEMENTS` so cashiers can toggle or reorder it from **POS Customizer → Order Cart Elements**.
+- **Verified Checks:**
+  - `php -l` on `WaterLogisticsApiController.php`: Clean.
+  - `php artisan view:clear` + `php vendor/bin/phpunit tests/Feature/SixIssueAuditAndFixTest.php tests/Feature/SixteenItemUpgradeVerificationTest.php`: **OK (11 tests, 105 assertions)**.
+  - `cd mobile; flutter analyze`: **No issues found**.
+  - `cd mobile; flutter test test/six_issue_fixes_test.dart test/stitch_ripple_and_pos_test.dart`: **15/15 passed**.
+
 ## Active Session — 2026-12-14: POS Color Customization Scoping, Inside Tint & Reset Sync (branch main)
 
 - **Fixes Applied Across Web (`resources/views/backend/cafe/quick_pos.blade.php`) & Mobile (`mobile/lib/features/operations/presentation/cafe_pos_screen.dart`):**

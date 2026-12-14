@@ -1278,6 +1278,19 @@
                     <span id="cart-grand-total" style="font-weight:800;font-size:20px;color:var(--cafe-primary);line-height:1.1;">₹0.00</span>
                 </div>
 
+                <!-- Optional Tendered Cash & Balance Return Calculator (Toggleable in Customizer -> Order Cart Elements) -->
+                <div class="d-flex justify-content-between align-items-center" id="cart-row-tendered" data-pos-cart-el="cart_tendered_calc" style="gap:6px;padding:4px 8px;background:rgba(0,0,0,0.03);border:1px solid var(--cafe-hairline);border-radius:10px;">
+                    <div class="d-flex align-items-center" style="gap:5px;min-width:0;">
+                        <span style="font-size:11px;font-weight:800;color:var(--cafe-muted);white-space:nowrap;">Tendered</span>
+                        <input type="number" id="cart-tendered-input" min="0" step="1" placeholder="0.00" oninput="updateTenderedBalance()" style="width:76px;height:26px;border-radius:8px;border:1px solid var(--cafe-hairline);padding:0 6px;font-size:12.5px;font-weight:800;color:var(--cafe-ink);background:#fff;">
+                        <button type="button" class="btn btn-xs" onclick="setExactTendered()" style="background:#fff;border:1px solid var(--cafe-hairline);border-radius:999px;font-size:10px;font-weight:700;padding:1px 6px;color:var(--cafe-muted);">Exact</button>
+                    </div>
+                    <div class="text-right" style="white-space:nowrap;">
+                        <span style="font-size:10.5px;font-weight:700;color:var(--cafe-muted);margin-right:3px;">Return</span>
+                        <span id="cart-balance-return" style="font-size:13px;font-weight:800;color:var(--cafe-muted);">₹0.00</span>
+                    </div>
+                </div>
+
                 <!-- Single-Row Tender Mode (Cash / UPI / Credit - Card Removed) + Hold / Instant Print / Settings -->
                 <div class="stitch-rush-action-row" id="cart-row-actions" data-pos-cart-el="cart_actions">
                     <div class="stitch-segmented" id="payment-method-group" data-pos-cart-el="cart_tender">
@@ -2068,6 +2081,7 @@
         { id: 'cart_roundoff', label: 'Auto Round-Off Toggle', visible: true, group: 'charges' },
         { id: 'cart_tax', label: 'GST Tax Breakdown', visible: true, group: 'charges' },
         { id: 'cart_grand_total', label: 'Grand Total Display', visible: true, group: 'footer' },
+        { id: 'cart_tendered_calc', label: 'Tendered Amount & Balance Return', visible: true, group: 'footer' },
         { id: 'cart_tender', label: 'Tender Mode (Cash / UPI / Credit)', visible: true, group: 'footer' },
         { id: 'cart_actions', label: 'Cash/UPI/Credit + Hold + Print Row', visible: true, group: 'footer' },
         { id: 'cart_pay', label: 'Primary Pay & Post CTA Button', visible: true, group: 'footer' }
@@ -3141,6 +3155,9 @@
         document.getElementById('cart-grand-total').textContent = formatINR(grandTotal);
         document.getElementById('btn-pay-label').textContent = `Pay & Post to ERP (${formatINR(grandTotal)})`;
         document.getElementById('btn-complete-pay').disabled = cart.length === 0;
+        if (typeof updateTenderedBalance === 'function') {
+            updateTenderedBalance(grandTotal);
+        }
         if (typeof snapshotActiveBillTab === 'function' && billTabs.length > 0) {
             const cur = billTabs[Math.min(Math.max(0, activeBillTabIndex), billTabs.length - 1)];
             if (cur) {
@@ -3167,6 +3184,46 @@
         }
 
         return { subtotal, tax, discount, packing, roundOff, grandTotal, count };
+    }
+
+    function setExactTendered() {
+        const totals = recalculateTotals();
+        const inp = document.getElementById('cart-tendered-input');
+        if (inp) {
+            inp.value = totals.grandTotal > 0 ? totals.grandTotal.toFixed(2) : '';
+        }
+        updateTenderedBalance(totals.grandTotal);
+    }
+
+    function updateTenderedBalance(knownGrandTotal = null) {
+        const inp = document.getElementById('cart-tendered-input');
+        const out = document.getElementById('cart-balance-return');
+        if (!inp || !out) return;
+        if (cart.length === 0) {
+            inp.value = '';
+            out.textContent = formatINR(0);
+            out.style.color = 'var(--cafe-muted)';
+            return;
+        }
+        let grandTotal = knownGrandTotal;
+        if (grandTotal === null) {
+            const raw = (document.getElementById('cart-grand-total')?.textContent || '0').replace(/[^0-9.-]/g, '');
+            grandTotal = Number(raw) || 0;
+        }
+        const tendered = Number(inp.value || 0);
+        if (!inp.value || tendered <= 0) {
+            out.textContent = formatINR(0);
+            out.style.color = 'var(--cafe-muted)';
+            return;
+        }
+        const diff = tendered - grandTotal;
+        if (diff >= 0) {
+            out.textContent = formatINR(diff);
+            out.style.color = '#1B8A5A';
+        } else {
+            out.textContent = `Due ${formatINR(Math.abs(diff))}`;
+            out.style.color = '#C92A2A';
+        }
     }
 
     function renderCart() {

@@ -5880,7 +5880,7 @@ class WaterLogisticsApiController extends BaseApiController
                 'payments.id',
                 'payments.payment_reference as voucher_no',
                 DB::raw("COALESCE(customers.name, 'Customer') as party_name"),
-                DB::raw("CONCAT('Payment Receipt - ', COALESCE(customers.name, 'Customer')) as title"),
+                DB::raw("CONCAT('Collection • ', COALESCE(customers.name, 'Customer')) as title"),
                 'payments.amount',
                 DB::raw('1 as is_credit'),
                 'payments.paying_method as payment_mode',
@@ -5922,7 +5922,7 @@ class WaterLogisticsApiController extends BaseApiController
                 'sales.id',
                 'sales.reference_no as voucher_no',
                 DB::raw("COALESCE(customers.name, 'Direct Customer') as party_name"),
-                DB::raw("CONCAT('Sale Invoice #', sales.reference_no) as title"),
+                DB::raw("CONCAT('Sale Bill #', sales.reference_no) as title"),
                 'sales.grand_total as amount',
                 'sales.created_at'
             )
@@ -5979,7 +5979,7 @@ class WaterLogisticsApiController extends BaseApiController
                 'expenses.id',
                 'expenses.reference_no as voucher_no',
                 DB::raw("COALESCE(expense_categories.name, 'General Expense') as party_name"),
-                DB::raw("CONCAT('Expense Voucher - ', COALESCE(expense_categories.name, expenses.note, 'Expense')) as title"),
+                DB::raw("CONCAT('Expense • ', COALESCE(expense_categories.name, expenses.note, 'Expense')) as title"),
                 'expenses.amount',
                 DB::raw('0 as is_credit'),
                 'expenses.created_at'
@@ -6117,6 +6117,43 @@ class WaterLogisticsApiController extends BaseApiController
 
         // If today has 0 entries (e.g. freshly started date), provide the most recent historical entries so the screen is never blank
         if (empty($ledgerEntries)) {
+            $fbSalesQ = DB::table('sales')
+                ->where('sales.company_id', $companyId)
+                ->whereNull('sales.deleted_at')
+                ->leftJoin('customers', 'sales.customer_id', '=', 'customers.id');
+            $this->applySaleBranchScope($fbSalesQ, 'sales', $companyId, $branchId, $whIds, $isMainBranch);
+            $fallbackSales = $fbSalesQ
+                ->select(
+                    'sales.id',
+                    'sales.reference_no as voucher_no',
+                    DB::raw("COALESCE(customers.name, 'Walk-in Customer') as party_name"),
+                    DB::raw("CONCAT('Sale Bill #', sales.reference_no) as title"),
+                    'sales.grand_total as amount',
+                    'sales.created_at'
+                )
+                ->orderBy('sales.id', 'desc')
+                ->take(4)
+                ->get();
+
+            foreach ($fallbackSales as $fs) {
+                $dt = Carbon::parse($fs->created_at);
+                $ledgerEntries[] = [
+                    'id' => 'fb_sale_' . $fs->id,
+                    'voucher_no' => $fs->voucher_no ?? ('INV-' . $fs->id),
+                    'title' => $fs->title,
+                    'party_name' => $fs->party_name,
+                    'amount' => (float) $fs->amount,
+                    'is_credit' => true,
+                    'date' => $dt->toDateString(),
+                    'time' => $dt->format('h:i A'),
+                    'formatted_date' => $dt->format('d M, h:i A'),
+                    'account_code' => '4010',
+                    'account_name' => 'Sales Revenue',
+                    'category' => 'sale',
+                    'payment_mode' => 'Sale Bill',
+                ];
+            }
+
             $fbRcptQ = DB::table('payments')
                 ->join('sales', 'payments.sale_id', '=', 'sales.id')
                 ->leftJoin('customers', 'sales.customer_id', '=', 'customers.id')
@@ -6128,7 +6165,7 @@ class WaterLogisticsApiController extends BaseApiController
                     'payments.id',
                     'payments.payment_reference as voucher_no',
                     DB::raw("COALESCE(customers.name, 'Customer') as party_name"),
-                    DB::raw("CONCAT('Recent Settlement - ', COALESCE(customers.name, 'Customer')) as title"),
+                    DB::raw("CONCAT('Collection • ', COALESCE(customers.name, 'Customer')) as title"),
                     'payments.amount',
                     DB::raw('1 as is_credit'),
                     'payments.paying_method as payment_mode',
@@ -6184,7 +6221,7 @@ class WaterLogisticsApiController extends BaseApiController
                     'expenses.id',
                     'expenses.reference_no as voucher_no',
                     DB::raw("COALESCE(expense_categories.name, 'Operating Expense') as party_name"),
-                    DB::raw("CONCAT('Recent Expense - ', COALESCE(expense_categories.name, 'Operating Expense')) as title"),
+                    DB::raw("CONCAT('Expense • ', COALESCE(expense_categories.name, 'Operating Expense')) as title"),
                     'expenses.amount',
                     DB::raw('0 as is_credit'),
                     'expenses.created_at'
@@ -6307,6 +6344,8 @@ class WaterLogisticsApiController extends BaseApiController
                 }
                 if (str_starts_with($id, 'sale_')) {
                     $saleIds[] = (int) substr($id, 5);
+                } elseif (str_starts_with($id, 'fb_sale_')) {
+                    $saleIds[] = (int) substr($id, 8);
                 } elseif (str_starts_with($id, 'rcpt_')) {
                     $paymentIds[] = (int) substr($id, 5);
                 } elseif (str_starts_with($id, 'fb_rcpt_')) {
@@ -6320,20 +6359,41 @@ class WaterLogisticsApiController extends BaseApiController
                 }
             }
 
-            // 1. Product line items for sales bills
+            // 1. Payment receipts metadata (load first so linked sale_ids get product items too)
+            $paymentMetaMap = [];
+            $paymentIds = array_values(array_unique(array_filter($paymentIds)));
+            if (!empty($paymentIds) && Schema::hasTable('payments')) {
+                $pRows = DB::table('payments')
+                    ->leftJoin('sales', 'payments.sale_id', '=', 'sales.id')
+                    ->whereIn('payments.id', $paymentIds)
+                    ->select('payments.id', 'payments.sale_id', 'payments.payment_note', 'sales.reference_no as sale_ref', 'sales.grand_total as sale_total', 'sales.paid_amount as sale_paid')
+                    ->get();
+                foreach ($pRows as $pr) {
+                    $paymentMetaMap[(int) $pr->id] = $pr;
+                    if (!empty($pr->sale_id)) {
+                        $saleIds[] = (int) $pr->sale_id;
+                    }
+                }
+            }
+
+            // 2. Product line items for sales bills (and payment-linked sales)
             $saleItemsMap = [];
             $saleMetaMap = [];
             $saleIds = array_values(array_unique(array_filter($saleIds)));
             if (!empty($saleIds)) {
                 if (Schema::hasTable('sales')) {
-                    $saleCols = ['id', 'paid_amount', 'grand_total'];
-                    if (Schema::hasColumn('sales', 'sale_note')) {
-                        $saleCols[] = 'sale_note';
+                    $saleCols = ['sales.id', 'sales.paid_amount', 'sales.grand_total'];
+                    foreach (['sale_note', 'total_discount', 'total_tax', 'order_tax', 'payment_status'] as $sc) {
+                        if (Schema::hasColumn('sales', $sc)) {
+                            $saleCols[] = 'sales.' . $sc;
+                        }
                     }
-                    $sRows = DB::table('sales')
-                        ->whereIn('id', $saleIds)
-                        ->select($saleCols)
-                        ->get();
+                    $sQuery = DB::table('sales')->whereIn('sales.id', $saleIds);
+                    if (Schema::hasColumn('sales', 'user_id') && Schema::hasTable('users')) {
+                        $sQuery->leftJoin('users', 'sales.user_id', '=', 'users.id');
+                        $saleCols[] = 'users.name as staff_name';
+                    }
+                    $sRows = $sQuery->select($saleCols)->get();
                     foreach ($sRows as $sr) {
                         $saleMetaMap[(int) $sr->id] = $sr;
                     }
@@ -6363,31 +6423,26 @@ class WaterLogisticsApiController extends BaseApiController
                 }
             }
 
-            // 2. Payment receipts metadata
-            $paymentMetaMap = [];
-            $paymentIds = array_values(array_unique(array_filter($paymentIds)));
-            if (!empty($paymentIds) && Schema::hasTable('payments')) {
-                $pRows = DB::table('payments')
-                    ->leftJoin('sales', 'payments.sale_id', '=', 'sales.id')
-                    ->whereIn('payments.id', $paymentIds)
-                    ->select('payments.id', 'payments.payment_note', 'sales.reference_no as sale_ref')
-                    ->get();
-                foreach ($pRows as $pr) {
-                    $paymentMetaMap[(int) $pr->id] = $pr;
-                }
-            }
-
-            // 3. Expense notes & tags
+            // 3. Expense notes, qty/unit & tags
             $expenseMetaMap = [];
             $expenseIds = array_values(array_unique(array_filter($expenseIds)));
             if (!empty($expenseIds) && Schema::hasTable('expenses')) {
-                $expCols = ['id', 'note'];
-                foreach (['payment_account', 'vehicle_or_staff_tag', 'bill_no'] as $col) {
+                $expCols = ['expenses.id', 'expenses.note'];
+                foreach (['payment_account', 'vehicle_or_staff_tag', 'bill_no', 'qty', 'unit', 'unit_price'] as $col) {
                     if (Schema::hasColumn('expenses', $col)) {
-                        $expCols[] = $col;
+                        $expCols[] = 'expenses.' . $col;
                     }
                 }
-                $eRows = DB::table('expenses')->whereIn('id', $expenseIds)->select($expCols)->get();
+                $eQuery = DB::table('expenses')->whereIn('expenses.id', $expenseIds);
+                if (Schema::hasTable('expense_categories')) {
+                    $eQuery->leftJoin('expense_categories', 'expenses.expense_category_id', '=', 'expense_categories.id');
+                    $expCols[] = 'expense_categories.name as category_name';
+                }
+                if (Schema::hasColumn('expenses', 'user_id') && Schema::hasTable('users')) {
+                    $eQuery->leftJoin('users', 'expenses.user_id', '=', 'users.id');
+                    $expCols[] = 'users.name as staff_name';
+                }
+                $eRows = $eQuery->select($expCols)->get();
                 foreach ($eRows as $er) {
                     $expenseMetaMap[(int) $er->id] = $er;
                 }
@@ -6491,9 +6546,9 @@ class WaterLogisticsApiController extends BaseApiController
                 $items = [];
                 $extraTags = [];
 
-                if (str_starts_with($id, 'sale_')) {
+                if (str_starts_with($id, 'sale_') || str_starts_with($id, 'fb_sale_')) {
                     $sourceType = 'sale';
-                    $sourceId = (int) substr($id, 5);
+                    $sourceId = str_starts_with($id, 'fb_sale_') ? (int) substr($id, 8) : (int) substr($id, 5);
                     $items = $saleItemsMap[$sourceId] ?? [];
                     $sm = $saleMetaMap[$sourceId] ?? null;
                     if ($sm) {
@@ -6502,13 +6557,32 @@ class WaterLogisticsApiController extends BaseApiController
                         $grand = round((float) ($sm->grand_total ?? $amt), 2);
                         $extraTags['paid_amount'] = $paid;
                         $extraTags['due_amount'] = round(max(0.0, $grand - $paid), 2);
+                        if (isset($sm->total_discount) && (float) $sm->total_discount > 0) {
+                            $extraTags['discount'] = round((float) $sm->total_discount, 2);
+                        }
+                        $taxAmt = (float) ($sm->total_tax ?? 0) + (float) ($sm->order_tax ?? 0);
+                        if ($taxAmt > 0) {
+                            $extraTags['tax'] = round($taxAmt, 2);
+                        }
+                        if (!empty($sm->staff_name)) {
+                            $extraTags['staff_name'] = (string) $sm->staff_name;
+                        }
                     }
                 } elseif (str_starts_with($id, 'rcpt_') || str_starts_with($id, 'fb_rcpt_')) {
                     $sourceType = 'payment';
                     $sourceId = str_starts_with($id, 'fb_rcpt_') ? (int) substr($id, 8) : (int) substr($id, 5);
                     $pm = $paymentMetaMap[$sourceId] ?? null;
                     if ($pm) {
-                        $note = !empty($pm->payment_note) ? (string) $pm->payment_note : (!empty($pm->sale_ref) ? "Against Invoice #{$pm->sale_ref}" : null);
+                        $note = !empty($pm->payment_note) ? (string) $pm->payment_note : (!empty($pm->sale_ref) ? "Against Bill #{$pm->sale_ref}" : null);
+                        if (!empty($pm->sale_ref)) {
+                            $extraTags['bill_no'] = (string) $pm->sale_ref;
+                        }
+                        if (!empty($pm->sale_id)) {
+                            $items = $saleItemsMap[(int) $pm->sale_id] ?? [];
+                            if (isset($pm->sale_total, $pm->sale_paid)) {
+                                $extraTags['due_amount'] = round(max(0.0, (float) $pm->sale_total - (float) $pm->sale_paid), 2);
+                            }
+                        }
                     }
                 } elseif (str_starts_with($id, 'exp_') || str_starts_with($id, 'fb_exp_')) {
                     $sourceType = 'expense';
@@ -6525,6 +6599,21 @@ class WaterLogisticsApiController extends BaseApiController
                         }
                         if (!empty($em->bill_no)) {
                             $extraTags['bill_no'] = (string) $em->bill_no;
+                        }
+                        if (!empty($em->category_name)) {
+                            $extraTags['expense_category'] = (string) $em->category_name;
+                        }
+                        if (isset($em->qty) && $em->qty !== null) {
+                            $extraTags['qty'] = (float) $em->qty;
+                        }
+                        if (!empty($em->unit)) {
+                            $extraTags['unit'] = (string) $em->unit;
+                        }
+                        if (isset($em->unit_price) && $em->unit_price !== null) {
+                            $extraTags['unit_price'] = (float) $em->unit_price;
+                        }
+                        if (!empty($em->staff_name)) {
+                            $extraTags['staff_name'] = (string) $em->staff_name;
                         }
                     }
                 } elseif (str_starts_with($id, 'can_')) {
