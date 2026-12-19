@@ -57,6 +57,8 @@ void main() {
       ),
     );
 
+    expect(find.text('Filter Coffee ×10, Brownie ×5'), findsOneWidget);
+
     await tester.tap(find.text('Sale Invoice #POS-1099'));
     await tester.pumpAndSettle();
 
@@ -76,31 +78,99 @@ void main() {
     expect(find.text('Sales Revenue (4010)'), findsWidgets);
   });
 
-  testWidgets('BusinessInsightsCard displays top selling, unsold, seasonal, cost-cut & improvement tabs', (tester) async {
+  testWidgets('Daily Activity deduplicates sale receipts and opens 80mm thermal bill modal', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: LedgerTransactionsSection(
+              companyName: 'Aran Cafe',
+              branchName: 'Aran Cafe 1',
+              openSalesAsThermal: true,
+              entries: const [
+                {
+                  'id': 'rcpt_10',
+                  'voucher_no': 'REC-00604',
+                  'title': 'Collection • Walk-in Customer',
+                  'party_name': 'Walk-in Customer',
+                  'amount': 20.0,
+                  'is_credit': true,
+                  'formatted_date': 'Today, 06:58 AM',
+                  'category': 'receipt',
+                  'payment_mode': 'Cash',
+                  'meta': {'bill_no': 'AC1-00604'},
+                },
+                {
+                  'id': 'sale_10',
+                  'voucher_no': 'AC1-00604',
+                  'title': 'Sale Bill #AC1-00604',
+                  'party_name': 'Walk-in Customer',
+                  'amount': 20.0,
+                  'is_credit': true,
+                  'formatted_date': 'Today, 06:58 AM',
+                  'category': 'sale',
+                  'payment_mode': 'Cash',
+                  'items_summary': 'Aran Spl TEA ×1, Bajji ×1',
+                  'items': [
+                    {'name': 'Aran Spl TEA', 'qty': 1, 'unit_price': 12.0, 'total': 12.0},
+                    {'name': 'Bajji', 'qty': 1, 'unit_price': 8.0, 'total': 8.0},
+                  ],
+                },
+              ],
+              activePeriod: 'today',
+              activePeriodLabel: 'Today',
+              verticalIndustry: 'cafe_bakery',
+              onDateFilterSelected: (_, {startDate, endDate}) {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Collection • Walk-in Customer'), findsNothing);
+    expect(find.text('Sale Bill #AC1-00604'), findsOneWidget);
+    expect(find.text('Aran Spl TEA ×1, Bajji ×1'), findsOneWidget);
+    expect(find.text('1 BILL'), findsOneWidget);
+
+    await tester.tap(find.text('Sale Bill #AC1-00604'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('80mm THERMAL RECEIPT COPY'), findsOneWidget);
+    expect(find.text('Print 80mm Receipt'), findsOneWidget);
+  });
+
+  testWidgets('BusinessInsightsCard displays swipeable top selling & seasonal pairs without Not Selling or Priority Improvement', (tester) async {
     final insights = {
       'summary': {
         'gross_margin_pct': 42.5,
         'expense_ratio_pct': 24.0,
-        'dead_stock_value': 3200.0,
+        'active_sku_count': 12,
         'top_selling_period_label': 'Last 30d',
       },
       'top_selling_products': [
         {
           'name': 'Aran Spl TEA',
-          'qty_sold': 310,
-          'revenue': 3720.0,
-          'revenue_share_pct': 48.0,
+          'qty_sold': 667,
+          'revenue': 8004.0,
+          'revenue_share_pct': 32.0,
           'stock_qty': 40,
-          'margin_pct': 55.0,
+          'margin_pct': 17.0,
         },
-      ],
-      'slow_or_unsold_products': [
         {
-          'name': 'Fruit Cake Box',
-          'status': 'Zero Sales',
-          'stock_qty': 16,
-          'locked_value': 3200.0,
-          'days_since_last_sale': null,
+          'name': 'Filter Coffee',
+          'qty_sold': 162,
+          'revenue': 3240.0,
+          'revenue_share_pct': 13.0,
+          'stock_qty': 25,
+          'margin_pct': 25.0,
+        },
+        {
+          'name': 'Bajji Valakai',
+          'qty_sold': 251,
+          'revenue': 2008.0,
+          'revenue_share_pct': 8.0,
+          'stock_qty': 10,
+          'margin_pct': 50.0,
         },
       ],
       'seasonal_products': [
@@ -113,6 +183,15 @@ void main() {
           'season_tag': 'Surging Demand',
           'direction': 'up',
         },
+        {
+          'name': 'Badam Milk',
+          'current_qty': 60,
+          'prior_qty': 30,
+          'trend_pct': 100.0,
+          'peak_month': 'Jun',
+          'season_tag': 'Surging Demand',
+          'direction': 'up',
+        },
       ],
       'cost_cutting_opportunities': [
         {
@@ -120,15 +199,6 @@ void main() {
           'amount': 12500.0,
           'severity': 'high',
           'advice': 'Up 22% vs prior 30d. Lock weekly supplier rate.',
-        },
-      ],
-      'improvement_actions': [
-        {
-          'title': 'Clear Unsold Inventory',
-          'impact_area': 'Free Working Capital',
-          'priority': 'high',
-          'metric': 'Rs 3,200 tied up',
-          'action': 'Run combo offer on Fruit Cake Box.',
         },
       ],
     };
@@ -150,26 +220,15 @@ void main() {
 
     expect(find.text('Business Intelligence & Top Selling'), findsOneWidget);
     expect(find.text('Aran Spl TEA'), findsOneWidget);
-
-    await tester.ensureVisible(find.text('Not Selling (1)'));
-    await tester.tap(find.text('Not Selling (1)'));
-    await tester.pumpAndSettle();
-    expect(find.text('Fruit Cake Box'), findsOneWidget);
-
-    await tester.ensureVisible(find.text('Seasonal (1)'));
-    await tester.tap(find.text('Seasonal (1)'));
-    await tester.pumpAndSettle();
+    expect(find.text('Filter Coffee'), findsOneWidget);
+    expect(find.text('Not Selling'), findsNothing);
+    expect(find.text('Priority Improvement'), findsNothing);
     expect(find.text('Rose Milk'), findsOneWidget);
-    expect(find.text('Surging Demand'), findsOneWidget);
+    expect(find.text('Badam Milk'), findsOneWidget);
 
     await tester.ensureVisible(find.text('Cut Costs (1)'));
     await tester.tap(find.text('Cut Costs (1)'));
     await tester.pumpAndSettle();
     expect(find.text('Dairy & Milk Purchase'), findsOneWidget);
-
-    await tester.ensureVisible(find.text('Improve (1)'));
-    await tester.tap(find.text('Improve (1)'));
-    await tester.pumpAndSettle();
-    expect(find.text('Clear Unsold Inventory'), findsOneWidget);
   });
 }

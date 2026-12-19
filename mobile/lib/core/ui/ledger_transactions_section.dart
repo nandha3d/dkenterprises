@@ -3,13 +3,18 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:go_router/go_router.dart';
 import '../theme/app_colors.dart';
 import 'amount_text.dart';
+import 'thermal_receipt_card.dart';
 
-/// Live Accounting Ledger Postings with flexible Date Filtering across all operational verticals.
+/// Daily Sales & Expense Activity feed with date filtering and 80mm thermal bill popups.
 class LedgerTransactionsSection extends StatelessWidget {
   final List<dynamic> entries;
   final String activePeriod;
   final String activePeriodLabel;
   final String verticalIndustry;
+  final String companyName;
+  final String branchName;
+  final bool openSalesAsThermal;
+  final int maxVisibleEntries;
   final Function(String period, {DateTime? startDate, DateTime? endDate}) onDateFilterSelected;
 
   const LedgerTransactionsSection({
@@ -19,6 +24,10 @@ class LedgerTransactionsSection extends StatelessWidget {
     required this.activePeriodLabel,
     required this.verticalIndustry,
     required this.onDateFilterSelected,
+    this.companyName = 'DK Enterprises',
+    this.branchName = 'Main Branch',
+    this.openSalesAsThermal = false,
+    this.maxVisibleEntries = 0,
   });
 
   static const List<Map<String, String>> filterOptions = [
@@ -65,6 +74,30 @@ class LedgerTransactionsSection extends StatelessWidget {
     final textPrim = isDark ? Colors.white : const Color(0xFF0F172A);
     final textMuted = isDark ? Colors.white70 : const Color(0xFF64748B);
 
+    // Client-side dedupe: hide collection receipts whose bill_no matches a sale already in list.
+    final saleRefs = <String>{};
+    for (final raw in entries) {
+      if (raw is Map && raw['category']?.toString() == 'sale') {
+        final v = raw['voucher_no']?.toString() ?? '';
+        if (v.isNotEmpty) saleRefs.add(v);
+      }
+    }
+    final dedupedEntries = entries.where((raw) {
+      if (raw is! Map) return false;
+      if (raw['category']?.toString() == 'receipt') {
+        final meta = raw['meta'] is Map ? raw['meta'] as Map : const {};
+        final billNo = meta['bill_no']?.toString() ?? '';
+        if (billNo.isNotEmpty && saleRefs.contains(billNo)) {
+          return false;
+        }
+      }
+      return true;
+    }).toList();
+
+    final visibleEntries = (maxVisibleEntries > 0 && dedupedEntries.length > maxVisibleEntries)
+        ? dedupedEntries.take(maxVisibleEntries).toList()
+        : dedupedEntries;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -88,7 +121,7 @@ class LedgerTransactionsSection extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    'Sales bills, expenses & collections ($activePeriodLabel)',
+                    'Sales bills & expenses ($activePeriodLabel)',
                     style: TextStyle(
                       fontSize: 11,
                       color: textMuted,
@@ -113,7 +146,7 @@ class LedgerTransactionsSection extends StatelessWidget {
                   const Icon(Icons.circle, size: 7, color: AppColors.brandEmerald),
                   const SizedBox(width: 4),
                   Text(
-                    '${entries.length} ITEMS',
+                    '${dedupedEntries.length} ${dedupedEntries.length == 1 ? 'BILL' : 'BILLS'}',
                     style: const TextStyle(
                       fontSize: 9.5,
                       fontWeight: FontWeight.w800,
@@ -236,10 +269,10 @@ class LedgerTransactionsSection extends StatelessWidget {
             child: ListView.separated(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
-              itemCount: entries.length,
+              itemCount: visibleEntries.length,
               separatorBuilder: (context, index) => Divider(height: 1, color: borderCol),
               itemBuilder: (context, index) {
-                final entry = entries[index] is Map ? entries[index] as Map : {};
+                final entry = visibleEntries[index] is Map ? visibleEntries[index] as Map : {};
                 final title = entry['title']?.toString() ?? 'Journal Posting';
                 final voucher = entry['voucher_no']?.toString() ?? '';
                 final amount = (entry['amount'] as num?)?.toDouble() ?? 0.0;
@@ -250,6 +283,16 @@ class LedgerTransactionsSection extends StatelessWidget {
                 final category = entry['category']?.toString() ?? '';
                 final entryItems = entry['items'] is List ? entry['items'] as List : const [];
                 final meta = entry['meta'] is Map ? entry['meta'] as Map : const {};
+                final itemsSummary = (entry['items_summary'] ?? '').toString().trim().isNotEmpty
+                    ? entry['items_summary'].toString().trim()
+                    : entryItems
+                        .whereType<Map>()
+                        .map((it) {
+                          final q = (it['qty'] as num?)?.toDouble() ?? 0.0;
+                          final qStr = q % 1 == 0 ? q.toInt().toString() : q.toStringAsFixed(1);
+                          return '${it['name'] ?? 'Item'}${q > 0 ? ' ×$qStr' : ''}';
+                        })
+                        .join(', ');
                 final typeLabel = switch (category) {
                   'sale' => 'SALE BILL',
                   'receipt' => 'COLLECTION',
@@ -258,13 +301,14 @@ class LedgerTransactionsSection extends StatelessWidget {
                   'delivery' => 'DELIVERY',
                   _ => isCredit ? 'INFLOW' : 'OUTFLOW',
                 };
-                final tagParts = <String>[
-                  if (party.isNotEmpty) party,
-                  if (entryItems.isNotEmpty) '${entryItems.length} item${entryItems.length == 1 ? '' : 's'}',
-                  if (category == 'expense' && meta['qty'] != null)
-                    '${meta['qty']}${meta['unit'] != null ? ' ${meta['unit']}' : ''}',
-                  mode,
-                ];
+                final subtitlePill = category == 'sale' && itemsSummary.isNotEmpty
+                    ? itemsSummary
+                    : [
+                        if (party.isNotEmpty) party,
+                        if (category == 'expense' && meta['qty'] != null)
+                          '${meta['qty']}${meta['unit'] != null ? ' ${meta['unit']}' : ''}',
+                        mode,
+                      ].join(' • ');
 
                 // Relevant visual colors and icons
                 final (Color badgeColor, IconData itemIcon) = switch (category) {
@@ -278,7 +322,20 @@ class LedgerTransactionsSection extends StatelessWidget {
 
                 return InkWell(
                   borderRadius: BorderRadius.circular(12),
-                  onTap: () => showJournalPostingDetailSheet(context, entry),
+                  onTap: () {
+                    if (openSalesAsThermal && category == 'sale') {
+                      showThermalReceiptModal(
+                        context,
+                        bill: ThermalBillData.fromMap(
+                          entry,
+                          companyName: companyName,
+                          branchName: branchName,
+                        ),
+                      );
+                    } else {
+                      showJournalPostingDetailSheet(context, entry);
+                    }
+                  },
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                     child: Row(
@@ -343,7 +400,7 @@ class LedgerTransactionsSection extends StatelessWidget {
                                   borderRadius: BorderRadius.circular(6),
                                 ),
                                 child: Text(
-                                  tagParts.join(' • '),
+                                  subtitlePill,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w600, color: textMuted),
@@ -396,17 +453,22 @@ class LedgerTransactionsSection extends StatelessWidget {
 
         const SizedBox(height: 12),
 
-        // Full Ledger Navigation Action
+        // View All Sales & Thermal Bills CTA
         SizedBox(
           width: double.infinity,
           child: TextButton.icon(
-            icon: const Icon(Icons.account_balance_wallet_outlined, size: 15),
-            label: const Text('Open Full Accounting & Cash Books (1010/1020) →', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+            icon: const Icon(Icons.receipt_long_rounded, size: 15),
+            label: Text(
+              dedupedEntries.length > visibleEntries.length
+                  ? 'View All ${dedupedEntries.length} Bills (80mm Thermal & Peak Analytics) →'
+                  : 'Open 80mm Thermal Bills & Sales Analytics →',
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            ),
             style: TextButton.styleFrom(
               foregroundColor: AppColors.primary,
               padding: const EdgeInsets.symmetric(vertical: 10),
             ),
-            onPressed: () => context.push('/accounting/books'),
+            onPressed: () => context.push('/sales/analytics?period=$activePeriod'),
           ),
         ),
       ],

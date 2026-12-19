@@ -140,7 +140,7 @@ void main() {
         ),
       );
 
-      expect(find.text('Live Accounting Ledger Postings'), findsOneWidget);
+      expect(find.text('Daily Activity'), findsOneWidget);
       expect(find.text('Payment Receipt - Sri Murugan Mess'), findsOneWidget);
       expect(find.text('+₹1,450.00'), findsOneWidget);
       expect(find.text('Diesel Fuel Expense'), findsOneWidget);

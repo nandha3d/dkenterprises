@@ -260,32 +260,28 @@ class _DailySalesChartState extends State<DailySalesChart> {
                   final contentWidth =
                       (count * minSlotWidth).clamp(constraints.maxWidth, 2400.0);
 
-                  return Scrollbar(
+                  return SingleChildScrollView(
                     controller: _scrollController,
-                    thumbVisibility: count > 7,
-                    child: SingleChildScrollView(
-                      controller: _scrollController,
-                      scrollDirection: Axis.horizontal,
-                      child: SizedBox(
-                        width: contentWidth,
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            for (int i = 0; i < count; i++)
-                              Expanded(
-                                child: _DayBarColumn(
-                                  row: series[i],
-                                  maxTotal: maxVal,
-                                  isSelected: i == activeIdx,
-                                  compactFormatter: _inrCompact,
-                                  skin: skin,
-                                  onTap: () {
-                                    setState(() => _selectedIndex = i);
-                                  },
-                                ),
+                    scrollDirection: Axis.horizontal,
+                    child: SizedBox(
+                      width: contentWidth,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          for (int i = 0; i < count; i++)
+                            Expanded(
+                              child: _DayBarColumn(
+                                row: series[i],
+                                maxTotal: maxVal,
+                                isSelected: i == activeIdx,
+                                compactFormatter: _inrCompact,
+                                skin: skin,
+                                onTap: () {
+                                  setState(() => _selectedIndex = i);
+                                },
                               ),
-                          ],
-                        ),
+                            ),
+                        ],
                       ),
                     ),
                   );

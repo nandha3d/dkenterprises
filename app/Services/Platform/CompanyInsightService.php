@@ -193,7 +193,7 @@ class CompanyInsightService
     /**
      * Compute actionable product, seasonality, cost-cutting, and improvement intelligence for a company.
      */
-    public function businessIntelligence(int $companyId, int $days = 30): array
+    public function businessIntelligence(int $companyId, int $days = 30, ?int $branchId = null): array
     {
         $days = max(7, min($days, 90));
         $empty = [
@@ -227,10 +227,87 @@ class CompanyInsightService
             $hasExpenses = Schema::hasTable('expenses');
             $hasExpCats = Schema::hasTable('expense_categories');
 
-            // 1. Load company active products catalog
+            $isMainBranch = false;
+            $branchWhIds = [];
+            if ($branchId !== null && $branchId > 0) {
+                if (Schema::hasTable('company_branches')) {
+                    $bRow = DB::table('company_branches')
+                        ->where('id', $branchId)
+                        ->where('company_id', $companyId)
+                        ->first(['is_main', 'branch_type', 'code']);
+                    if ($bRow) {
+                        $isMainBranch = ((int) ($bRow->is_main ?? 0) === 1)
+                            || strtoupper((string) ($bRow->branch_type ?? '')) === 'MAIN'
+                            || strtoupper((string) ($bRow->code ?? '')) === 'MAIN';
+                    }
+                }
+                if (Schema::hasTable('warehouses') && Schema::hasColumn('warehouses', 'branch_id')) {
+                    $branchWhIds = DB::table('warehouses')
+                        ->where('company_id', $companyId)
+                        ->where('branch_id', $branchId)
+                        ->pluck('id')
+                        ->map(fn ($id) => (int) $id)
+                        ->all();
+                }
+            }
+
+            $hasProdBranch = $hasProducts && Schema::hasColumn('products', 'branch_id');
+            $hasSaleBranch = $hasSales && Schema::hasColumn('sales', 'branch_id');
+            $hasExpBranch = $hasExpenses && Schema::hasColumn('expenses', 'branch_id');
+            $hasExpDeleted = $hasExpenses && Schema::hasColumn('expenses', 'deleted_at');
+
+            $applySaleScope = function ($q) use ($branchId, $hasSaleBranch, $branchWhIds, $isMainBranch) {
+                if ($branchId === null || $branchId <= 0) {
+                    return;
+                }
+                $q->where(function ($sub) use ($branchId, $hasSaleBranch, $branchWhIds, $isMainBranch) {
+                    if ($hasSaleBranch) {
+                        $sub->where('sales.branch_id', $branchId);
+                        if ($branchWhIds !== []) {
+                            $sub->orWhere(fn ($s) => $s->whereNull('sales.branch_id')->whereIn('sales.warehouse_id', $branchWhIds));
+                        } elseif ($isMainBranch) {
+                            $sub->orWhereNull('sales.branch_id');
+                        }
+                    } elseif ($branchWhIds !== []) {
+                        $sub->whereIn('sales.warehouse_id', $branchWhIds);
+                    } elseif (!$isMainBranch) {
+                        $sub->whereRaw('1 = 0');
+                    }
+                });
+            };
+
+            $applyExpScope = function ($q) use ($branchId, $hasExpBranch, $branchWhIds, $isMainBranch) {
+                if ($branchId === null || $branchId <= 0) {
+                    return;
+                }
+                $q->where(function ($sub) use ($branchId, $hasExpBranch, $branchWhIds, $isMainBranch) {
+                    if ($hasExpBranch) {
+                        $sub->where('expenses.branch_id', $branchId);
+                        if ($branchWhIds !== []) {
+                            $sub->orWhere(fn ($s) => $s->whereNull('expenses.branch_id')->whereIn('expenses.warehouse_id', $branchWhIds));
+                        } elseif ($isMainBranch) {
+                            $sub->orWhereNull('expenses.branch_id');
+                        }
+                    } elseif ($branchWhIds !== []) {
+                        $sub->whereIn('expenses.warehouse_id', $branchWhIds);
+                    } elseif (!$isMainBranch) {
+                        $sub->whereRaw('1 = 0');
+                    }
+                });
+            };
+
+            // 1. Load company/branch active products catalog
             $products = collect();
             if ($hasProducts) {
                 $pq = DB::table('products')->where('company_id', $companyId);
+                if ($branchId !== null && $branchId > 0 && $hasProdBranch) {
+                    $pq->where(function ($sub) use ($branchId, $isMainBranch) {
+                        $sub->where('branch_id', $branchId);
+                        if ($isMainBranch) {
+                            $sub->orWhereNull('branch_id');
+                        }
+                    });
+                }
                 if (Schema::hasColumn('products', 'is_active')) {
                     $pq->where(function ($q) {
                         $q->where('is_active', 1)->orWhereNull('is_active');
@@ -243,7 +320,7 @@ class CompanyInsightService
                 $products = $pq->select($selectCols)->get()->keyBy('id');
             }
 
-            // 2. Pull 12-month product_sales line items for this company (cross-DB SQLite/MySQL safe)
+            // 2. Pull 12-month product_sales line items for this company + branch (cross-DB SQLite/MySQL safe)
             $currStats = []; // product_id => ['qty' => f, 'rev' => f]
             $prevStats = []; // product_id => ['qty' => f, 'rev' => f]
             $allRecentStats = []; // fallback 180d if current window empty
@@ -252,12 +329,14 @@ class CompanyInsightService
 
             $lineRows = collect();
             if ($hasSales && $hasProductSales && $hasProducts) {
-                $lineRows = DB::table('product_sales')
+                $lineQ = DB::table('product_sales')
                     ->join('sales', 'product_sales.sale_id', '=', 'sales.id')
                     ->join('products', 'product_sales.product_id', '=', 'products.id')
                     ->where('sales.company_id', $companyId)
                     ->whereNull('sales.deleted_at')
-                    ->where('sales.created_at', '>=', $yearStart->toDateTimeString())
+                    ->where('sales.created_at', '>=', $yearStart->toDateTimeString());
+                $applySaleScope($lineQ);
+                $lineRows = $lineQ
                     ->select(
                         'product_sales.product_id',
                         'product_sales.qty',
@@ -302,11 +381,12 @@ class CompanyInsightService
             // Revenue & COGS totals for window
             $windowRevenue = 0.0;
             if ($hasSales) {
-                $windowRevenue = (float) DB::table('sales')
+                $revQ = DB::table('sales')
                     ->where('company_id', $companyId)
                     ->whereNull('deleted_at')
-                    ->where('created_at', '>=', $currStart->toDateTimeString())
-                    ->sum('grand_total');
+                    ->where('created_at', '>=', $currStart->toDateTimeString());
+                $applySaleScope($revQ);
+                $windowRevenue = (float) $revQ->sum('grand_total');
             }
             if ($windowRevenue <= 0 && !empty($currStats)) {
                 $windowRevenue = array_sum(array_column($currStats, 'rev'));
@@ -480,10 +560,13 @@ class CompanyInsightService
             $costCandidates = [];
 
             if ($hasExpenses) {
-                $currExpRows = DB::table('expenses')
+                $currExpQ = DB::table('expenses')
                     ->where('expenses.company_id', $companyId)
+                    ->when($hasExpDeleted, fn ($q) => $q->whereNull('expenses.deleted_at'))
                     ->where('expenses.created_at', '>=', $currStart->toDateTimeString())
-                    ->when($hasExpCats, fn ($q) => $q->leftJoin('expense_categories', 'expenses.expense_category_id', '=', 'expense_categories.id'))
+                    ->when($hasExpCats, fn ($q) => $q->leftJoin('expense_categories', 'expenses.expense_category_id', '=', 'expense_categories.id'));
+                $applyExpScope($currExpQ);
+                $currExpRows = $currExpQ
                     ->select(
                         DB::raw($hasExpCats ? "COALESCE(expense_categories.name, 'General Expense') as cat_name" : "'General Expense' as cat_name"),
                         DB::raw('SUM(expenses.amount) as total_amt'),
@@ -493,10 +576,13 @@ class CompanyInsightService
                     ->orderByDesc('total_amt')
                     ->get();
 
-                $prevExpByCat = DB::table('expenses')
+                $prevExpQ = DB::table('expenses')
                     ->where('expenses.company_id', $companyId)
+                    ->when($hasExpDeleted, fn ($q) => $q->whereNull('expenses.deleted_at'))
                     ->whereBetween('expenses.created_at', [$prevStart->toDateTimeString(), $prevEnd->toDateTimeString()])
-                    ->when($hasExpCats, fn ($q) => $q->leftJoin('expense_categories', 'expenses.expense_category_id', '=', 'expense_categories.id'))
+                    ->when($hasExpCats, fn ($q) => $q->leftJoin('expense_categories', 'expenses.expense_category_id', '=', 'expense_categories.id'));
+                $applyExpScope($prevExpQ);
+                $prevExpByCat = $prevExpQ
                     ->select(
                         DB::raw($hasExpCats ? "COALESCE(expense_categories.name, 'General Expense') as cat_name" : "'General Expense' as cat_name"),
                         DB::raw('SUM(expenses.amount) as total_amt')
@@ -535,8 +621,13 @@ class CompanyInsightService
                 }
             }
 
-            if ($companyId == 2 && Schema::hasTable('water_tanker_trips')) {
+            $companyIndustry = Schema::hasTable('companies')
+                ? strtolower((string) DB::table('companies')->where('id', $companyId)->value('industry'))
+                : '';
+            if ($companyIndustry === 'bulk_water' && Schema::hasTable('water_tanker_trips')) {
+                $hasTripBranch = Schema::hasColumn('water_tanker_trips', 'branch_id');
                 $dieselSpend = round((float) DB::table('water_tanker_trips')
+                    ->when($branchId !== null && $branchId > 0 && $hasTripBranch, fn ($q) => $q->where(fn ($sub) => $isMainBranch ? $sub->where('branch_id', $branchId)->orWhereNull('branch_id') : $sub->where('branch_id', $branchId)))
                     ->where('created_at', '>=', $currStart->toDateTimeString())
                     ->sum('diesel_expense'), 2);
                 if ($dieselSpend > 0) {
@@ -600,9 +691,11 @@ class CompanyInsightService
 
             // C. Overdue / high Receivables collection
             if ($hasSales) {
-                $arTotal = (float) DB::table('sales')
+                $arQ = DB::table('sales')
                     ->where('company_id', $companyId)
-                    ->whereNull('deleted_at')
+                    ->whereNull('deleted_at');
+                $applySaleScope($arQ);
+                $arTotal = (float) $arQ
                     ->selectRaw('COALESCE(SUM(CASE WHEN grand_total > COALESCE(paid_amount, 0) THEN grand_total - COALESCE(paid_amount, 0) ELSE 0 END), 0) as due')
                     ->value('due');
                 if ($arTotal > 0) {

@@ -1,5 +1,19 @@
 # zoloERP Pro — Persistent Session Memory & State
 
+## Active Session — 2026-12-19: Mobile Dashboard Leak Fixes, Swipeable Hero Cards, 80mm Thermal Bills & Peak Analytics (branch main)
+
+- **Root Causes Fixed:**
+  1. `CompanyInsightService::businessIntelligence()` was not branch-scoped (mixed products/sales/expenses/AR across branches) and checked `$companyId == 2` instead of `companies.industry === 'bulk_water'`.
+  2. `WaterLogisticsApiController::financials()` returned `driver_settlements` and `cash_in_transit_drivers` even for `cafe_bakery` and lacked period/today expense, COGS, and profit fields.
+  3. `ledger_entries` emitted both `Sale Bill` and matching sale `Collection` receipts (double entries) and sorted by 12-hour `date time` strings.
+  4. `DailySalesChart` wrapped its horizontal `SingleChildScrollView` in `Scrollbar(thumbVisibility: count > 7)`, rendering a gray horizontal bar across bars 15–19.
+  5. `ExecutiveDashboardScreen` rendered `Driver Cash Settlements`, `Quick Modules`, and `Journal Postings` on Cafe dashboards and only had `28` bottom padding behind the curved floating bottom nav (`extendBody: true`).
+- **Changes Implemented (APK rebuilt & pushed; server SSH deploy pending credentials):**
+  - Release APK built: `public/downloads/dk-track-field-erp.apk` (`79,447,642` bytes / `75.8 MB`).
+  - Backend: [CompanyInsightService.php](app/Services/Platform/CompanyInsightService.php), [WaterLogisticsApiController.php](app/Http/Controllers/Api/V1/WaterLogisticsApiController.php) (branch-scoped `businessIntelligence`, vertical-gated `driver_settlements` & `cash_in_transit_drivers`, added expenses/COGS/profit metrics, deduplicated `ledger_entries` + `items_summary` + ISO `sort_ts`, new `salesAnalytics()` endpoint), [api.php](routes/api.php) (`GET /api/v1/mobile/sales-analytics` + alias).
+  - Mobile: Added [thermal_receipt_card.dart](mobile/lib/core/ui/thermal_receipt_card.dart), [sales_analytics_bills_screen.dart](mobile/lib/features/sales/presentation/sales_analytics_bills_screen.dart) (swipeable 80mm thermal bills, list view with date/time & items, grouped item quantities, hourly peak chart, time-slot rollup), [expenses_list_screen.dart](mobile/lib/features/expenses/presentation/expenses_list_screen.dart); updated [api_endpoints.dart](mobile/lib/core/network/api_endpoints.dart), [app_router.dart](mobile/lib/core/routing/app_router.dart), [daily_sales_chart.dart](mobile/lib/core/ui/daily_sales_chart.dart), [business_insights_card.dart](mobile/lib/core/ui/business_insights_card.dart) (swipeable 2-card Top Selling & Seasonal Pulse carousels; removed Not Selling & Priority Improvement), [ledger_transactions_section.dart](mobile/lib/core/ui/ledger_transactions_section.dart) (client-side dedupe, item names, max 10 on dashboard, 80mm thermal popup), and [executive_dashboard_screen.dart](mobile/lib/features/dashboard/presentation/executive_dashboard_screen.dart) (4-card swipeable hero carousel: Sales → Expenses → Net Profit → Cash in Hand, Profit bento tile replacing Journal Postings, water-only Driver Settlements, removed Quick Modules, `118` bottom padding).
+- **Verified Checks:** `php -l` clean; PHPUnit (`SixIssueAuditAndFixTest`, `StrictBranchDataGatingTest`) 8/8 (111 assertions); `flutter analyze` 0 issues; `flutter test` (`six_issue_fixes_test.dart`, `dashboard_insights_and_journal_detail_test.dart`, `sixteen_item_upgrade_test.dart`) 9/9 passed.
+
 ## Active Session — 2026-12-14: Strict Per-Branch Data Gating (DB, Web, API v1, Mobile) (branch main)
 
 - **Root Causes Found (Why Aran Cafe 1 & Aran Cafe 2 Shared Data):**

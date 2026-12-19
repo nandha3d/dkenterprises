@@ -4,9 +4,10 @@ import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
 import 'amount_text.dart';
 
-/// Actionable business intelligence card for the Detailed Dashboard:
-/// Top Selling items, Slow/Unsold items, Seasonal spikes, Cost-Cutting targets,
-/// and Prioritized Improvement Actions.
+/// Actionable business intelligence card for the Admin Dashboard:
+/// - Swipeable Top Selling 2-card carousel
+/// - Swipeable Seasonal Pulse 2-card carousel
+/// - Where to Cut Cost insights
 class BusinessInsightsCard extends StatefulWidget {
   final Map<String, dynamic>? insights;
   final RippleSkin skin;
@@ -28,10 +29,8 @@ class BusinessInsightsCard extends StatefulWidget {
 enum _InsightTab {
   overview('Overview', Icons.auto_awesome_rounded),
   topSelling('Top Selling', Icons.trending_up_rounded),
-  notSelling('Not Selling', Icons.inventory_2_outlined),
-  seasonal('Seasonal', Icons.calendar_month_rounded),
-  cutCosts('Cut Costs', Icons.savings_outlined),
-  improve('Improve', Icons.lightbulb_outline_rounded);
+  seasonal('Seasonal', Icons.waves_rounded),
+  cutCosts('Cut Costs', Icons.savings_outlined);
 
   const _InsightTab(this.label, this.icon);
   final String label;
@@ -40,6 +39,8 @@ enum _InsightTab {
 
 class _BusinessInsightsCardState extends State<BusinessInsightsCard> {
   _InsightTab _selectedTab = _InsightTab.overview;
+  int _topPage = 0;
+  int _seasonalPage = 0;
 
   @override
   Widget build(BuildContext context) {
@@ -69,14 +70,12 @@ class _BusinessInsightsCardState extends State<BusinessInsightsCard> {
         ? Map<String, dynamic>.from(insights['summary'] as Map)
         : <String, dynamic>{};
     final topSelling = _asMapList(insights['top_selling_products']);
-    final slowUnsold = _asMapList(insights['slow_or_unsold_products']);
     final seasonal = _asMapList(insights['seasonal_products']);
     final costCuts = _asMapList(insights['cost_cutting_opportunities']);
-    final improvements = _asMapList(insights['improvement_actions']);
 
     final marginPct = (summary['gross_margin_pct'] as num?)?.toDouble() ?? 0.0;
     final expRatioPct = (summary['expense_ratio_pct'] as num?)?.toDouble() ?? 0.0;
-    final deadStockVal = (summary['dead_stock_value'] as num?)?.toDouble() ?? 0.0;
+    final activeSkuCount = (summary['active_sku_count'] as num?)?.toInt() ?? topSelling.length;
     final periodLabel = summary['top_selling_period_label']?.toString() ?? 'Last 30d';
 
     final subtleBg = widget.isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC);
@@ -116,7 +115,7 @@ class _BusinessInsightsCardState extends State<BusinessInsightsCard> {
                       ),
                     ),
                     Text(
-                      'Product demand, seasonality, cost cuts & profit actions',
+                      'Top sellers, seasonal demand & cost insights',
                       style: TextStyle(fontSize: 11, color: widget.skin.muted),
                     ),
                   ],
@@ -168,9 +167,9 @@ class _BusinessInsightsCardState extends State<BusinessInsightsCard> {
               const SizedBox(width: 8),
               Expanded(
                 child: _MetricTile(
-                  label: 'Dead Stock',
-                  value: AmountText.format(deadStockVal),
-                  color: deadStockVal > 0 ? AppColors.brandAmber : AppColors.brandEmerald,
+                  label: 'Active SKUs',
+                  value: '$activeSkuCount',
+                  color: widget.skin.primary,
                   skin: widget.skin,
                   subtleBg: subtleBg,
                 ),
@@ -180,7 +179,7 @@ class _BusinessInsightsCardState extends State<BusinessInsightsCard> {
 
           const SizedBox(height: 12),
 
-          // Interactive Section Selector
+          // Section Selector Chips
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
@@ -189,10 +188,8 @@ class _BusinessInsightsCardState extends State<BusinessInsightsCard> {
                 final count = switch (tab) {
                   _InsightTab.overview => null,
                   _InsightTab.topSelling => topSelling.length,
-                  _InsightTab.notSelling => slowUnsold.length,
                   _InsightTab.seasonal => seasonal.length,
                   _InsightTab.cutCosts => costCuts.length,
-                  _InsightTab.improve => improvements.length,
                 };
                 final chipText = count != null ? '${tab.label} ($count)' : tab.label;
                 return Padding(
@@ -231,17 +228,13 @@ class _BusinessInsightsCardState extends State<BusinessInsightsCard> {
           switch (_selectedTab) {
             _InsightTab.overview => _buildOverview(
                 topSelling: topSelling,
-                slowUnsold: slowUnsold,
                 seasonal: seasonal,
                 costCuts: costCuts,
-                improvements: improvements,
                 subtleBg: subtleBg,
               ),
             _InsightTab.topSelling => _buildTopSellingList(topSelling, subtleBg),
-            _InsightTab.notSelling => _buildNotSellingList(slowUnsold, subtleBg),
             _InsightTab.seasonal => _buildSeasonalList(seasonal, subtleBg),
             _InsightTab.cutCosts => _buildCostCutsList(costCuts, subtleBg),
-            _InsightTab.improve => _buildImprovementsList(improvements, subtleBg),
           },
         ],
       ),
@@ -250,75 +243,123 @@ class _BusinessInsightsCardState extends State<BusinessInsightsCard> {
 
   Widget _buildOverview({
     required List<Map<String, dynamic>> topSelling,
-    required List<Map<String, dynamic>> slowUnsold,
     required List<Map<String, dynamic>> seasonal,
     required List<Map<String, dynamic>> costCuts,
-    required List<Map<String, dynamic>> improvements,
     required Color subtleBg,
   }) {
+    final topPageCount = (topSelling.length / 2).ceil();
+    final seasonPageCount = (seasonal.length / 2).ceil();
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Top Selling Preview (Top 3)
+        // Top Selling Swipeable 2-Card Row
         _SectionHeading(
           title: 'Top Selling Items',
-          actionLabel: topSelling.isNotEmpty ? 'See all' : null,
+          actionLabel: topSelling.isNotEmpty ? 'See all (${topSelling.length})' : null,
           onAction: () => setState(() => _selectedTab = _InsightTab.topSelling),
           skin: widget.skin,
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 8),
         if (topSelling.isEmpty)
           _EmptyHint(text: 'No billed product velocity recorded yet for this window.', skin: widget.skin, subtleBg: subtleBg)
-        else
-          ...topSelling.take(3).toList().asMap().entries.map((entry) => _TopSellingRow(
-                rank: entry.key + 1,
-                item: entry.value,
-                skin: widget.skin,
-                subtleBg: subtleBg,
-              )),
-
-        const SizedBox(height: 10),
-
-        // Quick 2-card summary for Not Selling & Seasonal
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: _OverviewMiniCard(
-                title: 'Not Selling',
-                icon: Icons.pause_circle_outline_rounded,
-                accent: AppColors.brandAmber,
-                headline: slowUnsold.isNotEmpty ? (slowUnsold.first['name']?.toString() ?? '-') : 'All SKUs Moving',
-                caption: slowUnsold.isNotEmpty
-                    ? '${slowUnsold.length} stagnant • ${AmountText.format((slowUnsold.first['locked_value'] as num?)?.toDouble() ?? 0)} locked'
-                    : 'Healthy product turnover',
-                skin: widget.skin,
-                subtleBg: subtleBg,
-                onTap: () => setState(() => _selectedTab = _InsightTab.notSelling),
-              ),
+        else ...[
+          SizedBox(
+            height: 112,
+            child: PageView.builder(
+              itemCount: topPageCount,
+              onPageChanged: (p) => setState(() => _topPage = p),
+              itemBuilder: (_, pageIdx) {
+                final firstIdx = pageIdx * 2;
+                final secondIdx = firstIdx + 1;
+                return Row(
+                  children: [
+                    Expanded(
+                      child: _TopSellingPairCard(
+                        rank: firstIdx + 1,
+                        item: topSelling[firstIdx],
+                        skin: widget.skin,
+                        subtleBg: subtleBg,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: secondIdx < topSelling.length
+                          ? _TopSellingPairCard(
+                              rank: secondIdx + 1,
+                              item: topSelling[secondIdx],
+                              skin: widget.skin,
+                              subtleBg: subtleBg,
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ],
+                );
+              },
             ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _OverviewMiniCard(
-                title: 'Seasonal Pulse',
-                icon: Icons.waves_rounded,
-                accent: AppColors.brandSky,
-                headline: seasonal.isNotEmpty ? (seasonal.first['name']?.toString() ?? '-') : 'No Spike Yet',
-                caption: seasonal.isNotEmpty
-                    ? '${seasonal.first['season_tag']} (${_signedPct(seasonal.first['trend_pct'])})'
-                    : 'Needs multi-week history',
-                skin: widget.skin,
-                subtleBg: subtleBg,
-                onTap: () => setState(() => _selectedTab = _InsightTab.seasonal),
-              ),
-            ),
+          ),
+          if (topPageCount > 1) ...[
+            const SizedBox(height: 6),
+            _CarouselDots(count: topPageCount, active: _topPage.clamp(0, topPageCount - 1), color: AppColors.brandEmerald),
           ],
+        ],
+
+        const SizedBox(height: 14),
+
+        // Seasonal Pulse Swipeable 2-Card Row
+        _SectionHeading(
+          title: 'Seasonal Pulse',
+          actionLabel: seasonal.isNotEmpty ? 'See all (${seasonal.length})' : null,
+          onAction: () => setState(() => _selectedTab = _InsightTab.seasonal),
+          skin: widget.skin,
         ),
+        const SizedBox(height: 8),
+        if (seasonal.isEmpty)
+          _EmptyHint(text: 'Needs multi-week history to surface seasonal spikes.', skin: widget.skin, subtleBg: subtleBg)
+        else ...[
+          SizedBox(
+            height: 98,
+            child: PageView.builder(
+              itemCount: seasonPageCount,
+              onPageChanged: (p) => setState(() => _seasonalPage = p),
+              itemBuilder: (_, pageIdx) {
+                final firstIdx = pageIdx * 2;
+                final secondIdx = firstIdx + 1;
+                return Row(
+                  children: [
+                    Expanded(
+                      child: _SeasonalPairCard(
+                        item: seasonal[firstIdx],
+                        skin: widget.skin,
+                        subtleBg: subtleBg,
+                        onTap: () => setState(() => _selectedTab = _InsightTab.seasonal),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: secondIdx < seasonal.length
+                          ? _SeasonalPairCard(
+                              item: seasonal[secondIdx],
+                              skin: widget.skin,
+                              subtleBg: subtleBg,
+                              onTap: () => setState(() => _selectedTab = _InsightTab.seasonal),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+          if (seasonPageCount > 1) ...[
+            const SizedBox(height: 6),
+            _CarouselDots(count: seasonPageCount, active: _seasonalPage.clamp(0, seasonPageCount - 1), color: AppColors.brandSky),
+          ],
+        ],
 
-        const SizedBox(height: 10),
-
-        // Quick Actionable Cut Cost & Improve Highlight
+        // Where to Cut Cost Highlight
         if (costCuts.isNotEmpty) ...[
+          const SizedBox(height: 14),
           _SectionHeading(
             title: 'Where to Cut Cost',
             actionLabel: 'Details',
@@ -327,18 +368,6 @@ class _BusinessInsightsCardState extends State<BusinessInsightsCard> {
           ),
           const SizedBox(height: 6),
           _CostCutRow(item: costCuts.first, skin: widget.skin, subtleBg: subtleBg),
-          const SizedBox(height: 10),
-        ],
-
-        if (improvements.isNotEmpty) ...[
-          _SectionHeading(
-            title: 'Priority Improvement',
-            actionLabel: 'All (${improvements.length})',
-            onAction: () => setState(() => _selectedTab = _InsightTab.improve),
-            skin: widget.skin,
-          ),
-          const SizedBox(height: 6),
-          _ImprovementRow(item: improvements.first, skin: widget.skin, subtleBg: subtleBg),
         ],
       ],
     );
@@ -349,74 +378,16 @@ class _BusinessInsightsCardState extends State<BusinessInsightsCard> {
       return _EmptyHint(text: 'No product sales recorded in this period yet.', skin: widget.skin, subtleBg: subtleBg);
     }
     return Column(
-      children: items.asMap().entries.map((entry) => _TopSellingRow(
-            rank: entry.key + 1,
-            item: entry.value,
-            skin: widget.skin,
-            subtleBg: subtleBg,
-          )).toList(),
-    );
-  }
-
-  Widget _buildNotSellingList(List<Map<String, dynamic>> items, Color subtleBg) {
-    if (items.isEmpty) {
-      return _EmptyHint(text: 'All active products have recorded sales recently.', skin: widget.skin, subtleBg: subtleBg);
-    }
-    return Column(
-      children: items.map((item) {
-        final name = item['name']?.toString() ?? 'SKU';
-        final status = item['status']?.toString() ?? 'Zero Sales';
-        final stockQty = _fmtQty(item['stock_qty']);
-        final locked = (item['locked_value'] as num?)?.toDouble() ?? 0.0;
-        final daysSince = item['days_since_last_sale'];
-        return Container(
-          margin: const EdgeInsets.only(bottom: 8),
-          padding: const EdgeInsets.all(11),
-          decoration: BoxDecoration(
-            color: subtleBg,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: widget.skin.hairline),
-          ),
-          child: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                decoration: BoxDecoration(
-                  color: AppColors.brandAmber.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  status,
-                  style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: AppColors.brandAmber),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(name, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: widget.skin.ink)),
-                    Text(
-                      '$stockQty in stock${daysSince != null ? ' • Last sold ${daysSince}d ago' : ' • Never sold'}',
-                      style: TextStyle(fontSize: 10.5, color: widget.skin.muted),
-                    ),
-                  ],
-                ),
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    AmountText.format(locked),
-                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: AppColors.brandAmber),
-                  ),
-                  Text('capital tied', style: TextStyle(fontSize: 9.5, color: widget.skin.muted)),
-                ],
-              ),
-            ],
-          ),
-        );
-      }).toList(),
+      children: items
+          .asMap()
+          .entries
+          .map((entry) => _TopSellingRow(
+                rank: entry.key + 1,
+                item: entry.value,
+                skin: widget.skin,
+                subtleBg: subtleBg,
+              ))
+          .toList(),
     );
   }
 
@@ -490,15 +461,6 @@ class _BusinessInsightsCardState extends State<BusinessInsightsCard> {
     );
   }
 
-  Widget _buildImprovementsList(List<Map<String, dynamic>> items, Color subtleBg) {
-    if (items.isEmpty) {
-      return _EmptyHint(text: 'Operations look healthy across stock, credit, and margin.', skin: widget.skin, subtleBg: subtleBg);
-    }
-    return Column(
-      children: items.map((item) => _ImprovementRow(item: item, skin: widget.skin, subtleBg: subtleBg)).toList(),
-    );
-  }
-
   static List<Map<String, dynamic>> _asMapList(dynamic raw) {
     if (raw is! List) return const [];
     return raw.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
@@ -513,6 +475,187 @@ class _BusinessInsightsCardState extends State<BusinessInsightsCard> {
     final d = (v as num?)?.toDouble() ?? 0.0;
     final prefix = d > 0 ? '+' : '';
     return '$prefix${d.toStringAsFixed(0)}%';
+  }
+}
+
+class _TopSellingPairCard extends StatelessWidget {
+  final int rank;
+  final Map<String, dynamic> item;
+  final RippleSkin skin;
+  final Color subtleBg;
+
+  const _TopSellingPairCard({
+    required this.rank,
+    required this.item,
+    required this.skin,
+    required this.subtleBg,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final name = item['name']?.toString() ?? 'Product';
+    final qty = _BusinessInsightsCardState._fmtQty(item['qty_sold']);
+    final rev = (item['revenue'] as num?)?.toDouble() ?? 0.0;
+    final share = (item['revenue_share_pct'] as num?)?.toDouble() ?? 0.0;
+    final accent = rank == 1 ? AppColors.brandEmerald : AppColors.primary;
+
+    return Container(
+      padding: const EdgeInsets.all(11),
+      decoration: BoxDecoration(
+        color: subtleBg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: accent.withValues(alpha: 0.25)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '#$rank',
+                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: accent),
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '${share.toStringAsFixed(0)}% sales',
+                style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: accent),
+              ),
+            ],
+          ),
+          Text(
+            name,
+            style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w800, color: skin.ink),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                '$qty sold',
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: skin.muted),
+              ),
+              Flexible(
+                child: Text(
+                  AmountText.format(rev),
+                  style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w900, color: skin.ink),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SeasonalPairCard extends StatelessWidget {
+  final Map<String, dynamic> item;
+  final RippleSkin skin;
+  final Color subtleBg;
+  final VoidCallback onTap;
+
+  const _SeasonalPairCard({
+    required this.item,
+    required this.skin,
+    required this.subtleBg,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final name = item['name']?.toString() ?? 'Item';
+    final tag = item['season_tag']?.toString() ?? 'Steady';
+    final direction = item['direction']?.toString() ?? 'flat';
+    final accent = switch (direction) {
+      'up' => AppColors.brandEmerald,
+      'down' => AppColors.brandDanger,
+      'seasonal' => AppColors.brandSky,
+      _ => AppColors.brandSky,
+    };
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(11),
+        decoration: BoxDecoration(
+          color: subtleBg,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: accent.withValues(alpha: 0.25)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.waves_rounded, size: 13, color: accent),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    'Seasonal Pulse',
+                    style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: accent),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+            Text(
+              name,
+              style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w800, color: skin.ink),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            Text(
+              '$tag (${_BusinessInsightsCardState._signedPct(item['trend_pct'])})',
+              style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: skin.muted),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CarouselDots extends StatelessWidget {
+  final int count;
+  final int active;
+  final Color color;
+
+  const _CarouselDots({required this.count, required this.active, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: List.generate(
+        count,
+        (idx) => AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          margin: const EdgeInsets.symmetric(horizontal: 2.5),
+          width: idx == active ? 16 : 6,
+          height: 5,
+          decoration: BoxDecoration(
+            color: idx == active ? color : color.withValues(alpha: 0.22),
+            borderRadius: BorderRadius.circular(999),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -670,70 +813,6 @@ class _TopSellingRow extends StatelessWidget {
   }
 }
 
-class _OverviewMiniCard extends StatelessWidget {
-  final String title;
-  final IconData icon;
-  final Color accent;
-  final String headline;
-  final String caption;
-  final RippleSkin skin;
-  final Color subtleBg;
-  final VoidCallback onTap;
-
-  const _OverviewMiniCard({
-    required this.title,
-    required this.icon,
-    required this.accent,
-    required this.headline,
-    required this.caption,
-    required this.skin,
-    required this.subtleBg,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: subtleBg,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: skin.hairline),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, size: 14, color: accent),
-                const SizedBox(width: 5),
-                Text(title, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: accent)),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Text(
-              headline,
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: skin.ink),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            const SizedBox(height: 2),
-            Text(
-              caption,
-              style: TextStyle(fontSize: 10, color: skin.muted),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _CostCutRow extends StatelessWidget {
   final Map<String, dynamic> item;
   final RippleSkin skin;
@@ -755,7 +834,7 @@ class _CostCutRow extends StatelessWidget {
       decoration: BoxDecoration(
         color: subtleBg,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: widgetBorder(badgeCol)),
+        border: Border.all(color: badgeCol.withValues(alpha: 0.35)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -774,68 +853,6 @@ class _CostCutRow extends StatelessWidget {
           if (advice.isNotEmpty) ...[
             const SizedBox(height: 4),
             Text(advice, style: TextStyle(fontSize: 11, color: skin.muted)),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Color widgetBorder(Color c) => c.withValues(alpha: 0.35);
-}
-
-class _ImprovementRow extends StatelessWidget {
-  final Map<String, dynamic> item;
-  final RippleSkin skin;
-  final Color subtleBg;
-
-  const _ImprovementRow({required this.item, required this.skin, required this.subtleBg});
-
-  @override
-  Widget build(BuildContext context) {
-    final title = item['title']?.toString() ?? 'Action';
-    final area = item['impact_area']?.toString() ?? '';
-    final metric = item['metric']?.toString() ?? '';
-    final action = item['action']?.toString() ?? '';
-    final priority = (item['priority']?.toString() ?? 'medium').toUpperCase();
-    final col = priority == 'HIGH' ? AppColors.brandDanger : AppColors.primary;
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(11),
-      decoration: BoxDecoration(
-        color: subtleBg,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: col.withValues(alpha: 0.35)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: col.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(priority, style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: col)),
-              ),
-              const SizedBox(width: 6),
-              if (area.isNotEmpty)
-                Expanded(
-                  child: Text(area, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: skin.muted)),
-                )
-              else
-                const Spacer(),
-              if (metric.isNotEmpty)
-                Text(metric, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: col)),
-            ],
-          ),
-          const SizedBox(height: 5),
-          Text(title, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: skin.ink)),
-          if (action.isNotEmpty) ...[
-            const SizedBox(height: 3),
-            Text(action, style: TextStyle(fontSize: 11, color: skin.muted)),
           ],
         ],
       ),

@@ -382,7 +382,7 @@ void main() {
         expect(find.text('Sri Murugan'), findsAtLeastNWidgets(1));
         expect(
           tester.getTopLeft(find.text('Owner Live GPS: Delivery Boys & Customer Map')).dy,
-          lessThan(tester.getTopLeft(find.text('CASH IN HAND')).dy),
+          lessThan(tester.getTopLeft(find.text('SALES · TODAY')).dy),
         );
 
         // Tap shortened pin -> pop-over bubble appears
@@ -432,7 +432,7 @@ void main() {
         expect(find.text('K. Murugan'), findsAtLeastNWidgets(1));
         expect(
           tester.getTopLeft(find.text('Owner Live GPS: Bulk Tankers & Customer Map')).dy,
-          lessThan(tester.getTopLeft(find.text('CASH IN HAND')).dy),
+          lessThan(tester.getTopLeft(find.text('SALES · TODAY')).dy),
         );
 
         // Tap active tanker driver card -> today's work summary & timeline sheet opens

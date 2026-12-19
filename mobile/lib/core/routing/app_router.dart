@@ -10,6 +10,7 @@ import '../../features/dashboard/presentation/admin_hubs.dart';
 import '../../features/dashboard/presentation/can_delivery_driver_dashboard_screen.dart';
 import '../../features/dashboard/presentation/role_dashboard_dispatcher.dart';
 import '../../features/dashboard/presentation/tanker_driver_dashboard_screen.dart';
+import '../../features/expenses/presentation/expenses_list_screen.dart';
 import '../../features/expenses/presentation/quick_expense_screen.dart';
 import '../../features/hrm/presentation/attendance_screen.dart';
 import '../../features/inventory/presentation/stock_count_screen.dart';
@@ -36,6 +37,7 @@ import '../../features/purchases/presentation/purchase_bills_screen.dart';
 import '../../features/purchases/presentation/suppliers_screen.dart';
 import '../../features/reports/presentation/reports_screen.dart';
 import '../../features/sales/presentation/new_sale_bill_screen.dart';
+import '../../features/sales/presentation/sales_analytics_bills_screen.dart';
 import '../../features/sales/presentation/sales_invoices_screen.dart';
 import '../../features/tasks/presentation/tasks_screen.dart';
 import '../../features/workspace/presentation/workspace_screen.dart';
@@ -283,6 +285,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const SalesInvoicesScreen(),
       ),
       GoRoute(
+        path: '/sales/analytics',
+        builder: (context, state) => SalesAnalyticsBillsScreen(
+          initialPeriod: state.uri.queryParameters['period'] ?? 'today',
+          initialView: state.uri.queryParameters['view'] ?? 'thermal',
+        ),
+      ),
+      GoRoute(
         path: '/sales/new',
         builder: (context, state) => const NewSaleBillScreen(),
       ),
@@ -344,6 +353,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/expenses/new',
         builder: (context, state) => const QuickExpenseScreen(),
+      ),
+      GoRoute(
+        path: '/expenses/list',
+        builder: (context, state) => ExpensesListScreen(
+          initialPeriod: state.uri.queryParameters['period'] ?? 'today',
+        ),
       ),
       GoRoute(
         path: '/hrm/attendance',

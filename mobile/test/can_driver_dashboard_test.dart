@@ -198,11 +198,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(seconds: 15));
 
-    // Must find Stitch A-01 Cash in Hand Hero, Live Fleet Strip & Packaged Water Quick Modules
-    expect(find.textContaining('CASH IN HAND'), findsOneWidget);
+    // Must find Swipeable Sales Hero, Live Fleet Strip & Packaged Water attention pill
+    expect(find.textContaining('SALES · TODAY'), findsOneWidget);
     expect(find.textContaining('Live Fleet Strip'), findsOneWidget);
     expect(find.textContaining('Open Radar'), findsOneWidget);
-    expect(find.textContaining('Water Can Beat POS'), findsOneWidget);
     expect(find.textContaining('Can Route Manifest'), findsOneWidget);
   });
 
@@ -239,11 +238,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(seconds: 15));
 
-    // Must find Stitch A-01 Cash in Hand Hero, Live Fleet Strip & Bulk Water Quick Modules
-    expect(find.textContaining('CASH IN HAND'), findsOneWidget);
+    // Must find Swipeable Sales Hero, Live Fleet Strip & Bulk Water attention pill
+    expect(find.textContaining('SALES · TODAY'), findsOneWidget);
     expect(find.textContaining('Live Fleet Strip'), findsOneWidget);
     expect(find.textContaining('Open Radar'), findsOneWidget);
-    expect(find.textContaining('Tanker Trip Desk'), findsOneWidget);
-    expect(find.textContaining('Live Tanker Radar'), findsOneWidget);
+    expect(find.textContaining('Tanker Driver Desk'), findsOneWidget);
   });
 }

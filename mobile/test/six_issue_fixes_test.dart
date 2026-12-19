@@ -116,7 +116,7 @@ void main() {
       // Latest day is auto-selected in summary and scrolled into view without RenderFlex overflow.
       expect(find.textContaining('Billed ₹5,000'), findsOneWidget);
       expect(find.textContaining('Paid ₹4,500'), findsOneWidget);
-      expect(find.byType(Scrollbar), findsOneWidget);
+      expect(find.byType(Scrollbar), findsNothing);
     });
 
     testWidgets('SparklineChart shows scrubber tooltip when tapped', (tester) async {

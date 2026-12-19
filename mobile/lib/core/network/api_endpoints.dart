@@ -62,6 +62,7 @@ abstract final class ApiEndpoints {
   static const String quotations = '/quotations';
   static String quotationConvert(int id) => '/quotations/$id/convert';
   static const String invoices = '/mobile/invoices';
+  static const String salesAnalytics = '/mobile/sales-analytics';
   static const String collectPayment = '/mobile/collect-payment';
 
   // Purchases

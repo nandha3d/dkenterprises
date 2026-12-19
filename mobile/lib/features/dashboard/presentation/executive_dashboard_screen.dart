@@ -85,6 +85,9 @@ class _ExecutiveDashboardScreenState
   bool _isFromCache = false;
 
   String _salesPeriod = 'this_month';
+  String _heroPeriod = 'today';
+  int _heroPageIndex = 0;
+  late final PageController _heroPageCtrl;
   int _dailyChartDays = 14;
   DateTime? _salesStartDate;
   DateTime? _salesEndDate;
@@ -116,6 +119,7 @@ class _ExecutiveDashboardScreenState
   void initState() {
     super.initState();
     _ownerMapController = MapController();
+    _heroPageCtrl = PageController();
     _loadDashboardData();
   }
 
@@ -178,6 +182,7 @@ class _ExecutiveDashboardScreenState
   @override
   void dispose() {
     _ownerMapController.dispose();
+    _heroPageCtrl.dispose();
     super.dispose();
   }
 
@@ -556,6 +561,41 @@ class _ExecutiveDashboardScreenState
     final salesPeriodLabel =
         _financials?['sales_period_label'] as String? ?? 'This Month';
 
+    final expensesAmount = _financials?['expenses_amount'] as num? ?? 0;
+    final expensesCount = (_financials?['expenses_count'] as num?)?.toInt() ?? 0;
+    final expensesToday = _financials?['expenses_today'] as num? ?? 0;
+    final expensesTodayCount = (_financials?['expenses_today_count'] as num?)?.toInt() ?? 0;
+    final cogsAmount = _financials?['cogs_amount'] as num? ?? 0;
+    final cogsToday = _financials?['cogs_today'] as num? ?? 0;
+    final grossProfitAmount = _financials?['gross_profit_amount'] as num? ?? (salesAmount - cogsAmount);
+    final grossProfitToday = _financials?['gross_profit_today'] as num? ?? (salesToday - cogsToday);
+    final profitAmount = _financials?['profit_amount'] as num? ?? (grossProfitAmount - expensesAmount);
+    final profitToday = _financials?['profit_today'] as num? ?? (grossProfitToday - expensesToday);
+
+    final heroIsToday = _heroPeriod == 'today';
+    final heroSalesVal = heroIsToday ? salesToday : salesAmount;
+    final heroExpensesVal = heroIsToday ? expensesToday : expensesAmount;
+    final heroExpensesCnt = heroIsToday ? expensesTodayCount : expensesCount;
+    final heroCogsVal = heroIsToday ? cogsToday : cogsAmount;
+    final heroGrossProfitVal = heroIsToday ? grossProfitToday : grossProfitAmount;
+    final heroProfitVal = heroIsToday ? profitToday : profitAmount;
+    final heroMarginPct = heroSalesVal > 0 ? ((heroProfitVal / heroSalesVal) * 100).toDouble() : 0.0;
+    final heroPeriodTag = switch (_heroPeriod) {
+      'yesterday' => 'Yesterday',
+      'this_week' => '7D',
+      'this_month' => 'Month',
+      _ => 'Today',
+    };
+
+    final expensesTrend = (_financials?['expenses_trend'] as List<dynamic>?)
+            ?.map<num>((e) => e as num)
+            .toList() ??
+        const <num>[];
+    final profitTrend = (_financials?['profit_trend'] as List<dynamic>?)
+            ?.map<num>((e) => e as num)
+            .toList() ??
+        const <num>[];
+
     final salesTrendRaw = _financials?['sales_trend'] as List<dynamic>? ?? [];
     final salesTrend = salesTrendRaw
         .map<({String label, double amount})>((e) {
@@ -606,7 +646,7 @@ class _ExecutiveDashboardScreenState
             onRefresh: _loadDashboardData,
             color: skin.primary,
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 118),
               children: [
                 Column(
                   mainAxisSize: MainAxisSize.min,
@@ -768,13 +808,25 @@ class _ExecutiveDashboardScreenState
                   const SizedBox(height: 16),
                 ],
 
-                // 2. Hero Cash in Hand Card (#0B5D52 + #C9F36A + Mini Sparkline)
-                _buildHeroCashCard(
+                // 2. Swipeable Hero Cards (Sales -> Expenses -> Net Profit -> Cash in Hand)
+                _buildSwipeableHeroCarousel(
                   skin: skin,
                   isDark: isDark,
                   isLoading: isInitialLoading,
+                  heroPeriodTag: heroPeriodTag,
+                  heroSales: heroSalesVal,
+                  salesCount: salesCount,
+                  heroExpenses: heroExpensesVal,
+                  heroExpensesCount: heroExpensesCnt,
+                  heroCogs: heroCogsVal,
+                  heroGrossProfit: heroGrossProfitVal,
+                  heroProfit: heroProfitVal,
+                  heroMarginPct: heroMarginPct,
                   cashBalance: cashBalance,
                   todayCollections: todayCollections,
+                  salesSpark: salesTrend.map<num>((p) => p.amount).toList(),
+                  expensesSpark: expensesTrend,
+                  profitSpark: profitTrend,
                   cashTrend: cashTrend,
                 ),
                 const SizedBox(height: 12),
@@ -785,11 +837,11 @@ class _ExecutiveDashboardScreenState
                   isDark: isDark,
                   industry: industry,
                   receivables: receivables,
-                  cashInTransit: cashInTransit,
+                  cashInTransit: isWaterVertical ? cashInTransit : 0,
                 ),
                 const SizedBox(height: 14),
 
-                // 4. 2x2 Bento Metric Grid (Bank, Receivables, Payables, Journal Postings)
+                // 4. 2x2 Bento Metric Grid (Bank, Receivables, Payables, Profit)
                 _buildBentoMetricGrid(
                   skin: skin,
                   isDark: isDark,
@@ -797,7 +849,11 @@ class _ExecutiveDashboardScreenState
                   bankBalance: bankBalance,
                   receivables: receivables,
                   payables: payables,
-                  postingsCount: ledgerEntries.length,
+                  profitValue: heroProfitVal,
+                  grossProfitValue: heroGrossProfitVal,
+                  expensesValue: heroExpensesVal,
+                  profitMarginPct: heroMarginPct,
+                  periodTag: heroPeriodTag,
                 ),
                 const SizedBox(height: 16),
 
@@ -841,22 +897,20 @@ class _ExecutiveDashboardScreenState
                 ),
                 const SizedBox(height: 16),
 
-                // 6. Live Fleet Strip (Bulk Tanker & Can Supply verticals only)
-                if (industry == 'bulk_water' || industry == 'packaged_water') ...[
+                // 6. Live Fleet & Driver Settlements (Bulk Tanker & Can Supply verticals ONLY)
+                if (isWaterVertical) ...[
                   _buildLiveFleetStrip(
                     skin: skin,
                     isDark: isDark,
                     industry: industry,
                   ),
                   const SizedBox(height: 16),
+                  _buildDriverSettlementsCard(
+                    skin: skin,
+                    isDark: isDark,
+                  ),
+                  const SizedBox(height: 16),
                 ],
-
-                // 6B. Driver Cash Settlements Card (Daily + Custom Date Range)
-                _buildDriverSettlementsCard(
-                  skin: skin,
-                  isDark: isDark,
-                ),
-                const SizedBox(height: 16),
 
                 // 6C. Live Staff Attendance Summary Card (Present / Late / Leave / Absent)
                 _buildAttendanceOverviewCard(
@@ -864,15 +918,7 @@ class _ExecutiveDashboardScreenState
                 ),
                 const SizedBox(height: 16),
 
-                // 7. Quick Modules 2x2 Grid (Scoped by Industry)
-                _buildQuickModulesGrid(
-                  skin: skin,
-                  isDark: isDark,
-                  industry: industry,
-                ),
-                const SizedBox(height: 14),
-
-                // 8. Primary Action Pill CTA
+                // 7. Primary Action Pill CTA
                 SizedBox(
                   width: double.infinity,
                   height: 52,
@@ -881,8 +927,7 @@ class _ExecutiveDashboardScreenState
                     style: FilledButton.styleFrom(
                       backgroundColor:
                           isDark ? skin.primary : AppColors.rippleLightInk,
-                      foregroundColor:
-                          isDark ? Colors.white : Colors.white,
+                      foregroundColor: Colors.white,
                       shape: const StadiumBorder(),
                       elevation: 0,
                     ),
@@ -898,12 +943,20 @@ class _ExecutiveDashboardScreenState
                 ),
                 const SizedBox(height: 22),
 
-                // 9. Live Accounting Ledger Postings
+                // 8. Daily Activity (Deduplicated Sales & Expenses -> 80mm Thermal Bill Popup)
                 LedgerTransactionsSection(
                   entries: ledgerEntries,
                   activePeriod: _ledgerPeriod,
                   activePeriodLabel: ledgerPeriodLabel,
                   verticalIndustry: industry,
+                  companyName: authState.activeCompany?.name.trim().isNotEmpty == true
+                      ? authState.activeCompany!.name.trim()
+                      : 'DK Enterprises',
+                  branchName: authState.activeBranch?.name.trim().isNotEmpty == true
+                      ? authState.activeBranch!.name.trim()
+                      : 'Main Branch',
+                  openSalesAsThermal: true,
+                  maxVisibleEntries: 10,
                   onDateFilterSelected: (period, {startDate, endDate}) {
                     setState(() {
                       _ledgerPeriod = period;
@@ -1096,176 +1149,359 @@ class _ExecutiveDashboardScreenState
     );
   }
 
-  Widget _buildHeroCashCard({
+  void _onHeroPeriodChanged(String period) {
+    if (period == _heroPeriod) return;
+    setState(() {
+      _heroPeriod = period;
+      _salesPeriod = period;
+      _salesStartDate = null;
+      _salesEndDate = null;
+    });
+    _loadDashboardData();
+  }
+
+  Widget _buildSwipeableHeroCarousel({
     required RippleSkin skin,
     required bool isDark,
     required bool isLoading,
+    required String heroPeriodTag,
+    required num heroSales,
+    required int salesCount,
+    required num heroExpenses,
+    required int heroExpensesCount,
+    required num heroCogs,
+    required num heroGrossProfit,
+    required num heroProfit,
+    required double heroMarginPct,
     required num cashBalance,
     required num todayCollections,
+    required List<num> salesSpark,
+    required List<num> expensesSpark,
+    required List<num> profitSpark,
     required List<num> cashTrend,
   }) {
-    final cardBgTop = isDark ? const Color(0xFF0A4A41) : AppColors.lagoonPrimary;
-    final cardBgBottom = isDark ? const Color(0xFF052E28) : const Color(0xFF00443B);
-    const lime = AppColors.lagoonAction;
-    final sparkPoints =
-        cashTrend.length >= 2 ? cashTrend : <num>[cashBalance, cashBalance];
-
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [cardBgTop, cardBgBottom],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(skin.heroRadius),
-        boxShadow: [
-          BoxShadow(
-            color: cardBgBottom.withValues(alpha: isDark ? 0.35 : 0.22),
-            blurRadius: 20,
-            offset: const Offset(0, 8),
-          ),
-        ],
+    final isLoss = heroProfit < 0;
+    final cards = <Widget>[
+      _buildGradientHeroCard(
+        skin: skin,
+        isDark: isDark,
+        topColor: isDark ? const Color(0xFF0A4A41) : AppColors.lagoonPrimary,
+        bottomColor: isDark ? const Color(0xFF052E28) : const Color(0xFF00443B),
+        accent: AppColors.lagoonAction,
+        eyebrow: 'SALES · $heroPeriodTag'.toUpperCase(),
+        badgeText: _heroPeriod == 'today' ? 'Live' : '$salesCount bills',
+        valueText: isLoading ? '₹...' : _inrWhole.format(heroSales),
+        sparkData: salesSpark,
+        footerIcon: Icons.receipt_long_rounded,
+        footerLeft: '80mm Thermal Bills & Peak Hours',
+        footerRight: 'Open →',
+        showPeriodBar: true,
+        onTap: () => context.push('/sales/analytics?period=$_heroPeriod'),
       ),
-      child: Stack(
-        children: [
-          Positioned(
-            right: -36,
-            top: -36,
-            child: IgnorePointer(
-              child: Container(
-                width: 148,
-                height: 148,
+      _buildGradientHeroCard(
+        skin: skin,
+        isDark: isDark,
+        topColor: isDark ? const Color(0xFF7F1D1D) : const Color(0xFFB91C1C),
+        bottomColor: isDark ? const Color(0xFF450A0A) : const Color(0xFF7F1D1D),
+        accent: const Color(0xFFFDE68A),
+        eyebrow: 'EXPENSES · $heroPeriodTag'.toUpperCase(),
+        badgeText: '$heroExpensesCount entries',
+        valueText: isLoading ? '₹...' : _inrWhole.format(heroExpenses),
+        sparkData: expensesSpark,
+        footerIcon: Icons.payments_outlined,
+        footerLeft: 'Category & Entry Breakdown',
+        footerRight: 'Details →',
+        showPeriodBar: true,
+        onTap: () => context.push('/expenses/list?period=$_heroPeriod'),
+      ),
+      _buildGradientHeroCard(
+        skin: skin,
+        isDark: isDark,
+        topColor: isLoss
+            ? (isDark ? const Color(0xFF7C2D12) : const Color(0xFFC2410C))
+            : (isDark ? const Color(0xFF14532D) : const Color(0xFF0F766E)),
+        bottomColor: isLoss
+            ? (isDark ? const Color(0xFF431407) : const Color(0xFF7C2D12))
+            : (isDark ? const Color(0xFF052E16) : const Color(0xFF115E59)),
+        accent: isLoss ? const Color(0xFFFED7AA) : const Color(0xFFBBF7D0),
+        eyebrow: 'NET PROFIT · $heroPeriodTag'.toUpperCase(),
+        badgeText: '${heroMarginPct.toStringAsFixed(1)}% margin',
+        valueText: isLoading ? '₹...' : _inrWhole.format(heroProfit),
+        sparkData: profitSpark,
+        footerIcon: Icons.trending_up_rounded,
+        footerLeft: 'Gross ${_inrCompact.format(heroGrossProfit)} · COGS ${_inrCompact.format(heroCogs)}',
+        footerRight: 'Books →',
+        showPeriodBar: true,
+        onTap: () => context.push('/accounting/books'),
+      ),
+      _buildGradientHeroCard(
+        skin: skin,
+        isDark: isDark,
+        topColor: isDark ? const Color(0xFF0A4A41) : AppColors.lagoonPrimary,
+        bottomColor: isDark ? const Color(0xFF052E28) : const Color(0xFF00443B),
+        accent: AppColors.lagoonAction,
+        eyebrow: 'CASH IN HAND',
+        badgeText: todayCollections > 0
+            ? '+${_inrCompact.format(todayCollections)} today'
+            : 'GL 1010',
+        valueText: isLoading ? '₹...' : _inrWhole.format(cashBalance),
+        sparkData: cashTrend,
+        footerIcon: Icons.account_balance_wallet_outlined,
+        footerLeft: 'Main Cash Account (GL 1010)',
+        footerRight: 'Today: ${_inrWhole.format(todayCollections)}',
+        showPeriodBar: false,
+        onTap: () => context.push('/accounting/books'),
+      ),
+    ];
+
+    return Column(
+      children: [
+        SizedBox(
+          height: 192,
+          child: PageView.builder(
+            controller: _heroPageCtrl,
+            itemCount: cards.length,
+            onPageChanged: (idx) => setState(() => _heroPageIndex = idx),
+            itemBuilder: (_, idx) => Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 1),
+              child: cards[idx],
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: List.generate(
+            cards.length,
+            (idx) => GestureDetector(
+              onTap: () => _heroPageCtrl.animateToPage(
+                idx,
+                duration: const Duration(milliseconds: 240),
+                curve: Curves.easeOut,
+              ),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                margin: const EdgeInsets.symmetric(horizontal: 3),
+                width: idx == _heroPageIndex ? 18 : 6,
+                height: 6,
                 decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: lime.withValues(alpha: 0.08),
+                  color: idx == _heroPageIndex
+                      ? skin.primary
+                      : skin.muted.withValues(alpha: 0.28),
+                  borderRadius: BorderRadius.circular(999),
                 ),
               ),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+        ),
+      ],
+    );
+  }
+
+  Widget _buildGradientHeroCard({
+    required RippleSkin skin,
+    required bool isDark,
+    required Color topColor,
+    required Color bottomColor,
+    required Color accent,
+    required String eyebrow,
+    required String badgeText,
+    required String valueText,
+    required List<num> sparkData,
+    required IconData footerIcon,
+    required String footerLeft,
+    required String footerRight,
+    required bool showPeriodBar,
+    required VoidCallback onTap,
+  }) {
+    final sparkPoints = sparkData.length >= 2 ? sparkData : <num>[1, 1];
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(skin.heroRadius),
+        child: Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [topColor, bottomColor],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            borderRadius: BorderRadius.circular(skin.heroRadius),
+            boxShadow: [
+              BoxShadow(
+                color: bottomColor.withValues(alpha: isDark ? 0.35 : 0.20),
+                blurRadius: 16,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Stack(
+            children: [
+              Positioned(
+                right: -32,
+                top: -32,
+                child: IgnorePointer(
+                  child: Container(
+                    width: 132,
+                    height: 132,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: accent.withValues(alpha: 0.09),
+                    ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 14, 18, 12),
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Text(
-                                'CASH IN HAND',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 1.0,
-                                  color: Colors.white.withValues(alpha: 0.8),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 8, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color: lime,
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: Text(
-                                  todayCollections > 0
-                                      ? '+${_inrCompact.format(todayCollections)} today'
-                                      : 'GL 1010',
-                                  style: const TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w800,
-                                    color: AppColors.rippleLightInk,
-                                  ),
-                                ),
-                              ),
-                            ],
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            eyebrow,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.9,
+                              color: Colors.white.withValues(alpha: 0.85),
+                            ),
                           ),
-                          const SizedBox(height: 8),
-                          FittedBox(
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: accent,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            badgeText,
+                            style: const TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.rippleLightInk,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(
+                          child: FittedBox(
                             fit: BoxFit.scaleDown,
                             alignment: Alignment.centerLeft,
                             child: Text(
-                              isLoading ? '₹...' : _inrWhole.format(cashBalance),
-                              style: const TextStyle(
-                                fontSize: 34,
-                                fontWeight: FontWeight.w800,
-                                color: lime,
+                              valueText,
+                              style: TextStyle(
+                                fontSize: 32,
+                                fontWeight: FontWeight.w900,
+                                color: accent,
                                 letterSpacing: -0.8,
-                                fontFeatures: [FontFeature.tabularFigures()],
+                                fontFeatures: const [FontFeature.tabularFigures()],
                               ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        SparklineChart(
+                          data: sparkPoints,
+                          lineColor: accent,
+                          height: 30,
+                          width: 72,
+                        ),
+                      ],
+                    ),
+                    if (showPeriodBar) ...[
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          for (final p in const [
+                            ('today', 'Today'),
+                            ('yesterday', 'Yest'),
+                            ('this_week', '7D'),
+                            ('this_month', 'Month'),
+                          ])
+                            Padding(
+                              padding: const EdgeInsets.only(right: 5),
+                              child: GestureDetector(
+                                onTap: () => _onHeroPeriodChanged(p.$1),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: _heroPeriod == p.$1
+                                        ? Colors.white
+                                        : Colors.white.withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    p.$2,
+                                    style: TextStyle(
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: _heroPeriod == p.$1
+                                          ? AppColors.rippleLightInk
+                                          : Colors.white.withValues(alpha: 0.9),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ] else
+                      const SizedBox(height: 22),
+                    const Spacer(),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.22),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.12),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(footerIcon, size: 14, color: accent),
+                          const SizedBox(width: 7),
+                          Expanded(
+                            child: Text(
+                              footerLeft,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.white.withValues(alpha: 0.92),
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            footerRight,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: accent,
                             ),
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        const SizedBox(height: 16),
-                        SparklineChart(
-                          data: sparkPoints,
-                          lineColor: lime,
-                          height: 36,
-                          width: 78,
-                        ),
-                      ],
-                    ),
                   ],
                 ),
-                const SizedBox(height: 14),
-                InkWell(
-                  onTap: () => context.push('/accounting/books'),
-                  borderRadius: BorderRadius.circular(14),
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.2),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.1),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.account_balance_wallet_outlined,
-                            size: 15, color: lime),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            'Main Cash Account (GL 1010)',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: Colors.white.withValues(alpha: 0.9),
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        Text(
-                          'Collected Today: ${_inrWhole.format(todayCollections)}',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: lime,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -1388,8 +1624,13 @@ class _ExecutiveDashboardScreenState
     required num bankBalance,
     required num receivables,
     required num payables,
-    required int postingsCount,
+    required num profitValue,
+    required num grossProfitValue,
+    required num expensesValue,
+    required double profitMarginPct,
+    required String periodTag,
   }) {
+    final isLoss = profitValue < 0;
     final cards = [
       _BentoMetricData(
         title: 'BANK BALANCES',
@@ -1418,13 +1659,12 @@ class _ExecutiveDashboardScreenState
         onTap: () => context.push('/purchases'),
       ),
       _BentoMetricData(
-        title: 'JOURNAL POSTINGS',
-        value: isLoading
-            ? '...'
-            : '$postingsCount ${_ledgerPeriod == 'today' ? 'Today' : 'Entries'}',
-        subtitle: 'Posted to Ledger',
-        badgeText: 'Live',
-        badgeColor: AppColors.rippleMint,
+        title: 'PROFIT ($periodTag)',
+        value: isLoading ? '...' : _inrWhole.format(profitValue),
+        subtitle: 'Gross ${_inrCompact.format(grossProfitValue)} − Exp ${_inrCompact.format(expensesValue)}',
+        badgeText: '${profitMarginPct.toStringAsFixed(0)}%',
+        badgeColor: isLoss ? AppColors.rippleCoral : AppColors.rippleMint,
+        valueColor: isLoss ? AppColors.rippleCoral : AppColors.rippleMint,
         onTap: () => context.push('/accounting/books'),
       ),
     ];
@@ -2629,184 +2869,6 @@ class _ExecutiveDashboardScreenState
           ],
         ),
       ),
-    );
-  }
-
-  Widget _buildQuickModulesGrid({
-    required RippleSkin skin,
-    required bool isDark,
-    required String industry,
-  }) {
-    final thirdModule = switch (industry) {
-      'cafe_bakery' => (
-          title: 'Cafe POS Terminal',
-          subtitle: 'Touch billing & dining tables',
-          icon: Icons.point_of_sale_rounded,
-          color: AppColors.chaiPrimary,
-          route: '/operations/cafe-pos',
-        ),
-      'bulk_water' => (
-          title: 'Tanker Trip Desk',
-          subtitle: 'Dispatch & sump decanting',
-          icon: Icons.water_drop_rounded,
-          color: AppColors.aquaPrimary,
-          route: '/operations/tanker-dashboard',
-        ),
-      'packaged_water' => (
-          title: 'Water Can Beat POS',
-          subtitle: 'Route sales & empty audit',
-          icon: Icons.local_shipping_rounded,
-          color: AppColors.aquaPrimary,
-          route: '/operations/can-sales',
-        ),
-      _ => (
-          title: 'Collect Receivables',
-          subtitle: 'Post customer settlements',
-          icon: Icons.payments_rounded,
-          color: AppColors.rippleMint,
-          route: '/accounting/collect',
-        ),
-    };
-
-    final fourthModule = switch (industry) {
-      'cafe_bakery' => (
-          title: 'Kitchen KOT Display',
-          subtitle: 'Live prep orders & queue',
-          icon: Icons.soup_kitchen_rounded,
-          color: AppColors.chaiAction,
-          route: '/pos/kitchen',
-        ),
-      'bulk_water' => (
-          title: 'Live Tanker Radar',
-          subtitle: 'GPS position & flow status',
-          icon: Icons.radar_rounded,
-          color: AppColors.rippleSky,
-          route: '/fleet/gps?mode=bulk_water',
-        ),
-      'packaged_water' => (
-          title: 'Driver Surrender',
-          subtitle: 'Verify route cash & empties',
-          icon: Icons.price_check_rounded,
-          color: AppColors.rippleMint,
-          route: '/operations/driver-surrender',
-        ),
-      _ => (
-          title: 'Expense Vouchers',
-          subtitle: 'Record operational spends',
-          icon: Icons.money_off_rounded,
-          color: AppColors.rippleCoral,
-          route: '/expenses/new',
-        ),
-    };
-
-    final tiles = [
-      (
-        title: 'Sales Billing',
-        subtitle: 'Create GST / cash invoices',
-        icon: Icons.receipt_long_rounded,
-        color: skin.primary,
-        route: '/sales/new',
-      ),
-      (
-        title: 'Physical Stock Count',
-        subtitle: 'Godown & SKU verification',
-        icon: Icons.inventory_2_rounded,
-        color: AppColors.rippleMint,
-        route: '/inventory/stock-count',
-      ),
-      thirdModule,
-      fourthModule,
-    ];
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Text(
-              'Quick Modules',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w800,
-                color: skin.ink,
-              ),
-            ),
-            const Spacer(),
-            Text(
-              'Tap to launch',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: skin.muted,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Column(
-          children: [
-            Row(
-              children: [
-                Expanded(child: _buildQuickModuleTile(skin, tiles[0])),
-                const SizedBox(width: 10),
-                Expanded(child: _buildQuickModuleTile(skin, tiles[1])),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(child: _buildQuickModuleTile(skin, tiles[2])),
-                const SizedBox(width: 10),
-                Expanded(child: _buildQuickModuleTile(skin, tiles[3])),
-              ],
-            ),
-            const SizedBox(height: 10),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  ActionChip(
-                    avatar: Icon(Icons.shopping_bag_rounded, size: 16, color: skin.primary),
-                    label: const Text(
-                      'Purchase Bill',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                    ),
-                    onPressed: () => context.push('/operations/quick-purchase'),
-                  ),
-                  const SizedBox(width: 8),
-                  ActionChip(
-                    avatar: const Icon(Icons.table_chart_rounded, size: 16, color: AppColors.rippleMint),
-                    label: const Text(
-                      '2026 Sheet Batch',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                    ),
-                    onPressed: () => context.push('/expenses/new'),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _buildQuickModuleTile(
-    RippleSkin skin,
-    ({
-      String title,
-      String subtitle,
-      IconData icon,
-      Color color,
-      String route,
-    }) tile,
-  ) {
-    return RippleMenuTileCard(
-      icon: tile.icon,
-      title: tile.title,
-      subtitle: tile.subtitle,
-      accentColor: tile.color,
-      onTap: () => context.push(tile.route),
     );
   }
 

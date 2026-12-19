@@ -113,6 +113,7 @@ Route::prefix('v1')->group(function () {
             Route::post('customers', [WaterLogisticsApiController::class, 'customerOnboard'])->name('api.v1.mobile.customers.create');
             Route::get('products', [WaterLogisticsApiController::class, 'productsList'])->name('api.v1.mobile.products');
             Route::get('invoices', [WaterLogisticsApiController::class, 'invoicesList'])->name('api.v1.mobile.invoices');
+            Route::get('sales-analytics', [WaterLogisticsApiController::class, 'salesAnalytics'])->name('api.v1.mobile.sales-analytics');
             Route::get('financials', [WaterLogisticsApiController::class, 'financials'])->name('api.v1.mobile.financials');
             Route::post('customer-onboard', [WaterLogisticsApiController::class, 'customerOnboard'])->name('api.v1.mobile.customer-onboard');
             Route::post('collect-payment', [WaterLogisticsApiController::class, 'collectPayment'])->name('api.v1.mobile.collect-payment');
@@ -134,6 +135,7 @@ Route::prefix('v1')->group(function () {
         Route::post('customers', [WaterLogisticsApiController::class, 'customerOnboard'])->name('api.v1.customers.create.alias');
         Route::post('customer-onboard', [WaterLogisticsApiController::class, 'customerOnboard'])->name('api.v1.customer-onboard.alias');
         Route::get('financials', [WaterLogisticsApiController::class, 'financials'])->name('api.v1.financials.alias');
+        Route::get('sales-analytics', [WaterLogisticsApiController::class, 'salesAnalytics'])->name('api.v1.sales-analytics.alias');
         Route::get('invoices', [WaterLogisticsApiController::class, 'invoicesList'])->name('api.v1.invoices.alias');
         Route::post('collect-payment', [WaterLogisticsApiController::class, 'collectPayment'])->name('api.v1.collect-payment.alias');
         Route::post('can-deliveries', [WaterLogisticsApiController::class, 'storeCanDelivery'])->name('api.v1.can-deliveries.alias');
